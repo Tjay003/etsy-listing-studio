@@ -1,0 +1,29 @@
+@import "./tokens.css";
+
+@font-face { font-family: 'Space Grotesk'; font-style: normal; font-weight: 300 700; font-display: swap; src: url(/fonts/SpaceGrotesk.woff2) format('woff2'); }
+@font-face { font-family: 'Plus Jakarta Sans'; font-style: normal; font-weight: 200 800; font-display: swap; src: url(/fonts/PlusJakartaSans.woff2) format('woff2'); }
+@font-face { font-family: 'JetBrains Mono'; font-style: normal; font-weight: 100 800; font-display: swap; src: url(/fonts/JetBrainsMono.woff2) format('woff2'); }
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html { background: var(--bg); color: var(--ink); }
+  body { font-family: var(--font-body); font-size: var(--text-base); min-height: 100vh; }
+  h1, h2, h3 { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.01em; }
+  *, ::before, ::after { border-color: var(--line); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+}
+
+@layer components {
+  .card { @apply rounded-card border bg-card shadow-hard-md; }
+  .btn { @apply inline-flex min-h-[44px] items-center justify-center gap-2 rounded-control border px-4 text-sm font-bold shadow-hard-sm transition-transform active:translate-x-[2px] active:translate-y-[2px] active:shadow-none disabled:cursor-not-allowed disabled:opacity-60; }
+  .btn-primary { @apply btn bg-accent text-accent-on; }
+  .btn-secondary { @apply btn bg-card text-ink; }
+  .btn-dark { @apply btn bg-ink text-bg; }
+  .input { @apply min-h-[44px] w-full rounded-control border bg-card px-3 text-sm text-ink shadow-hard-sm placeholder:text-muted; }
+  .label { @apply mb-1 block text-sm font-semibold; }
+  .mono-head { @apply font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-muted; }
+  .chip { @apply inline-flex items-center gap-1 rounded-full border-chip px-2 py-0.5 font-mono text-[11px] font-semibold; }
+}

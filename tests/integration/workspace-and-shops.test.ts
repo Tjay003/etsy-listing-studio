@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createOperator } from "../helpers/operators";
-import { ensureWorkspace, getActiveContext } from "@/services/workspace-service";
+import { ensureWorkspace, getActiveContext, setCopywritingMode } from "@/services/workspace-service";
 import {
   createShopProfile,
   getShopProfile,
@@ -26,6 +26,20 @@ describe("workspace provisioning", () => {
     expect(wallet.monthly_credits_remaining).toBe(wallet.monthly_credits_limit);
     expect(wallet.topup_credits_balance).toBe(0);
     expect(totalAvailableCredits(wallet)).toBe(wallet.monthly_credits_limit);
+  });
+});
+
+describe("copywriting engine mode", () => {
+  it("lets the owner switch modes and rejects other workspaces", async () => {
+    const alice = await createOperator();
+    const bob = await createOperator();
+    const a = await ensureWorkspace(alice.client);
+    await ensureWorkspace(bob.client);
+
+    await setCopywritingMode(alice.client, a.workspaceId, "direct_api");
+    expect((await getActiveContext(alice.client)).workspace.copywriting_mode).toBe("direct_api");
+    await expect(setCopywritingMode(bob.client, a.workspaceId, "cli_queue")).rejects.toThrow(/not found/i);
+    expect((await getActiveContext(alice.client)).workspace.copywriting_mode).toBe("direct_api");
   });
 });
 

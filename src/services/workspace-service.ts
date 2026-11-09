@@ -21,6 +21,18 @@ export async function ensureWorkspace(db: Db): Promise<{ workspaceId: string }> 
   return { workspaceId: data as string };
 }
 
+/** Switches the workspace-level Copywriting Engine Adapter mode (owner only, enforced by RLS). */
+export async function setCopywritingMode(db: Db, workspaceId: string, mode: Workspace["copywriting_mode"]) {
+  const { data, error } = await db
+    .from("workspaces")
+    .update({ copywriting_mode: mode })
+    .eq("id", workspaceId)
+    .select("id")
+    .maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new NotFoundError("Workspace");
+}
+
 /** The signed-in operator's workspace plus its Shop Profiles. Provisions on first call. */
 export async function getActiveContext(db: Db): Promise<ActiveContext> {
   const { workspaceId } = await ensureWorkspace(db);

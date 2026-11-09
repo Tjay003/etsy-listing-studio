@@ -1,0 +1,86 @@
+"use server";
+
+import { cookies } from "next/headers";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { ACTIVE_SHOP_COOKIE, requireAppSession } from "@/lib/app-session";
+import { TOPUP_PACKAGES, topUpCredits, type TopUpPackage } from "@/services/credit-wallet-service";
+import { createShopProfile, updateShopProfile } from "@/services/shop-profile-service";
+import { setCopywritingMode } from "@/services/workspace-service";
+
+export interface FormState {
+  error?: string;
+  saved?: boolean;
+}
+
+export async function setActiveShop(shopId: string) {
+  const { shopProfiles } = await requireAppSession();
+  if (!shopProfiles.some((s) => s.id === shopId)) return;
+  cookies().set(ACTIVE_SHOP_COOKIE, shopId, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 365 });
+  revalidatePath("/", "layout");
+}
+
+export async function topUpAction(formData: FormData) {
+  const { db, workspace } = await requireAppSession();
+  const credits = Number(formData.get("credits")) as TopUpPackage;
+  if (!TOPUP_PACKAGES.includes(credits)) return;
+  await topUpCredits(db, workspace.id, credits);
+  revalidatePath("/", "layout");
+}
+
+function readProfile(formData: FormData) {
+  const text = (k: string) => String(formData.get(k) ?? "");
+  return {
+    shop_name: text("shop_name"),
+    tagline: text("tagline"),
+    voice: text("voice"),
+    brand_profile: text("brand_profile"),
+    description_structure: text("description_structure"),
+    banned_language: text("banned_language"),
+    policy_footer: text("policy_footer"),
+    require_policy_footer: formData.get("require_policy_footer") === "on",
+    google_sheets_webhook_url: text("google_sheets_webhook_url"),
+    next_item_number: Number(text("next_item_number") || 1),
+  };
+}
+
+function messageOf(err: unknown) {
+  if (err && typeof err === "object" && "issues" in err) {
+    const issues = (err as { issues: { message: string }[] }).issues;
+    return issues.map((i) => i.message).join(". ");
+  }
+  return err instanceof Error ? err.message : "Something went wrong";
+}
+
+export async function saveShopProfileAction(shopId: string, _prev: FormState, formData: FormData): Promise<FormState> {
+  const { db, workspace } = await requireAppSession();
+  try {
+    await updateShopProfile(db, workspace.id, shopId, readProfile(formData));
+  } catch (err) {
+    return { error: messageOf(err) };
+  }
+  revalidatePath("/", "layout");
+  return { saved: true };
+}
+
+export async function createShopProfileAction(_prev: FormState, formData: FormData): Promise<FormState> {
+  const { db, workspace } = await requireAppSession();
+  const shopName = String(formData.get("shop_name") ?? "").trim();
+  let id: string;
+  try {
+    id = (await createShopProfile(db, workspace.id, { shop_name: shopName })).id;
+  } catch (err) {
+    return { error: messageOf(err) };
+  }
+  cookies().set(ACTIVE_SHOP_COOKIE, id, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 365 });
+  revalidatePath("/", "layout");
+  redirect("/shop-profiles");
+}
+
+export async function setCopywritingModeAction(formData: FormData) {
+  const { db, workspace } = await requireAppSession();
+  const mode = formData.get("mode");
+  if (mode !== "cli_queue" && mode !== "direct_api") return;
+  await setCopywritingMode(db, workspace.id, mode);
+  revalidatePath("/", "layout");
+}

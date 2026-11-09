@@ -1,0 +1,3 @@
+# Use Supabase for Auth & Postgres Paired with Cloudflare R2 and CDN URL Referencing for Images
+
+We will use Supabase for authentication and multi-tenant Postgres (with Row-Level Security), store scraped AliExpress supplier image references as `alicdn.com` URLs in Postgres (zero bucket duplication), and store generated `Scene Variants`, `Sanitized Assets`, and direct uploads in Cloudflare R2 (S3-compatible object storage with 10 GB free storage and $0.00 bandwidth egress fees). This prevents high image storage and bandwidth egress bills while keeping the database and auth layer on Supabase's $0 Free tier up to 500 MB of relational data.

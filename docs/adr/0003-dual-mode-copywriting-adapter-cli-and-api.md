@@ -1,0 +1,3 @@
+# Use Dual-Mode Copywriting Engine Adapter (CLI Queue for Dev/Pilot, Direct API for Production)
+
+We will implement copywriting execution behind a `Copywriting Engine Adapter` supporting two modes toggled via configuration (`COPYWRITING_MODE="cli_queue" | "direct_api"`). In `cli_queue` mode, jobs queued in the web UI are claimed and completed by a local CLI agent (`pnpm jobs -- claim-next` / `complete`) using the Sharp 48-image contact sheet at $0 incremental API cost. In `direct_api` mode, the server executes the exact same vision prompt and `validateCopywritingDraft()` pipeline directly against Gemini/OpenAI APIs in-process.

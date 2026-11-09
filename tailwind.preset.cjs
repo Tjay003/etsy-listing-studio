@@ -1,0 +1,31 @@
+// Tailwind preset that maps the Listing Studio tokens (tokens.css) to utility classes.
+// Load tokens.css globally, then: presets: [require('./design-handoff/tokens/tailwind.preset.js')]
+module.exports = {
+  darkMode: ['class', '[data-theme="dark"]'],
+  theme: {
+    extend: {
+      colors: {
+        bg: 'var(--bg)', 'bg-2': 'var(--bg-2)', card: 'var(--card)',
+        ink: 'var(--ink)', muted: 'var(--muted)', line: 'var(--line)', hair: 'var(--hair)',
+        accent: { DEFAULT: 'var(--accent)', text: 'var(--accent-text)', soft: 'var(--accent-soft)', on: 'var(--on-accent)' },
+        ok: { bg: 'var(--ok-bg)', fg: 'var(--ok-fg)' },
+        warn: { bg: 'var(--warn-bg)', fg: 'var(--warn-fg)' },
+        info: { bg: 'var(--info-bg)', fg: 'var(--info-fg)' },
+        danger: { bg: 'var(--danger-bg)', fg: 'var(--danger-fg)' },
+      },
+      fontFamily: {
+        display: ['"Space Grotesk"', 'system-ui', 'sans-serif'],
+        sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+        mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
+      },
+      borderWidth: { DEFAULT: '2px', chip: '1.5px' },
+      borderRadius: { card: '14px', control: '10px', sm: '8px' },
+      boxShadow: {
+        'hard-sm': '2px 2px 0 var(--shadow)',
+        'hard-md': '3px 3px 0 var(--shadow)',
+        'hard-lg': '5px 5px 0 var(--shadow)',
+        'hard-accent': '3px 3px 0 var(--accent)',
+      },
+    },
+  },
+};

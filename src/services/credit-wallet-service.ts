@@ -1,0 +1,102 @@
+import { type Db, InsufficientCreditsError, NotFoundError } from "./errors";
+
+export { InsufficientCreditsError };
+
+export const TOPUP_PACKAGES = [500, 2000, 10000] as const;
+export type TopUpPackage = (typeof TOPUP_PACKAGES)[number];
+
+export interface CreditWallet {
+  workspace_id: string;
+  monthly_credits_remaining: number;
+  monthly_credits_limit: number;
+  topup_credits_balance: number;
+  billing_cycle_anchor: string;
+  updated_at: string;
+}
+
+export interface LedgerEntry {
+  id: string;
+  workspace_id: string;
+  operator_id: string | null;
+  product_id: string | null;
+  action_type: "scene_generation" | "vision_copywriting" | "credit_topup" | "monthly_reset";
+  provider: string | null;
+  credits_delta: number;
+  estimated_usd_cost: number | string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface Balances {
+  monthly_credits_remaining: number;
+  topup_credits_balance: number;
+}
+
+export interface DeductInput {
+  amount: number;
+  actionType: "scene_generation" | "vision_copywriting";
+  provider?: string;
+  productId?: string;
+  estimatedUsdCost?: number;
+  metadata?: Record<string, unknown>;
+}
+
+/** Credits an operator can spend right now: monthly allowance plus never-expiring top-ups. */
+export function totalAvailableCredits(w: Pick<CreditWallet, "monthly_credits_remaining" | "topup_credits_balance">) {
+  return w.monthly_credits_remaining + w.topup_credits_balance;
+}
+
+export async function getWallet(db: Db, workspaceId: string): Promise<CreditWallet> {
+  const { data, error } = await db.from("credit_wallets").select("*").eq("workspace_id", workspaceId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new NotFoundError("Workspace");
+  return data as CreditWallet;
+}
+
+export async function listLedger(db: Db, workspaceId: string, limit = 100): Promise<LedgerEntry[]> {
+  const { data, error } = await db
+    .from("credit_ledger")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .order("created_at", { ascending: false })
+    .order("id", { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(error.message);
+  return data as LedgerEntry[];
+}
+
+function toBalances(data: unknown): Balances {
+  const row = (Array.isArray(data) ? data[0] : data) as Balances;
+  return {
+    monthly_credits_remaining: row.monthly_credits_remaining,
+    topup_credits_balance: row.topup_credits_balance,
+  };
+}
+
+function mapRpcError(error: { message: string; code?: string }): Error {
+  if (/insufficient credits/i.test(error.message)) return new InsufficientCreditsError();
+  if (/workspace not found/i.test(error.message)) return new NotFoundError("Workspace");
+  return new Error(error.message);
+}
+
+/** Atomically spends credits (monthly first, then top-up) and appends a ledger entry. */
+export async function deductCredits(db: Db, workspaceId: string, input: DeductInput): Promise<Balances> {
+  const { data, error } = await db.rpc("deduct_credits", {
+    p_workspace_id: workspaceId,
+    p_amount: input.amount,
+    p_action_type: input.actionType,
+    p_provider: input.provider ?? null,
+    p_product_id: input.productId ?? null,
+    p_estimated_usd_cost: input.estimatedUsdCost ?? 0,
+    p_metadata: input.metadata ?? {},
+  });
+  if (error) throw mapRpcError(error);
+  return toBalances(data);
+}
+
+/** Atomically adds a top-up package to the non-expiring balance and records a `credit_topup` entry. */
+export async function topUpCredits(db: Db, workspaceId: string, credits: TopUpPackage): Promise<Balances> {
+  const { data, error } = await db.rpc("topup_credits", { p_workspace_id: workspaceId, p_credits: credits });
+  if (error) throw mapRpcError(error);
+  return toBalances(data);
+}

@@ -1,0 +1,91 @@
+/* Listing Studio design tokens
+ * Light = "Marketplace Orange" (Etsy-style #F1641E). Dark = "Warm Charcoal".
+ * Usage: <html data-theme="light|dark">. Without the attribute, the OS preference decides.
+ */
+
+:root,
+:root[data-theme="light"] {
+  /* Surfaces */
+  --bg: #F7F3EC;          /* page paper */
+  --bg-2: #EFE9DE;        /* sidebar, table headers, inset panels */
+  --card: #FFFFFF;
+  /* Ink */
+  --ink: #18181B;         /* text, borders */
+  --muted: #5B5750;       /* secondary text (7:1 on white) */
+  --line: #18181B;        /* 2px structural borders */
+  --hair: #E4DCCD;        /* 1.5px row dividers */
+  --shadow: #18181B;      /* hard offset shadow color */
+  /* Brand */
+  --accent: #F1641E;      /* primary orange; text on it is always #18181B */
+  --accent-text: #B23E05; /* orange used AS text on light surfaces (5.6:1) */
+  --accent-soft: #FDE6D8; /* selected rows, tweak boxes, dropzones */
+  --on-accent: #18181B;
+  /* Status (bg / fg pairs) */
+  --ok-bg: #DDF1E4;     --ok-fg: #14532D;
+  --warn-bg: #FBEFC9;   --warn-fg: #713F12;
+  --info-bg: #E0E8FD;   --info-fg: #1E3A8A;
+  --danger-bg: #FDE3E1; --danger-fg: #7F1D1D;
+  --live-dot: #22A05A;  /* extension connected, harvest running */
+}
+
+:root[data-theme="dark"] {
+  --bg: #121110;
+  --bg-2: #1A1917;
+  --card: #1F1D1A;
+  --ink: #F4EFE6;
+  --muted: #A8A196;
+  --line: #4A453E;
+  --hair: #2E2B27;
+  --shadow: #2E2A25;
+  --accent: #FF7A3D;
+  --accent-text: #FF9A66;
+  --accent-soft: #3A2416;
+  --on-accent: #18181B;
+  --ok-bg: #14301F;     --ok-fg: #86EFAC;
+  --warn-bg: #33280F;   --warn-fg: #FCD34D;
+  --info-bg: #172340;   --info-fg: #A5BFFF;
+  --danger-bg: #3A1717; --danger-fg: #FCA5A5;
+  --live-dot: #22A05A;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121110; --bg-2: #1A1917; --card: #1F1D1A; --ink: #F4EFE6; --muted: #A8A196;
+    --line: #4A453E; --hair: #2E2B27; --shadow: #2E2A25; --accent: #FF7A3D; --accent-text: #FF9A66;
+    --accent-soft: #3A2416; --on-accent: #18181B;
+    --ok-bg: #14301F; --ok-fg: #86EFAC; --warn-bg: #33280F; --warn-fg: #FCD34D;
+    --info-bg: #172340; --info-fg: #A5BFFF; --danger-bg: #3A1717; --danger-fg: #FCA5A5;
+  }
+}
+
+:root {
+  /* Type */
+  --font-display: 'Space Grotesk', system-ui, sans-serif;     /* titles, stat numbers: 600–700 */
+  --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;    /* UI + body: 400–700 */
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;     /* item #, credits, badges: 500–600 */
+  --text-xs: 11px; --text-sm: 13px; --text-base: 14px; --text-md: 16px;
+  --text-lg: 18px; --text-xl: 22px; --text-2xl: 32px; --text-3xl: 40px;
+
+  /* Shape */
+  --border: 2px;          /* cards, buttons, inputs */
+  --border-chip: 1.5px;   /* badges, chips, row dividers */
+  --radius-card: 14px;
+  --radius-control: 10px;
+  --radius-sm: 8px;
+  --radius-pill: 999px;
+
+  /* Hard offset shadows (no blur, ever) */
+  --shadow-sm: 2px 2px 0 var(--shadow);
+  --shadow-md: 3px 3px 0 var(--shadow);
+  --shadow-lg: 5px 5px 0 var(--shadow);
+  --shadow-accent: 3px 3px 0 var(--accent);  /* selected preset, approved variant */
+
+  /* Spacing (4px grid) */
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-7: 28px; --space-8: 32px;
+
+  /* Layout */
+  --sidebar-w: 248px;
+  --rail-w: 72px;         /* collapsed sidebar, used in the Studio workbench */
+  --control-h: 44px;      /* minimum touch target */
+}

@@ -1,0 +1,145 @@
+import { ArrowRight } from "lucide-react";
+import { requireAppSession } from "@/lib/app-session";
+import { actionLabel, creditsSpent, formatDelta } from "@/lib/ledger-format";
+import { listLedger, totalAvailableCredits } from "@/services/credit-wallet-service";
+import { topUpAction } from "../actions";
+
+const PACKS = [
+  { credits: 500, products: 31, featured: false },
+  { credits: 2000, products: 125, featured: true },
+  { credits: 10000, products: 625, featured: false },
+];
+
+const COSTS = [
+  ["Scene variant (each)", "4 cr"],
+  ["Vision copy, cloud API", "1 cr"],
+  ["Vision copy, CLI queue", "0 cr"],
+  ["Metadata Cleaner", "0 cr"],
+];
+
+const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+
+export default async function CreditsPage() {
+  const { db, user, workspace, wallet } = await requireAppSession();
+  const ledger = await listLedger(db, workspace.id, 100);
+  const total = totalAvailableCredits(wallet);
+  const used = Math.max(wallet.monthly_credits_limit - wallet.monthly_credits_remaining, 0);
+  const pct = wallet.monthly_credits_limit ? Math.min(100, Math.round((used / wallet.monthly_credits_limit) * 100)) : 0;
+  const spent = creditsSpent(ledger);
+
+  return (
+    <div className="mx-auto max-w-[1280px] space-y-6">
+      <div>
+        <h1 className="text-[32px] leading-tight">Credit Wallet</h1>
+        <p className="mt-1 text-muted">
+          <span data-testid="wallet-total">{total.toLocaleString("en-US")}</span> credits available. Monthly credits are spent first, then top-ups.
+        </p>
+      </div>
+
+      <section className="grid gap-4 md:grid-cols-3" aria-label="Wallet summary">
+        <div className="card p-5">
+          <p className="text-sm font-semibold text-muted">Monthly allowance left</p>
+          <p className="mt-2 font-display text-[40px] font-bold leading-none">
+            <span data-testid="monthly-remaining">{wallet.monthly_credits_remaining.toLocaleString("en-US")}</span>
+            <span className="ml-2 font-mono text-sm font-semibold text-muted">/ {wallet.monthly_credits_limit.toLocaleString("en-US")}</span>
+          </p>
+          <div
+            role="progressbar"
+            aria-label="Monthly allowance used"
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="mt-4 h-4 overflow-hidden rounded-full border bg-bg-2"
+          >
+            <div className="h-full border-r bg-accent" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="mt-3 text-sm text-muted">{used.toLocaleString("en-US")} used this cycle</p>
+        </div>
+
+        <div className="card p-5">
+          <p className="text-sm font-semibold text-muted">Top-up balance</p>
+          <p className="mt-2 font-display text-[40px] font-bold leading-none" data-testid="topup-balance">
+            {wallet.topup_credits_balance.toLocaleString("en-US")}
+          </p>
+          <span className="chip mt-4 border bg-ok-bg text-ok-fg">NEVER EXPIRES</span>
+        </div>
+
+        <div className="card p-5">
+          <p className="text-sm font-semibold text-muted">Credits spent (recent)</p>
+          <p className="mt-2 font-display text-[40px] font-bold leading-none">{spent.toLocaleString("en-US")}</p>
+          <p className="mt-4 text-sm text-muted">CLI-queue copywriting runs at 0 credits.</p>
+        </div>
+      </section>
+
+      <div className="grid gap-6 xl:grid-cols-[1fr_340px]">
+        <section className="card min-w-0 overflow-hidden" aria-label="Usage ledger">
+          <div className="flex items-center gap-3 border-b px-5 py-4">
+            <h2 className="text-lg">Usage ledger</h2>
+            <span className="mono-head">Immutable · newest first</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="bg-bg-2">
+                <tr className="mono-head">
+                  <th className="px-5 py-3 font-semibold">When</th>
+                  <th className="px-3 py-3 font-semibold">Operator</th>
+                  <th className="px-3 py-3 font-semibold">Action</th>
+                  <th className="px-5 py-3 text-right font-semibold">Credits</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ledger.map((e) => (
+                  <tr key={e.id} className="border-t-chip border-hair">
+                    <td className="whitespace-nowrap px-5 py-3 font-mono text-xs">{when.format(new Date(e.created_at))}</td>
+                    <td className="px-3 py-3 font-semibold">{e.operator_id === user.id ? user.email.split("@")[0] : e.operator_id ? "teammate" : "system"}</td>
+                    <td className="px-3 py-3">
+                      <span className="block font-semibold">{actionLabel(e)}</span>
+                      {e.provider && <span className="font-mono text-xs text-muted">{e.provider}</span>}
+                    </td>
+                    <td className={`px-5 py-3 text-right font-mono font-semibold ${e.credits_delta > 0 ? "text-ok-fg" : ""}`}>
+                      {formatDelta(e.credits_delta)}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <aside id="add-credits" className="space-y-3" aria-label="Add more credits">
+          <h2 className="text-lg">Add more credits</h2>
+          {PACKS.map((p) => (
+            <form key={p.credits} action={topUpAction}>
+              <input type="hidden" name="credits" value={p.credits} />
+              <button
+                type="submit"
+                className={`card flex w-full items-center justify-between gap-3 p-4 text-left transition-transform active:translate-x-[2px] active:translate-y-[2px] ${p.featured ? "bg-accent text-accent-on" : ""}`}
+              >
+                <span>
+                  <span className="font-display text-2xl font-bold">+{p.credits.toLocaleString("en-US")}</span>
+                  {p.featured && <span className="chip ml-2 border bg-ink text-bg">MOST PICKED</span>}
+                  <span className="block text-sm">about {p.products} products with 4 scenes each</span>
+                </span>
+                <span className="text-right font-mono text-sm font-semibold">
+                  [PRICE]
+                  <span className="mt-1 flex items-center justify-end gap-1 font-sans font-bold">Buy <ArrowRight size={14} /></span>
+                </span>
+              </button>
+            </form>
+          ))}
+          <div className="rounded-card border border-dashed p-4">
+            <h3 className="mb-2 text-sm">What costs credits</h3>
+            <dl className="space-y-1 text-sm">
+              {COSTS.map(([k, v]) => (
+                <div key={k} className="flex justify-between">
+                  <dt>{k}</dt>
+                  <dd className="font-mono">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,75 @@
+import { requireAppSession } from "@/lib/app-session";
+import { setActiveShop, setCopywritingModeAction } from "../actions";
+import NewShopForm from "./new-shop-form";
+import ShopProfileForm from "./shop-profile-form";
+
+const MODES = [
+  { value: "cli_queue", title: "CLI queue · $0", body: "Jobs wait for your local agent to claim them." },
+  { value: "direct_api", title: "Direct cloud API · 1 cr", body: "Runs on the server right away. No worker needed." },
+] as const;
+
+export default async function ShopProfilesPage() {
+  const { workspace, shopProfiles, activeShop } = await requireAppSession();
+
+  return (
+    <div className="mx-auto max-w-[1280px]">
+      <h1 className="text-[32px] leading-tight">Shop Profiles</h1>
+      <div className="mt-6 grid gap-6 lg:grid-cols-[340px_1fr]">
+        <div className="space-y-4">
+          <ul className="space-y-3" aria-label="Shop profiles">
+            {shopProfiles.map((s) => {
+              const active = s.id === activeShop.id;
+              return (
+                <li key={s.id}>
+                  <form action={setActiveShop.bind(null, s.id)}>
+                    <button
+                      type="submit"
+                      aria-current={active ? "true" : undefined}
+                      className={`card flex w-full items-center gap-3 p-3 text-left ${active ? "bg-accent text-accent-on shadow-hard-lg" : ""}`}
+                    >
+                      <span className="grid h-11 w-11 shrink-0 place-items-center rounded-control border bg-card font-display text-sm font-bold text-ink">
+                        {s.shop_name.slice(0, 2).toUpperCase()}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block truncate font-bold">{s.shop_name}</span>
+                        <span className="font-mono text-xs">next #{String(s.next_item_number).padStart(3, "0")}</span>
+                      </span>
+                    </button>
+                  </form>
+                </li>
+              );
+            })}
+          </ul>
+          <div className="rounded-card border border-dashed p-4"><NewShopForm /></div>
+
+          <section className="card p-4" aria-label="Copywriting engine">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-base">Copywriting engine</h2>
+              <span className="chip border">WORKSPACE</span>
+            </div>
+            <div className="space-y-2">
+              {MODES.map((m) => {
+                const selected = workspace.copywriting_mode === m.value;
+                return (
+                  <form key={m.value} action={setCopywritingModeAction}>
+                    <input type="hidden" name="mode" value={m.value} />
+                    <button
+                      type="submit"
+                      aria-pressed={selected}
+                      className={`w-full rounded-control border-chip p-3 text-left ${selected ? "border-line bg-accent-soft" : "border-hair"}`}
+                    >
+                      <span className="block text-sm font-bold">{m.title}</span>
+                      <span className="text-sm text-muted">{m.body}</span>
+                    </button>
+                  </form>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+
+        <ShopProfileForm shop={activeShop} />
+      </div>
+    </div>
+  );
+}

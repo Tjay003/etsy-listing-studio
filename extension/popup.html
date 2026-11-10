@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Listing Studio Extension</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="popup-root">
+    <!-- Header -->
+    <header class="popup-header">
+      <div class="logo-group">
+        <div class="logo-mark">S</div>
+        <span class="logo-title">Listing Studio</span>
+      </div>
+      <div class="synced-badge" id="synced-badge">
+        <span class="synced-dot"></span>
+        <span id="synced-text">Synced</span>
+      </div>
+    </header>
+
+    <!-- Account / Shop Bar -->
+    <div class="account-bar">
+      <div class="avatar-badge" id="user-initials">OP</div>
+      <div class="account-info">
+        <span class="account-name" id="workspace-name">My Workspace</span>
+        <span class="account-hint" id="account-hint">Signed in from Studio tab</span>
+      </div>
+      <select class="shop-select" id="shop-select" title="Active Shop Profile">
+        <option value="">Default Shop</option>
+      </select>
+    </div>
+
+    <!-- Tabs Navigation -->
+    <div class="tabs-nav" role="tablist">
+      <button class="tab-btn active" id="tab-btn-this" role="tab" aria-selected="true">This tab</button>
+      <button class="tab-btn" id="tab-btn-bulk" role="tab" aria-selected="false">Bulk queue · <span id="queue-count-badge">0</span></button>
+    </div>
+
+    <!-- TAB 1: THIS TAB -->
+    <div class="tab-panel active" id="panel-this">
+      <div class="detected-card">
+        <div class="product-thumb-placeholder">
+          <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#18181B" stroke-width="2">
+            <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+            <circle cx="8.5" cy="8.5" r="1.5"></circle>
+            <polyline points="21 15 16 10 5 21"></polyline>
+          </svg>
+        </div>
+        <div class="detected-details">
+          <span class="detected-title" id="tab-title">Detecting product...</span>
+          <span class="detected-url" id="tab-url">Checking active AliExpress tab...</span>
+        </div>
+      </div>
+
+      <div class="counts-grid">
+        <div class="count-box">
+          <span class="count-lbl">MAIN</span>
+          <span class="count-val" id="this-main-cnt">0</span>
+        </div>
+        <div class="count-box">
+          <span class="count-lbl">VAR</span>
+          <span class="count-val" id="this-var-cnt">0</span>
+        </div>
+        <div class="count-box">
+          <span class="count-lbl">DESC</span>
+          <span class="count-val" id="this-desc-cnt">0</span>
+        </div>
+      </div>
+
+      <button class="btn-primary-send" id="btn-send-active">
+        ⚡ Send to Studio as <span id="next-item-target">#Next</span>
+      </button>
+
+      <div class="bulk-paste-box">
+        <span class="bulk-paste-title">Got a list of links?</span>
+        <textarea id="bulk-paste-input" placeholder="Paste AliExpress links, one per line"></textarea>
+        <button class="btn-secondary-add" id="btn-add-bulk-paste">Add to bulk queue</button>
+      </div>
+    </div>
+
+    <!-- TAB 2: BULK QUEUE -->
+    <div class="tab-panel" id="panel-bulk">
+      <div class="queue-header-stats">
+        <div class="queue-stat-row">
+          <span class="queue-big-stat" id="queue-completed-stat">0</span>
+          <span class="queue-sub-stat">/ <span id="queue-total-stat">0</span> sent</span>
+          <span class="queue-time-est" id="queue-time-est">Queue idle</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="queue-progress-bar" style="width: 0%;"></div>
+        </div>
+        <div class="queue-controls">
+          <button class="btn-ctrl" id="btn-queue-toggle">Pause</button>
+          <button class="btn-ctrl" id="btn-queue-retry">Retry failed</button>
+          <button class="btn-ctrl" id="btn-queue-clear">Clear</button>
+        </div>
+      </div>
+
+      <div class="queue-list" id="queue-list-container">
+        <!-- Queue rows injected dynamically -->
+        <div class="empty-queue-msg" id="empty-queue-msg">No products in harvest queue. Paste URLs above to start.</div>
+      </div>
+
+      <div class="queue-footer-warning">
+        Keep Chrome open. Tabs open in the background and close on their own.
+      </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="popup-footer">
+      <a class="footer-link" id="link-open-studio" target="_blank" href="http://localhost:3000/catalog">
+        Open Studio ↗
+      </a>
+      <div class="footer-credit-pill">
+        ⚡ <span id="footer-credit-cnt">Wallet</span>
+      </div>
+    </footer>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>

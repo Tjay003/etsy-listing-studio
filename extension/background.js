@@ -1,0 +1,463 @@
+// ==========================================
+// BACKGROUND.JS — MV3 Service Worker
+// Description Interceptor & Bulk Harvest Queue
+// ==========================================
+
+function getCleanUrlPath(urlStr) {
+  if (!urlStr) return "";
+  try {
+    const url = new URL(urlStr);
+    return url.origin + url.pathname;
+  } catch (e) {
+    return urlStr;
+  }
+}
+
+function extractAliExpressId(urlStr) {
+  if (!urlStr) return "";
+  const match = urlStr.match(/\/item\/(\d+)\.html/i) || urlStr.match(/\/item\/(\d+)/i);
+  return match ? match[1] : "";
+}
+
+// ------------------------------------------
+// 1. XHR DESCRIPTION IMAGE INTERCEPTION
+// ------------------------------------------
+chrome.webRequest.onCompleted.addListener(
+  (details) => {
+    if (!details.url) return;
+    const url = details.url;
+    const tabId = details.tabId;
+    if (tabId === -1) return;
+
+    let realDescUrl = url;
+    try {
+      const parsedUrl = new URL(url);
+      const innerUrl = parsedUrl.searchParams.get("url");
+      if (innerUrl) {
+        realDescUrl = decodeURIComponent(innerUrl);
+      }
+    } catch (e) {}
+
+    const isDescUrl =
+      realDescUrl.includes("desc.htm") ||
+      realDescUrl.includes("descriptionModule") ||
+      realDescUrl.includes("/desc/") ||
+      realDescUrl.includes("description");
+
+    if (!isDescUrl) return;
+
+    try {
+      const hostname = new URL(realDescUrl).hostname;
+      const isAllowedDomain =
+        hostname.endsWith("aliexpress.com") ||
+        hostname.endsWith("aliexpress.us") ||
+        hostname.endsWith("alicdn.com") ||
+        hostname.endsWith("aliexpress-media.com");
+      if (!isAllowedDomain) return;
+    } catch (e) {
+      return;
+    }
+
+    chrome.tabs.get(tabId, (tab) => {
+      if (chrome.runtime.lastError || !tab || !tab.url) return;
+      const cleanTabUrl = getCleanUrlPath(tab.url);
+
+      fetch(realDescUrl, {
+        headers: {
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+          Referer: "https://www.aliexpress.us/",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        },
+      })
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.text();
+        })
+        .then((html) => {
+          const regex =
+            /(?:https?:)?\/\/[^\s"'<>]*?(?:alicdn\.com|aliexpress-media\.com)[^\s"'<>]*?(?:\.(?:jpg|png|jpeg|webp)|\/kf\/[a-zA-Z0-9_-]+)[^\s"'<>]*/gi;
+          const images = new Set();
+          let m;
+          while ((m = regex.exec(html)) !== null) {
+            let imgUrl = m[0];
+            imgUrl = imgUrl
+              .replace(/_\d+x\d+[^.]*\.(jpg|png|jpeg|webp)/, ".$1")
+              .replace(/_\.webp$/, "");
+            if (imgUrl.startsWith("//")) imgUrl = "https:" + imgUrl;
+            images.add(imgUrl);
+          }
+          const imgArray = Array.from(images);
+          if (imgArray.length > 0) {
+            const cacheKey = `desc_${tabId}`;
+            chrome.storage.session.get([cacheKey], (existing) => {
+              const cacheData = existing[cacheKey] || {};
+              let mergedImages = new Set();
+              if (cacheData.tabUrl === cleanTabUrl) {
+                mergedImages = new Set([...(cacheData.images || []), ...imgArray]);
+              } else {
+                mergedImages = new Set(imgArray);
+              }
+              chrome.storage.session.set({
+                [cacheKey]: {
+                  tabUrl: cleanTabUrl,
+                  images: Array.from(mergedImages),
+                  timestamp: Date.now(),
+                },
+              });
+            });
+          }
+        })
+        .catch((err) => {
+          console.warn("[Background] Error parsing description HTML:", err.message);
+        });
+    });
+  },
+  {
+    urls: [
+      "*://*.alicdn.com/*desc*",
+      "*://*.alicdn.com/*description*",
+      "*://*.aliexpress-media.com/*desc*",
+      "*://*.aliexpress-media.com/*description*",
+      "*://*.aliexpress.com/*desc*",
+      "*://*.aliexpress.com/*description*",
+      "*://*.aliexpress.us/*desc*",
+      "*://*.aliexpress.us/*description*",
+      "*://fourier.aliexpress.com/*",
+    ],
+  }
+);
+
+chrome.tabs.onRemoved.addListener((tabId) => {
+  chrome.storage.session.remove(`desc_${tabId}`);
+});
+
+// ------------------------------------------
+// 2. HELPER: UPLOAD SCRAPED PRODUCT
+// ------------------------------------------
+async function uploadScrapedProduct(scrapedData, tabUrl, tabId) {
+  const localData = await chrome.storage.local.get(["studioSession"]);
+  const session = localData.studioSession;
+
+  if (!session || !session.accessToken || !session.workspace?.id) {
+    throw new Error("No active Studio session. Please sign in to Listing Studio.");
+  }
+
+  const studioUrl = (session.studioUrl || "http://localhost:3000").replace(/\/+$/, "");
+  const workspaceId = session.workspace.id;
+  const shopProfileId = session.activeShop?.id;
+
+  // Retrieve any intercepted description images from session storage
+  let interceptedDescImages = [];
+  if (tabId) {
+    try {
+      const cacheKey = `desc_${tabId}`;
+      const cacheResult = await chrome.storage.session.get([cacheKey]);
+      if (cacheResult[cacheKey]?.images) {
+        interceptedDescImages = cacheResult[cacheKey].images;
+      }
+    } catch (e) {}
+  }
+
+  // Merge and deduplicate images
+  const mainSet = new Set(scrapedData.main_images || []);
+  const varSet = new Set(
+    (scrapedData.variation_images || []).map((v) => (typeof v === "object" ? v.url : v))
+  );
+  const descSet = new Set(scrapedData.description_images || []);
+
+  interceptedDescImages.forEach((img) => {
+    if (!mainSet.has(img) && !varSet.has(img)) {
+      descSet.add(img);
+    }
+  });
+
+  const payload = {
+    shopProfileId,
+    sourceUrl: getCleanUrlPath(tabUrl),
+    sourceProductId: extractAliExpressId(tabUrl),
+    title: scrapedData.title || "Untitled Product",
+    supplierPrice: scrapedData.price || "",
+    specs: scrapedData.specs || {},
+    descriptionText: scrapedData.description_text || "",
+    mainImages: Array.from(mainSet),
+    variationImages: scrapedData.variation_images || [],
+    descriptionImages: Array.from(descSet),
+  };
+
+  const targetUrl = `${studioUrl}/api/workspaces/${workspaceId}/products/ingest`;
+  const res = await fetch(targetUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session.accessToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Ingest failed (${res.status}): ${errText}`);
+  }
+
+  const data = await res.json();
+  return data;
+}
+
+// ------------------------------------------
+// 3. BULK HARVEST QUEUE ENGINE
+// ------------------------------------------
+async function getQueueState() {
+  const result = await chrome.storage.local.get(["bulkHarvestQueue"]);
+  return (
+    result.bulkHarvestQueue || {
+      status: "idle",
+      activeTabId: null,
+      items: [],
+    }
+  );
+}
+
+async function setQueueState(state) {
+  await chrome.storage.local.set({ bulkHarvestQueue: state });
+}
+
+async function processNextQueueItem() {
+  const queue = await getQueueState();
+  if (queue.status !== "running") return;
+
+  const pendingItemIndex = queue.items.findIndex((item) => item.status === "queued");
+  if (pendingItemIndex === -1) {
+    queue.status = "completed";
+    queue.activeTabId = null;
+    await setQueueState(queue);
+    console.log("[BulkQueue] All queued items processed!");
+    return;
+  }
+
+  const item = queue.items[pendingItemIndex];
+  item.status = "opening_tab";
+  item.startedAt = Date.now();
+  await setQueueState(queue);
+
+  let tab = null;
+  try {
+    tab = await chrome.tabs.create({ url: item.cleanUrl, active: false });
+    item.tabId = tab.id;
+    queue.activeTabId = tab.id;
+    await setQueueState(queue);
+
+    // Wait for tab load completion
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        chrome.tabs.onUpdated.removeListener(listener);
+        reject(new Error("Tab navigation timed out after 30s"));
+      }, 30000);
+
+      function listener(tabId, changeInfo) {
+        if (tabId === tab.id && changeInfo.status === "complete") {
+          chrome.tabs.onUpdated.removeListener(listener);
+          clearTimeout(timeout);
+          resolve(true);
+        }
+      }
+      chrome.tabs.onUpdated.addListener(listener);
+    });
+
+    // Wait 1200ms for client hydration
+    await new Promise((r) => setTimeout(r, 1200));
+
+    item.status = "scraping";
+    await setQueueState(queue);
+
+    // Send harvest message to tab
+    const harvestResponse = await new Promise((resolve, reject) => {
+      chrome.tabs.sendMessage(tab.id, { action: "harvestFullProduct" }, (res) => {
+        if (chrome.runtime.lastError) {
+          reject(new Error(chrome.runtime.lastError.message));
+        } else if (!res || !res.success) {
+          reject(new Error(res?.error || "Failed to harvest page DOM"));
+        } else {
+          resolve(res.data);
+        }
+      });
+    });
+
+    item.status = "uploading";
+    await setQueueState(queue);
+
+    const uploadRes = await uploadScrapedProduct(harvestResponse, item.cleanUrl, tab.id);
+
+    item.status = "completed";
+    item.itemNumber = uploadRes.itemNumber;
+    item.counts = uploadRes.imageCounts;
+    item.finishedAt = Date.now();
+  } catch (err) {
+    console.error(`[BulkQueue] Failed to harvest item ${item.cleanUrl}:`, err);
+    item.status = "failed";
+    item.error = err.message || "Failed";
+    item.finishedAt = Date.now();
+  } finally {
+    if (tab?.id) {
+      try {
+        await chrome.tabs.remove(tab.id);
+      } catch (e) {}
+    }
+    queue.activeTabId = null;
+    await setQueueState(queue);
+
+    // Cooldown before processing next URL
+    setTimeout(() => {
+      processNextQueueItem();
+    }, 1500);
+  }
+}
+
+// ------------------------------------------
+// 4. MESSAGE ROUTER
+// ------------------------------------------
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  if (request.action === "STUDIO_AUTH_SYNC") {
+    console.log("[Background] Received STUDIO_AUTH_SYNC:", request.session?.user?.email);
+    chrome.storage.local.set({ studioSession: request.session });
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (request.action === "get_desc_images") {
+    const tabId = request.tabId;
+    const cleanRequestUrl = getCleanUrlPath(request.tabUrl);
+    const cacheKey = `desc_${tabId}`;
+    chrome.storage.session.get([cacheKey], (result) => {
+      const cacheData = result[cacheKey] || {};
+      if (cacheData.images && cacheData.images.length > 0) {
+        if (!cleanRequestUrl || cacheData.tabUrl === cleanRequestUrl) {
+          sendResponse({ images: cacheData.images });
+          return;
+        }
+      }
+      sendResponse({ images: [] });
+    });
+    return true;
+  }
+
+  if (request.action === "HARVEST_ACTIVE_TAB") {
+    (async () => {
+      try {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        const activeTab = tabs[0];
+        if (!activeTab || !activeTab.id) {
+          throw new Error("No active tab found");
+        }
+
+        const harvestRes = await new Promise((resolve, reject) => {
+          chrome.tabs.sendMessage(activeTab.id, { action: "harvestFullProduct" }, (res) => {
+            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+            else if (!res || !res.success) reject(new Error(res?.error || "Harvest failed"));
+            else resolve(res.data);
+          });
+        });
+
+        const uploadResult = await uploadScrapedProduct(harvestRes, activeTab.url, activeTab.id);
+        sendResponse({ success: true, ...uploadResult });
+      } catch (err) {
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  if (request.action === "ENQUEUE_BULK_URLS") {
+    (async () => {
+      try {
+        const { urls, autoStart = true } = request;
+        if (!Array.isArray(urls) || urls.length === 0) {
+          throw new Error("No URLs provided");
+        }
+
+        const queue = await getQueueState();
+        const newItems = urls
+          .map((url) => url.trim())
+          .filter((url) => Boolean(url))
+          .map((url) => {
+            const clean = getCleanUrlPath(url);
+            const id = extractAliExpressId(url);
+            return {
+              id: crypto.randomUUID(),
+              rawUrl: url,
+              cleanUrl: clean,
+              sourceProductId: id,
+              status: "queued",
+              tabId: null,
+            };
+          });
+
+        queue.items.push(...newItems);
+        if (autoStart && queue.status !== "running") {
+          queue.status = "running";
+        }
+        await setQueueState(queue);
+
+        if (queue.status === "running") {
+          processNextQueueItem();
+        }
+
+        sendResponse({ success: true, count: newItems.length });
+      } catch (err) {
+        sendResponse({ success: false, error: err.message });
+      }
+    })();
+    return true;
+  }
+
+  if (request.action === "PAUSE_QUEUE") {
+    (async () => {
+      const queue = await getQueueState();
+      queue.status = "paused";
+      await setQueueState(queue);
+      sendResponse({ success: true });
+    })();
+    return true;
+  }
+
+  if (request.action === "RESUME_QUEUE") {
+    (async () => {
+      const queue = await getQueueState();
+      queue.status = "running";
+      await setQueueState(queue);
+      processNextQueueItem();
+      sendResponse({ success: true });
+    })();
+    return true;
+  }
+
+  if (request.action === "RETRY_FAILED_QUEUE") {
+    (async () => {
+      const queue = await getQueueState();
+      queue.items.forEach((item) => {
+        if (item.status === "failed") {
+          item.status = "queued";
+          delete item.error;
+        }
+      });
+      queue.status = "running";
+      await setQueueState(queue);
+      processNextQueueItem();
+      sendResponse({ success: true });
+    })();
+    return true;
+  }
+
+  if (request.action === "CLEAR_QUEUE") {
+    (async () => {
+      await setQueueState({ status: "idle", activeTabId: null, items: [] });
+      sendResponse({ success: true });
+    })();
+    return true;
+  }
+
+  if (request.action === "GET_QUEUE_STATE") {
+    getQueueState().then((state) => sendResponse({ success: true, queue: state }));
+    return true;
+  }
+});

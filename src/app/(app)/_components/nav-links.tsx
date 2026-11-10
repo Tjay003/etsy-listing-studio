@@ -13,7 +13,7 @@ interface Item {
 
 const ITEMS: Item[] = [
   { href: "/catalog", label: "Catalog & Ingest", icon: Package, ready: true },
-  { href: "/studio", label: "Listing & Scene Studio", icon: Sparkles, ready: false },
+  { href: "/studio", label: "Listing & Scene Studio", icon: Sparkles, ready: true },
   { href: "/scrubber", label: "Metadata Cleaner", icon: ShieldCheck, ready: true },
   { href: "/sheets", label: "Sheets & Export", icon: Sheet, ready: false },
   { href: "/credits", label: "Credits & Usage", icon: Wallet, ready: true },

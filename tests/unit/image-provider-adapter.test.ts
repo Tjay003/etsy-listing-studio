@@ -1,0 +1,230 @@
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import sharp from "sharp";
+import {
+  FakeImageProvider,
+  OpenAiImageProvider,
+  GoogleNanoBananaProvider,
+  applyStrictProductLock,
+  extractProductCutout,
+  getImageProvider,
+  setImageProviderForTesting,
+  SCENE_PRESETS,
+  type GenerateSceneInput,
+} from "@/services/image-provider-adapter";
+
+describe("ImageProviderAdapter (Seam 1)", () => {
+  let sampleProductBuffer: Buffer;
+
+  beforeEach(async () => {
+    // Create a 200x200 sample product on transparent/white background
+    sampleProductBuffer = await sharp({
+      create: {
+        width: 200,
+        height: 200,
+        channels: 4,
+        background: { r: 255, g: 0, b: 0, alpha: 1 }, // red product
+      },
+    })
+      .png()
+      .toBuffer();
+  });
+
+  afterEach(() => {
+    setImageProviderForTesting(null);
+    vi.restoreAllMocks();
+  });
+
+  it("FakeImageProvider generates deterministic 1024x1024 image buffers", async () => {
+    const fake = new FakeImageProvider();
+    const results = await fake.generateSceneVariants({
+      provider: "openai-gpt-image",
+      prompt: "A beautiful marble pedestal",
+      referenceImage: sampleProductBuffer,
+      count: 2,
+    });
+
+    expect(results).toHaveLength(2);
+    expect(results[0].width).toBe(1024);
+    expect(results[0].height).toBe(1024);
+    expect(results[0].provider).toBe("openai-gpt-image");
+    expect(results[0].modelId).toBe("fake-image-1");
+
+    const meta = await sharp(results[0].buffer).metadata();
+    expect(meta.width).toBe(1024);
+    expect(meta.height).toBe(1024);
+  });
+
+  it("OpenAiImageProvider calls /v1/images/edits with model gpt-image-1.5, input_fidelity high, 1024x1024", async () => {
+    const mockFetch = vi.fn().mockImplementation(async (url: string, init: RequestInit) => {
+      expect(url).toContain("/v1/images/edits");
+      expect(init.method).toBe("POST");
+
+      const body = init.body as FormData;
+      expect(body.get("model")).toBe("gpt-image-1.5");
+      expect(body.get("input_fidelity")).toBe("high");
+      expect(body.get("size")).toBe("1024x1024");
+      expect(body.get("prompt")).toBe("Marble pedestal hero");
+
+      // Generate a small 1x1 transparent png in base64
+      const dummyPng = await sharp({
+        create: {
+          width: 64,
+          height: 64,
+          channels: 4,
+          background: { r: 200, g: 200, b: 200, alpha: 1 },
+        },
+      })
+        .png()
+        .toBuffer();
+
+      return new Response(
+        JSON.stringify({
+          data: [{ b64_json: dummyPng.toString("base64") }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    const provider = new OpenAiImageProvider({ apiKey: "test-openai-key", fetchFn: mockFetch });
+    const results = await provider.generateSceneVariants({
+      provider: "openai-gpt-image",
+      prompt: "Marble pedestal hero",
+      referenceImage: sampleProductBuffer,
+      count: 1,
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0].provider).toBe("openai-gpt-image");
+    expect(results[0].modelId).toBe("gpt-image-1.5");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("GoogleNanoBananaProvider calls gemini-2.5-flash-image with image inlineData and responseModalities IMAGE", async () => {
+    const mockFetch = vi.fn().mockImplementation(async (url: string, init: RequestInit) => {
+      expect(url).toContain("gemini-2.5-flash-image:generateContent");
+      expect(init.method).toBe("POST");
+
+      const parsed = JSON.parse(init.body as string);
+      expect(parsed.generationConfig.responseModalities).toEqual(["IMAGE"]);
+      expect(parsed.contents[0].parts[0].inlineData).toBeDefined();
+      expect(parsed.contents[0].parts[1].text).toBe("Warm daily context");
+
+      const dummyPng = await sharp({
+        create: {
+          width: 64,
+          height: 64,
+          channels: 4,
+          background: { r: 100, g: 150, b: 200, alpha: 1 },
+        },
+      })
+        .png()
+        .toBuffer();
+
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  {
+                    inlineData: {
+                      mimeType: "image/png",
+                      data: dummyPng.toString("base64"),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    const provider = new GoogleNanoBananaProvider({ apiKey: "test-gemini-key", fetchFn: mockFetch });
+    const results = await provider.generateSceneVariants({
+      provider: "google-nanobanana",
+      prompt: "Warm daily context",
+      referenceImage: sampleProductBuffer,
+      count: 1,
+    });
+
+    expect(results).toHaveLength(1);
+    expect(results[0].provider).toBe("google-nanobanana");
+    expect(results[0].modelId).toBe("gemini-2.5-flash-image");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("Strict Product Lock: extractProductCutout and applyStrictProductLock composite 1:1 original pixels over scene", async () => {
+    // 1. Create a 400x400 white canvas with a distinct 100x100 blue square in center (the product)
+    const originalWithProduct = await sharp({
+      create: {
+        width: 400,
+        height: 400,
+        channels: 4,
+        background: { r: 255, g: 255, b: 255, alpha: 1 },
+      },
+    })
+      .composite([
+        {
+          input: await sharp({
+            create: {
+              width: 100,
+              height: 100,
+              channels: 4,
+              background: { r: 0, g: 0, b: 255, alpha: 1 }, // pure blue product
+            },
+          })
+            .png()
+            .toBuffer(),
+          top: 150,
+          left: 150,
+        },
+      ])
+      .png()
+      .toBuffer();
+
+    // 2. Extract cutout
+    const { cutout, mask } = await extractProductCutout(originalWithProduct);
+    expect(cutout).toBeDefined();
+    expect(mask).toBeDefined();
+
+    // 3. Create a 1024x1024 background scene (e.g. green background)
+    const generatedScene = await sharp({
+      create: {
+        width: 1024,
+        height: 1024,
+        channels: 4,
+        background: { r: 0, g: 200, b: 0, alpha: 1 }, // green scene
+      },
+    })
+      .png()
+      .toBuffer();
+
+    // 4. Composite product cutout on top
+    const composite = await applyStrictProductLock({
+      referenceImage: originalWithProduct,
+      generatedScene,
+    });
+
+    expect(composite).toBeDefined();
+    const compositeMeta = await sharp(composite).metadata();
+    expect(compositeMeta.width).toBe(1024);
+    expect(compositeMeta.height).toBe(1024);
+
+    // Verify center pixel has the blue product color (channels: RGB)
+    const { data } = await sharp(composite).raw().toBuffer({ resolveWithObject: true });
+    // Center pixel of 1024x1024 is at x=512, y=512. Index = (512 * 1024 + 512) * 4
+    const centerIdx = (512 * 1024 + 512) * compositeMeta.channels!;
+    // Blue product is in center: blue channel should be high (> 200) and red should be low (< 50)
+    expect(data[centerIdx + 2]).toBeGreaterThan(200); // B
+    expect(data[centerIdx]).toBeLessThan(50); // R
+  });
+
+  it("SCENE_PRESETS contains the 4 required presets", () => {
+    expect(SCENE_PRESETS.marble_wood_hero).toBeDefined();
+    expect(SCENE_PRESETS.hand_held_lifestyle).toBeDefined();
+    expect(SCENE_PRESETS.desk_flat_lay).toBeDefined();
+    expect(SCENE_PRESETS.warm_daily_context).toBeDefined();
+  });
+});

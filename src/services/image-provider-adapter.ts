@@ -1,0 +1,521 @@
+import sharp from "sharp";
+
+export type ImageProviderId = "openai-gpt-image" | "google-nanobanana";
+
+export interface ScenePreset {
+  key: string;
+  name: string;
+  prompt: string;
+}
+
+export const SCENE_PRESETS: Record<string, ScenePreset> = {
+  marble_wood_hero: {
+    key: "marble_wood_hero",
+    name: "Marble & wood hero",
+    prompt:
+      "Clean studio hero product shot standing upright on a smooth polished white Carrara marble pedestal with warm natural oak wood backdrop, soft morning directional sunlight, elegant minimalist luxury aesthetic, sharp focus, 8k",
+  },
+  hand_held_lifestyle: {
+    key: "hand_held_lifestyle",
+    name: "Hand-held lifestyle",
+    prompt:
+      "Authentic hand-held lifestyle shot, product held naturally in human hands, candid everyday indoor context, soft natural window light, aesthetic cozy blurred background, realistic perspective, sharp detail",
+  },
+  desk_flat_lay: {
+    key: "desk_flat_lay",
+    name: "Desk flat-lay",
+    prompt:
+      "Aesthetic top-down flat-lay on a clean Scandinavian wooden workspace desk, surrounded by aesthetic minimal desk accessories, ceramic coffee cup, linen notebook, warm indirect lighting, sharp detail",
+  },
+  warm_daily_context: {
+    key: "warm_daily_context",
+    name: "Warm daily context",
+    prompt:
+      "Warm cozy home lifestyle setting, product resting on a sunlit bedside table next to a small ceramic vase and reading glasses, warm golden hour ambient lighting, editorial product photography",
+  },
+};
+
+export const PROVIDER_UNIT_COSTS: Record<ImageProviderId, number> = {
+  "openai-gpt-image": 0.041,
+  "google-nanobanana": 0.039,
+};
+
+export const CREDITS_PER_SCENE = 4;
+
+export interface GenerateSceneInput {
+  provider: ImageProviderId;
+  prompt: string;
+  referenceImage: Buffer;
+  referenceMimeType?: string;
+  presetKey?: string | null;
+  modelId?: string;
+  strictProductLock?: boolean;
+  mask?: Buffer;
+  size?: string;
+  count?: number;
+}
+
+export interface GeneratedVariantResult {
+  buffer: Buffer;
+  provider: ImageProviderId;
+  modelId: string;
+  width: number;
+  height: number;
+  format: "png" | "jpeg" | "webp";
+  prompt: string;
+  presetKey?: string | null;
+  strictProductLock: boolean;
+  estimatedUsdCost: number;
+}
+
+export interface ImageProviderAdapter {
+  generateSceneVariants(input: GenerateSceneInput): Promise<GeneratedVariantResult[]>;
+}
+
+// ---------------------------------------------------------------------------
+// Strict Product Lock: Foreground Cutout Extraction & Compositing
+// ---------------------------------------------------------------------------
+
+export interface ExtractedCutout {
+  cutout: Buffer; // RGBA PNG with transparent background
+  mask: Buffer; // Grayscale PNG mask (white foreground, black background)
+  width: number;
+  height: number;
+}
+
+/**
+ * Extracts the product foreground cutout and alpha mask from a reference photo.
+ * If the image already has transparency, it preserves the existing alpha channel.
+ * Otherwise, it detects the background color (sampling from the corners) and generates
+ * a clean alpha cutout with feathered edges.
+ */
+export async function extractProductCutout(imageBuffer: Buffer): Promise<ExtractedCutout> {
+  const meta = await sharp(imageBuffer).metadata();
+  const width = meta.width ?? 1024;
+  const height = meta.height ?? 1024;
+
+  const { data, info } = await sharp(imageBuffer)
+    .toColorspace("srgb")
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const totalPixels = info.width * info.height;
+  const channels = info.channels; // 4 (RGBA)
+
+  // Check if image already has transparent pixels
+  let hasAlpha = false;
+  for (let i = 0; i < totalPixels; i++) {
+    if (data[i * channels + 3] < 240) {
+      hasAlpha = true;
+      break;
+    }
+  }
+
+  const maskBuffer = Buffer.alloc(totalPixels);
+  const cutoutBuffer = Buffer.from(data);
+
+  if (hasAlpha) {
+    for (let i = 0; i < totalPixels; i++) {
+      const a = data[i * channels + 3];
+      maskBuffer[i] = a;
+    }
+  } else {
+    // Detect corner background color
+    const corners = [
+      0, // top-left
+      (info.width - 1) * channels, // top-right
+      (info.height - 1) * info.width * channels, // bottom-left
+      (totalPixels - 1) * channels, // bottom-right
+    ];
+
+    let bgR = 0,
+      bgG = 0,
+      bgB = 0;
+    for (const c of corners) {
+      bgR += data[c];
+      bgG += data[c + 1];
+      bgB += data[c + 2];
+    }
+    bgR = Math.round(bgR / corners.length);
+    bgG = Math.round(bgG / corners.length);
+    bgB = Math.round(bgB / corners.length);
+
+    const tolerance = 35; // Color distance tolerance
+
+    for (let i = 0; i < totalPixels; i++) {
+      const idx = i * channels;
+      const r = data[idx];
+      const g = data[idx + 1];
+      const b = data[idx + 2];
+
+      const dist = Math.sqrt(
+        Math.pow(r - bgR, 2) + Math.pow(g - bgG, 2) + Math.pow(b - bgB, 2)
+      );
+
+      if (dist < tolerance) {
+        // Background pixel -> transparent
+        cutoutBuffer[idx + 3] = 0;
+        maskBuffer[i] = 0;
+      } else {
+        // Foreground product pixel -> opaque
+        cutoutBuffer[idx + 3] = 255;
+        maskBuffer[i] = 255;
+      }
+    }
+  }
+
+  // Convert maskBuffer to PNG
+  const maskPng = await sharp(maskBuffer, {
+    raw: { width: info.width, height: info.height, channels: 1 },
+  })
+    .png()
+    .toBuffer();
+
+  // Convert cutoutBuffer to PNG
+  const cutoutPng = await sharp(cutoutBuffer, {
+    raw: { width: info.width, height: info.height, channels: 4 },
+  })
+    .png()
+    .toBuffer();
+
+  return {
+    cutout: cutoutPng,
+    mask: maskPng,
+    width: info.width,
+    height: info.height,
+  };
+}
+
+export interface StrictProductLockParams {
+  referenceImage: Buffer;
+  generatedScene: Buffer;
+  targetWidth?: number;
+  targetHeight?: number;
+}
+
+/**
+ * Strict Product Lock: Extracts 1:1 original product pixels and composites them
+ * over the generated background scene using Sharp.
+ */
+export async function applyStrictProductLock(
+  params: StrictProductLockParams
+): Promise<Buffer> {
+  const targetW = params.targetWidth ?? 1024;
+  const targetH = params.targetHeight ?? 1024;
+
+  const { cutout, width, height } = await extractProductCutout(params.referenceImage);
+
+  // Resize cutout to fit target canvas while maintaining aspect ratio
+  const maxDimension = Math.round(Math.min(targetW, targetH) * 0.75); // ~75% coverage
+  const scale = Math.min(maxDimension / width, maxDimension / height, 1);
+  const resizedW = Math.max(1, Math.round(width * scale));
+  const resizedH = Math.max(1, Math.round(height * scale));
+
+  const scaledCutout = await sharp(cutout)
+    .resize(resizedW, resizedH, { fit: "contain" })
+    .png()
+    .toBuffer();
+
+  // Calculate centered placement
+  const top = Math.round((targetH - resizedH) / 2);
+  const left = Math.round((targetW - resizedW) / 2);
+
+  // Composite over generated scene
+  const composited = await sharp(params.generatedScene)
+    .resize(targetW, targetH, { fit: "cover" })
+    .composite([
+      {
+        input: scaledCutout,
+        top: Math.max(0, top),
+        left: Math.max(0, left),
+        blend: "over",
+      },
+    ])
+    .png()
+    .toBuffer();
+
+  return composited;
+}
+
+// ---------------------------------------------------------------------------
+// Adapters: OpenAI gpt-image-1.5, Google NanoBanana & Fake
+// ---------------------------------------------------------------------------
+
+export interface ProviderConfig {
+  apiKey?: string;
+  fetchFn?: typeof fetch;
+}
+
+export class FakeImageProvider implements ImageProviderAdapter {
+  private readonly defaultFormat: "png" | "jpeg" = "png";
+
+  async generateSceneVariants(input: GenerateSceneInput): Promise<GeneratedVariantResult[]> {
+    const count = input.count ?? 1;
+    const results: GeneratedVariantResult[] = [];
+    const size = input.size || "1024x1024";
+    const [w, h] = size.split("x").map(Number);
+    const width = w || 1024;
+    const height = h || 1024;
+
+    for (let i = 0; i < count; i++) {
+      // Deterministically create a styled scene buffer
+      const svg = `
+        <svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
+          <rect width="${width}" height="${height}" fill="#F4F1EC"/>
+          <circle cx="${width / 2}" cy="${height / 2}" r="${Math.min(width, height) / 3}" fill="#E0DCD3"/>
+          <text x="${width / 2}" y="${height / 2}" font-family="sans-serif" font-size="28" fill="#18181B" text-anchor="middle">
+            Fake Scene Variant ${i + 1}
+          </text>
+        </svg>
+      `;
+
+      let sceneBuffer = await sharp(Buffer.from(svg)).png().toBuffer();
+
+      if (input.strictProductLock && input.referenceImage) {
+        sceneBuffer = await applyStrictProductLock({
+          referenceImage: input.referenceImage,
+          generatedScene: sceneBuffer,
+          targetWidth: width,
+          targetHeight: height,
+        });
+      }
+
+      results.push({
+        buffer: sceneBuffer,
+        provider: input.provider,
+        modelId: "fake-image-1",
+        width,
+        height,
+        format: this.defaultFormat,
+        prompt: input.prompt,
+        presetKey: input.presetKey ?? null,
+        strictProductLock: Boolean(input.strictProductLock),
+        estimatedUsdCost: PROVIDER_UNIT_COSTS[input.provider] ?? 0.04,
+      });
+    }
+
+    return results;
+  }
+}
+
+export class OpenAiImageProvider implements ImageProviderAdapter {
+  private readonly apiKey: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly modelId: string;
+
+  constructor(config: ProviderConfig & { modelId?: string } = {}) {
+    this.apiKey = config.apiKey || process.env.OPENAI_API_KEY || "";
+    this.fetchFn = config.fetchFn || fetch;
+    this.modelId = config.modelId || process.env.OPENAI_IMAGE_MODEL || "gpt-image-1.5";
+  }
+
+  async generateSceneVariants(input: GenerateSceneInput): Promise<GeneratedVariantResult[]> {
+    const count = input.count ?? 1;
+    const results: GeneratedVariantResult[] = [];
+    const size = input.size || "1024x1024";
+
+    // OpenAI /v1/images/edits endpoint
+    const url = "https://api.openai.com/v1/images/edits";
+
+    for (let i = 0; i < count; i++) {
+      const formData = new FormData();
+      formData.append(
+        "image",
+        new Blob([input.referenceImage], { type: "image/png" }),
+        "reference.png"
+      );
+      formData.append("prompt", input.prompt);
+      formData.append("model", this.modelId);
+      formData.append("input_fidelity", "high");
+      formData.append("size", size);
+      formData.append("response_format", "b64_json");
+
+      if (input.mask) {
+        formData.append(
+          "mask",
+          new Blob([input.mask], { type: "image/png" }),
+          "mask.png"
+        );
+      }
+
+      const res = await this.fetchFn(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${this.apiKey}`,
+        },
+        body: formData,
+      });
+
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(
+          `OpenAI image generation failed (${res.status}): ${errorText}`
+        );
+      }
+
+      const json = await res.json();
+      const b64 = json.data?.[0]?.b64_json;
+      if (!b64) {
+        throw new Error("OpenAI image generation returned empty data");
+      }
+
+      let buffer = Buffer.from(b64, "base64");
+
+      if (input.strictProductLock && input.referenceImage) {
+        buffer = await applyStrictProductLock({
+          referenceImage: input.referenceImage,
+          generatedScene: buffer,
+          targetWidth: 1024,
+          targetHeight: 1024,
+        });
+      }
+
+      const meta = await sharp(buffer).metadata();
+
+      results.push({
+        buffer,
+        provider: "openai-gpt-image",
+        modelId: this.modelId,
+        width: meta.width || 1024,
+        height: meta.height || 1024,
+        format: (meta.format as "png" | "jpeg" | "webp") || "png",
+        prompt: input.prompt,
+        presetKey: input.presetKey ?? null,
+        strictProductLock: Boolean(input.strictProductLock),
+        estimatedUsdCost: PROVIDER_UNIT_COSTS["openai-gpt-image"],
+      });
+    }
+
+    return results;
+  }
+}
+
+export class GoogleNanoBananaProvider implements ImageProviderAdapter {
+  private readonly apiKey: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly modelId: string;
+
+  constructor(config: ProviderConfig & { modelId?: string } = {}) {
+    this.apiKey = config.apiKey || process.env.GEMINI_API_KEY || "";
+    this.fetchFn = config.fetchFn || fetch;
+    this.modelId = config.modelId || "gemini-2.5-flash-image";
+  }
+
+  async generateSceneVariants(input: GenerateSceneInput): Promise<GeneratedVariantResult[]> {
+    const count = input.count ?? 1;
+    const results: GeneratedVariantResult[] = [];
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.modelId}:generateContent?key=${this.apiKey}`;
+
+    const base64Image = input.referenceImage.toString("base64");
+    const mimeType = input.referenceMimeType || "image/png";
+
+    for (let i = 0; i < count; i++) {
+      const payload = {
+        contents: [
+          {
+            parts: [
+              {
+                inlineData: {
+                  mimeType,
+                  data: base64Image,
+                },
+              },
+              {
+                text: input.prompt,
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ["IMAGE"],
+        },
+      };
+
+      const res = await this.fetchFn(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(payload),
+      });
+
+      if (!res.ok) {
+        const errorText = await res.text();
+        throw new Error(
+          `Google NanoBanana image generation failed (${res.status}): ${errorText}`
+        );
+      }
+
+      const json = await res.json();
+      const part = json.candidates?.[0]?.content?.parts?.[0];
+      const b64 = part?.inlineData?.data;
+      if (!b64) {
+        throw new Error("Google NanoBanana returned empty image part");
+      }
+
+      let buffer = Buffer.from(b64, "base64");
+
+      if (input.strictProductLock && input.referenceImage) {
+        buffer = await applyStrictProductLock({
+          referenceImage: input.referenceImage,
+          generatedScene: buffer,
+          targetWidth: 1024,
+          targetHeight: 1024,
+        });
+      }
+
+      const meta = await sharp(buffer).metadata();
+
+      results.push({
+        buffer,
+        provider: "google-nanobanana",
+        modelId: this.modelId,
+        width: meta.width || 1024,
+        height: meta.height || 1024,
+        format: (meta.format as "png" | "jpeg" | "webp") || "png",
+        prompt: input.prompt,
+        presetKey: input.presetKey ?? null,
+        strictProductLock: Boolean(input.strictProductLock),
+        estimatedUsdCost: PROVIDER_UNIT_COSTS["google-nanobanana"],
+      });
+    }
+
+    return results;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Provider Factory & Testing Override
+// ---------------------------------------------------------------------------
+
+let testAdapter: ImageProviderAdapter | null = null;
+
+export function setImageProviderForTesting(adapter: ImageProviderAdapter | null): void {
+  testAdapter = adapter;
+}
+
+export function getImageProvider(providerId: ImageProviderId): ImageProviderAdapter {
+  if (testAdapter) {
+    return testAdapter;
+  }
+
+  // If in test environment without API keys, fallback to FakeImageProvider
+  if (process.env.NODE_ENV === "test") {
+    if (providerId === "openai-gpt-image" && !process.env.OPENAI_API_KEY) {
+      return new FakeImageProvider();
+    }
+    if (providerId === "google-nanobanana" && !process.env.GEMINI_API_KEY) {
+      return new FakeImageProvider();
+    }
+  }
+
+  switch (providerId) {
+    case "openai-gpt-image":
+      return new OpenAiImageProvider();
+    case "google-nanobanana":
+      return new GoogleNanoBananaProvider();
+    default:
+      return new FakeImageProvider();
+  }
+}

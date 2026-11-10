@@ -1,0 +1,556 @@
+import type { Db } from "./errors";
+import { NotFoundError } from "./errors";
+import { getStorageService } from "./storage-service";
+import {
+  formatItemNumber,
+  extractAliExpressId,
+  cleanProductSourceUrl,
+} from "@/lib/domain/item-numbering";
+
+export interface IngestAliExpressParams {
+  workspaceId: string;
+  shopProfileId: string;
+  sourceUrl?: string;
+  sourceProductId?: string;
+  title?: string;
+  supplierPrice?: string;
+  quotationPrice?: string;
+  specs?: Record<string, unknown>;
+  descriptionText?: string;
+  mainImages: string[];
+  variationImages?: Array<{ url: string; name?: string }>;
+  descriptionImages?: string[];
+  notes?: string;
+  overwriteIfExists?: boolean;
+}
+
+export interface IngestManualParams {
+  workspaceId: string;
+  shopProfileId: string;
+  title?: string;
+  notes?: string;
+  referenceIndex?: number;
+  files: Array<{
+    filename: string;
+    buffer: Buffer | Uint8Array;
+    contentType?: string;
+  }>;
+}
+
+export interface SourceProductRecord {
+  id: string;
+  workspace_id: string;
+  shop_profile_id: string;
+  item_number: number;
+  source_key: string;
+  source_url: string | null;
+  source_product_id: string | null;
+  source_domain: string | null;
+  title: string;
+  supplier_price: string | null;
+  quotation_price: string | null;
+  specs: Record<string, unknown>;
+  description_text: string;
+  reference_image_id: string | null;
+  notes: string;
+  status: "draft" | "approved" | "published" | "archived" | "rejected";
+  edited_photos_ready: boolean;
+  last_synced_at: string | null;
+  trashed_at: string | null;
+  created_at: string;
+}
+
+export interface ProductImageRecord {
+  id: string;
+  product_id: string;
+  workspace_id: string;
+  role: "main" | "variation" | "description";
+  sort_index: number;
+  storage_kind: "remote_cdn" | "r2";
+  remote_url: string | null;
+  r2_key: string | null;
+  variation_name: string | null;
+}
+
+export interface IngestResult {
+  product: SourceProductRecord;
+  itemNumber: string;
+  isDuplicate: boolean;
+  imageCounts: {
+    main: number;
+    variation: number;
+    description: number;
+  };
+}
+
+export interface ProductWithDetails extends SourceProductRecord {
+  itemNumberFormatted: string;
+  imageCounts: {
+    main: number;
+    variation: number;
+    description: number;
+  };
+  thumbnailUrl: string | null;
+  images?: ProductImageRecord[];
+}
+
+export async function ingestAliExpressProduct(
+  db: Db,
+  params: IngestAliExpressParams
+): Promise<IngestResult> {
+  const {
+    workspaceId,
+    shopProfileId,
+    sourceUrl,
+    title = "",
+    supplierPrice,
+    quotationPrice,
+    specs = {},
+    descriptionText = "",
+    mainImages = [],
+    variationImages = [],
+    descriptionImages = [],
+    notes = "",
+  } = params;
+
+  const rawUrl = sourceUrl || "";
+  const extractedId = params.sourceProductId || extractAliExpressId(rawUrl) || "unknown";
+  const canonicalUrl = rawUrl ? cleanProductSourceUrl(rawUrl) : null;
+  const sourceKey = `aliexpress:${extractedId}`;
+
+  // Check if product already exists in this shop profile
+  const { data: existing } = await db
+    .from("source_products")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .eq("shop_profile_id", shopProfileId)
+    .eq("source_key", sourceKey)
+    .maybeSingle();
+
+  if (existing && !params.overwriteIfExists) {
+    const { count: mainCount } = await db
+      .from("product_images")
+      .select("*", { count: "exact", head: true })
+      .eq("product_id", existing.id)
+      .eq("role", "main");
+    const { count: varCount } = await db
+      .from("product_images")
+      .select("*", { count: "exact", head: true })
+      .eq("product_id", existing.id)
+      .eq("role", "variation");
+    const { count: descCount } = await db
+      .from("product_images")
+      .select("*", { count: "exact", head: true })
+      .eq("product_id", existing.id)
+      .eq("role", "description");
+
+    return {
+      product: existing as SourceProductRecord,
+      itemNumber: formatItemNumber(existing.item_number),
+      isDuplicate: true,
+      imageCounts: {
+        main: mainCount || 0,
+        variation: varCount || 0,
+        description: descCount || 0,
+      },
+    };
+  }
+
+  // Atomically assign next item number
+  const nextItemRpc = await db.rpc("next_item_number", {
+    p_shop_profile_id: shopProfileId,
+  });
+
+  if (nextItemRpc.error) {
+    throw new Error(`Failed to assign next item number: ${nextItemRpc.error.message}`);
+  }
+
+  const itemNumber = nextItemRpc.data as number;
+
+  // Insert source_products row
+  const productInsert = await db
+    .from("source_products")
+    .insert({
+      workspace_id: workspaceId,
+      shop_profile_id: shopProfileId,
+      item_number: itemNumber,
+      source_key: sourceKey,
+      source_url: canonicalUrl,
+      source_product_id: extractedId,
+      source_domain: "aliexpress.com",
+      title,
+      supplier_price: supplierPrice || null,
+      quotation_price: quotationPrice || null,
+      specs,
+      description_text: descriptionText,
+      notes,
+      status: "draft",
+    })
+    .select()
+    .single();
+
+  if (productInsert.error || !productInsert.data) {
+    throw new Error(`Failed to insert product: ${productInsert.error?.message}`);
+  }
+
+  const product = productInsert.data as SourceProductRecord;
+
+  // Insert image rows (storage_kind = 'remote_cdn')
+  const imageRows: Array<{
+    product_id: string;
+    workspace_id: string;
+    role: "main" | "variation" | "description";
+    sort_index: number;
+    storage_kind: "remote_cdn";
+    remote_url: string;
+    r2_key: null;
+    variation_name: string | null;
+  }> = [];
+
+  mainImages.forEach((url, i) => {
+    imageRows.push({
+      product_id: product.id,
+      workspace_id: workspaceId,
+      role: "main",
+      sort_index: i,
+      storage_kind: "remote_cdn",
+      remote_url: url,
+      r2_key: null,
+      variation_name: null,
+    });
+  });
+
+  variationImages.forEach((v, i) => {
+    imageRows.push({
+      product_id: product.id,
+      workspace_id: workspaceId,
+      role: "variation",
+      sort_index: mainImages.length + i,
+      storage_kind: "remote_cdn",
+      remote_url: v.url,
+      r2_key: null,
+      variation_name: v.name || null,
+    });
+  });
+
+  descriptionImages.forEach((url, i) => {
+    imageRows.push({
+      product_id: product.id,
+      workspace_id: workspaceId,
+      role: "description",
+      sort_index: mainImages.length + variationImages.length + i,
+      storage_kind: "remote_cdn",
+      remote_url: url,
+      r2_key: null,
+      variation_name: null,
+    });
+  });
+
+  let referenceImageId: string | null = null;
+
+  if (imageRows.length > 0) {
+    const imagesInsert = await db
+      .from("product_images")
+      .insert(imageRows)
+      .select();
+
+    if (imagesInsert.error) {
+      throw new Error(`Failed to insert product images: ${imagesInsert.error.message}`);
+    }
+
+    // Default reference image is the first main image (or first image)
+    const firstMain = (imagesInsert.data as ProductImageRecord[]).find(
+      (img) => img.role === "main"
+    );
+    referenceImageId = firstMain?.id || imagesInsert.data[0]?.id || null;
+
+    if (referenceImageId) {
+      await db
+        .from("source_products")
+        .update({ reference_image_id: referenceImageId })
+        .eq("id", product.id);
+      product.reference_image_id = referenceImageId;
+    }
+  }
+
+  return {
+    product,
+    itemNumber: formatItemNumber(itemNumber),
+    isDuplicate: false,
+    imageCounts: {
+      main: mainImages.length,
+      variation: variationImages.length,
+      description: descriptionImages.length,
+    },
+  };
+}
+
+export async function ingestManualProduct(
+  db: Db,
+  params: IngestManualParams
+): Promise<IngestResult> {
+  const {
+    workspaceId,
+    shopProfileId,
+    title = "Manual Product",
+    notes = "",
+    referenceIndex = 0,
+    files,
+  } = params;
+
+  if (!files || files.length === 0) {
+    throw new Error("At least one photo file is required for manual product ingestion");
+  }
+
+  // Atomically assign next item number
+  const nextItemRpc = await db.rpc("next_item_number", {
+    p_shop_profile_id: shopProfileId,
+  });
+
+  if (nextItemRpc.error) {
+    throw new Error(`Failed to assign next item number: ${nextItemRpc.error.message}`);
+  }
+
+  const itemNumber = nextItemRpc.data as number;
+  const storage = getStorageService();
+
+  // Create product record first
+  const productInsert = await db
+    .from("source_products")
+    .insert({
+      workspace_id: workspaceId,
+      shop_profile_id: shopProfileId,
+      item_number: itemNumber,
+      source_key: `manual:${crypto.randomUUID()}`,
+      source_domain: "manual",
+      title,
+      notes,
+      status: "draft",
+    })
+    .select()
+    .single();
+
+  if (productInsert.error || !productInsert.data) {
+    throw new Error(`Failed to insert product: ${productInsert.error?.message}`);
+  }
+
+  const product = productInsert.data as SourceProductRecord;
+
+  // Upload each file to Cloudflare R2 and build product_images rows
+  const imageRows: Array<{
+    product_id: string;
+    workspace_id: string;
+    role: "main";
+    sort_index: number;
+    storage_kind: "r2";
+    remote_url: null;
+    r2_key: string;
+    variation_name: null;
+  }> = [];
+
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    const cleanFilename = file.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const r2Key = `workspaces/${workspaceId}/products/${product.id}/raw/${i}_${cleanFilename}`;
+
+    await storage.upload({
+      key: r2Key,
+      body: file.buffer,
+      contentType: file.contentType || "image/jpeg",
+    });
+
+    imageRows.push({
+      product_id: product.id,
+      workspace_id: workspaceId,
+      role: "main",
+      sort_index: i,
+      storage_kind: "r2",
+      remote_url: null,
+      r2_key: r2Key,
+      variation_name: null,
+    });
+  }
+
+  const imagesInsert = await db.from("product_images").insert(imageRows).select();
+
+  if (imagesInsert.error) {
+    throw new Error(`Failed to insert product images: ${imagesInsert.error.message}`);
+  }
+
+  const insertedImages = imagesInsert.data as ProductImageRecord[];
+  const chosenRef =
+    insertedImages[referenceIndex] || insertedImages[0];
+  const referenceImageId = chosenRef?.id || null;
+
+  if (referenceImageId) {
+    await db
+      .from("source_products")
+      .update({ reference_image_id: referenceImageId })
+      .eq("id", product.id);
+    product.reference_image_id = referenceImageId;
+  }
+
+  return {
+    product,
+    itemNumber: formatItemNumber(itemNumber),
+    isDuplicate: false,
+    imageCounts: {
+      main: files.length,
+      variation: 0,
+      description: 0,
+    },
+  };
+}
+
+export interface ListSourceProductsParams {
+  workspaceId: string;
+  shopProfileId: string;
+  search?: string;
+  status?: string; // 'all' | 'active' | 'draft' | 'approved' | 'published' | 'archived' | 'rejected' | 'trashed'
+}
+
+export async function listSourceProducts(
+  db: Db,
+  params: ListSourceProductsParams
+): Promise<ProductWithDetails[]> {
+  const { workspaceId, shopProfileId, search, status } = params;
+
+  let query = db
+    .from("source_products")
+    .select("*, product_images(*)")
+    .eq("workspace_id", workspaceId)
+    .eq("shop_profile_id", shopProfileId);
+
+  if (status === "trashed") {
+    query = query.not("trashed_at", "is", null);
+  } else {
+    query = query.is("trashed_at", null);
+    if (status && status !== "all" && status !== "active") {
+      query = query.eq("status", status);
+    }
+  }
+
+  if (search && search.trim()) {
+    const s = search.trim();
+    // Search by title or source_key or source_url
+    query = query.or(
+      `title.ilike.%${s}%,source_key.ilike.%${s}%,source_url.ilike.%${s}%`
+    );
+  }
+
+  query = query.order("item_number", { ascending: false });
+
+  const { data, error } = await query;
+  if (error) {
+    throw new Error(`Failed to list products: ${error.message}`);
+  }
+
+  const storage = getStorageService();
+
+  return (data || []).map((row: any) => {
+    const images: ProductImageRecord[] = row.product_images || [];
+    let mainCount = 0;
+    let varCount = 0;
+    let descCount = 0;
+
+    let thumbnailUrl: string | null = null;
+    const refImage = images.find((img) => img.id === row.reference_image_id);
+    const primaryImage = refImage || images.find((img) => img.role === "main") || images[0];
+
+    if (primaryImage) {
+      if (primaryImage.storage_kind === "remote_cdn") {
+        thumbnailUrl = primaryImage.remote_url;
+      } else if (primaryImage.storage_kind === "r2" && primaryImage.r2_key) {
+        thumbnailUrl = storage.getPublicUrl(primaryImage.r2_key);
+      }
+    }
+
+    images.forEach((img) => {
+      if (img.role === "main") mainCount++;
+      else if (img.role === "variation") varCount++;
+      else if (img.role === "description") descCount++;
+    });
+
+    const { product_images: _, ...productFields } = row;
+
+    return {
+      ...(productFields as SourceProductRecord),
+      itemNumberFormatted: formatItemNumber(row.item_number),
+      imageCounts: {
+        main: mainCount,
+        variation: varCount,
+        description: descCount,
+      },
+      thumbnailUrl,
+      images,
+    };
+  });
+}
+
+export async function softDeleteProduct(
+  db: Db,
+  workspaceId: string,
+  productId: string,
+  trashed: boolean
+): Promise<void> {
+  const trashedAt = trashed ? new Date().toISOString() : null;
+  const { error, data } = await db
+    .from("source_products")
+    .update({ trashed_at: trashedAt })
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .select("id")
+    .maybeSingle();
+
+  if (error || !data) {
+    throw new NotFoundError("Product");
+  }
+}
+
+export async function setReferenceImage(
+  db: Db,
+  workspaceId: string,
+  productId: string,
+  imageId: string
+): Promise<void> {
+  const { error, data } = await db
+    .from("source_products")
+    .update({ reference_image_id: imageId })
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .select("id")
+    .maybeSingle();
+
+  if (error || !data) {
+    throw new NotFoundError("Product");
+  }
+}
+
+export async function updateProduct(
+  db: Db,
+  workspaceId: string,
+  productId: string,
+  patch: Partial<SourceProductRecord>
+): Promise<SourceProductRecord> {
+  const allowedUpdates: Record<string, unknown> = {};
+  if (patch.title !== undefined) allowedUpdates.title = patch.title;
+  if (patch.quotation_price !== undefined) allowedUpdates.quotation_price = patch.quotation_price;
+  if (patch.supplier_price !== undefined) allowedUpdates.supplier_price = patch.supplier_price;
+  if (patch.status !== undefined) allowedUpdates.status = patch.status;
+  if (patch.notes !== undefined) allowedUpdates.notes = patch.notes;
+  if (patch.reference_image_id !== undefined) allowedUpdates.reference_image_id = patch.reference_image_id;
+
+  const { error, data } = await db
+    .from("source_products")
+    .update(allowedUpdates)
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .select()
+    .maybeSingle();
+
+  if (error || !data) {
+    throw new NotFoundError("Product");
+  }
+
+  return data as SourceProductRecord;
+}

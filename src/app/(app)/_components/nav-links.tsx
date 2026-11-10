@@ -13,7 +13,7 @@ interface Item {
 
 const ITEMS: Item[] = [
   { href: "/catalog", label: "Catalog & Ingest", icon: Package, ready: true },
-  { href: "/studio", label: "Listing & Scene Studio", icon: Sparkles, ready: false },
+  { href: "/studio", label: "Listing & Scene Studio", icon: Sparkles, ready: true },
   { href: "/scrubber", label: "Metadata Cleaner", icon: ShieldCheck, ready: true },
   { href: "/sheets", label: "Sheets & Export", icon: Sheet, ready: false },
   { href: "/credits", label: "Credits & Usage", icon: Wallet, ready: true },
@@ -25,7 +25,7 @@ export default function NavLinks() {
   return (
     <nav aria-label="Primary" className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
       {ITEMS.map(({ href, label, icon: Icon, ready }) => {
-        const active = pathname === href;
+        const active = pathname === href || pathname.startsWith(href + "/");
         const base = "flex min-h-[44px] shrink-0 items-center gap-3 rounded-control px-3 text-sm font-semibold";
         if (!ready) {
           return (

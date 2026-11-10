@@ -1,0 +1,70 @@
+import { NextResponse } from "next/server";
+import { getApiAuthContext } from "@/lib/api-auth";
+import {
+  generateScenesForProduct,
+  listSceneVariants,
+} from "@/services/scene-generation-service";
+
+export async function GET(
+  request: Request,
+  { params }: { params: { workspaceId: string; productId: string } }
+) {
+  try {
+    const authCtx = await getApiAuthContext(request, params.workspaceId);
+    const variants = await listSceneVariants(
+      authCtx.client,
+      params.workspaceId,
+      params.productId
+    );
+    return NextResponse.json({ ok: true, variants });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Internal server error";
+    const status =
+      msg.includes("Authentication") || msg.includes("token")
+        ? 401
+        : msg.includes("Unauthorized")
+        ? 403
+        : msg.includes("not found")
+        ? 404
+        : 500;
+    return NextResponse.json({ error: msg }, { status });
+  }
+}
+
+export async function POST(
+  request: Request,
+  { params }: { params: { workspaceId: string; productId: string } }
+) {
+  try {
+    const authCtx = await getApiAuthContext(request, params.workspaceId);
+    const body = await request.json();
+
+    const variants = await generateScenesForProduct(authCtx.client, {
+      workspaceId: params.workspaceId,
+      productId: params.productId,
+      referenceImageId: body.reference_image_id || body.referenceImageId,
+      provider: body.provider,
+      presetKey: body.preset_key ?? body.presetKey,
+      customPrompt: body.custom_prompt ?? body.customPrompt,
+      strictProductLock: Boolean(
+        body.strict_product_lock ?? body.strictProductLock
+      ),
+      count: body.count ? Number(body.count) : 1,
+    });
+
+    return NextResponse.json({ ok: true, variants });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : "Internal server error";
+    const status =
+      msg.includes("Insufficient credits")
+        ? 402
+        : msg.includes("Authentication") || msg.includes("token")
+        ? 401
+        : msg.includes("Unauthorized")
+        ? 403
+        : msg.includes("not found")
+        ? 404
+        : 500;
+    return NextResponse.json({ error: msg }, { status });
+  }
+}

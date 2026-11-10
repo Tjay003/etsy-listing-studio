@@ -554,3 +554,70 @@ export async function updateProduct(
 
   return data as SourceProductRecord;
 }
+
+export async function getSourceProduct(
+  db: Db,
+  workspaceId: string,
+  productId: string
+): Promise<ProductWithDetails> {
+  const { data, error } = await db
+    .from("source_products")
+    .select("*, product_images(*)")
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .maybeSingle();
+
+  if (error || !data) {
+    throw new NotFoundError("Product");
+  }
+
+  const storage = getStorageService();
+  const images: ProductImageRecord[] = (data.product_images || []).sort(
+    (a: ProductImageRecord, b: ProductImageRecord) => a.sort_index - b.sort_index
+  );
+
+  let mainCount = 0;
+  let varCount = 0;
+  let descCount = 0;
+
+  for (const img of images) {
+    if (img.role === "main") mainCount++;
+    else if (img.role === "variation") varCount++;
+    else if (img.role === "description") descCount++;
+  }
+
+  const refImage = images.find((img) => img.id === data.reference_image_id);
+  const primaryImage = refImage || images.find((img) => img.role === "main") || images[0];
+
+  let thumbnailUrl: string | null = null;
+  if (primaryImage) {
+    thumbnailUrl =
+      primaryImage.storage_kind === "remote_cdn"
+        ? primaryImage.remote_url
+        : primaryImage.r2_key
+        ? storage.getPublicUrl(primaryImage.r2_key)
+        : null;
+  }
+
+  const resolvedImages = images.map((img) => ({
+    ...img,
+    url:
+      img.storage_kind === "remote_cdn"
+        ? img.remote_url || ""
+        : img.r2_key
+        ? storage.getPublicUrl(img.r2_key)
+        : "",
+  }));
+
+  return {
+    ...data,
+    itemNumberFormatted: formatItemNumber(data.item_number),
+    imageCounts: {
+      main: mainCount,
+      variation: varCount,
+      description: descCount,
+    },
+    thumbnailUrl,
+    images: resolvedImages,
+  };
+}

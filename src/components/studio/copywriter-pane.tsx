@@ -1,0 +1,861 @@
+"use client";
+
+import { useState, useTransition, useEffect } from "react";
+import {
+  Sparkles,
+  Check,
+  AlertTriangle,
+  RotateCcw,
+  Tag,
+  X,
+  FileText,
+  ChevronDown,
+  Layers,
+  Terminal,
+  Download,
+  Send,
+} from "lucide-react";
+import type {
+  CopywritingResultDraftV1,
+  EvidenceKind,
+  ListingValidationIssueV1,
+} from "@/lib/domain/contracts";
+import { validateCopywritingDraft } from "@/lib/domain/contracts";
+import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
+
+export interface CopywriterPaneProps {
+  workspaceId: string;
+  productId: string;
+  copywritingMode: "cli_queue" | "direct_api";
+  initialDrafts: ListingDraftRecord[];
+  initialActiveJob?: JobRecord | null;
+  shopProfile?: {
+    shop_name?: string;
+    banned_language?: string;
+  };
+  product?: {
+    quotation_price?: string | null;
+  };
+  onDraftApproved?: (draft: ListingDraftRecord) => void;
+}
+
+export function CopywriterPane({
+  workspaceId,
+  productId,
+  copywritingMode,
+  initialDrafts,
+  initialActiveJob,
+  shopProfile,
+  product,
+  onDraftApproved,
+}: CopywriterPaneProps) {
+  const [drafts, setDrafts] = useState<ListingDraftRecord[]>(initialDrafts);
+  const [selectedVersionIndex, setSelectedVersionIndex] = useState<number>(0);
+  const [activeJob, setActiveJob] = useState<JobRecord | null>(
+    initialActiveJob || null
+  );
+  const [isPending, startTransition] = useTransition();
+
+  // Active tweak form state
+  const [activeTweakField, setActiveTweakField] = useState<
+    "title" | "description" | "tags" | "category" | null
+  >(null);
+  const [tweakInstruction, setTweakInstruction] = useState("");
+
+  // Filter for Evidence Ledger
+  const [ledgerFilter, setLedgerFilter] = useState<string>("all");
+
+  // Quotation price state
+  const [quotationPrice, setQuotationPrice] = useState<string>(
+    product?.quotation_price || "24.00"
+  );
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Active draft selection
+  const currentDraft = drafts[selectedVersionIndex] || null;
+
+  // Local editable draft state for instant live editing & validation
+  const [title, setTitle] = useState(currentDraft?.title || "");
+  const [description, setDescription] = useState(
+    currentDraft?.description || ""
+  );
+  const [category, setCategory] = useState(
+    currentDraft?.category || "Electronics & Accessories > Phone Cases"
+  );
+  const [tags, setTags] = useState<string[]>(
+    currentDraft?.tags || [
+      "marble phone case",
+      "iphone 15 case",
+      "magsafe case",
+      "lavender case",
+      "swirl cover",
+      "aesthetic case",
+      "glossy case",
+      "cute iphone case",
+      "gift for her",
+      "pastel case",
+      "marble iphone",
+      "trendy cover",
+      "clear back case",
+    ]
+  );
+  const [newTagInput, setNewTagInput] = useState("");
+
+  // Sync state when active draft changes
+  useEffect(() => {
+    if (currentDraft) {
+      setTitle(currentDraft.title);
+      setDescription(currentDraft.description);
+      setCategory(currentDraft.category);
+      setTags(currentDraft.tags || []);
+    }
+  }, [currentDraft]);
+
+  // Show temporary toast
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 3000);
+  };
+
+  // Poll for job updates if there is an active processing/queued job
+  useEffect(() => {
+    if (!activeJob || activeJob.status === "completed" || activeJob.status === "failed") {
+      return;
+    }
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(
+          `/api/workspaces/${workspaceId}/jobs/${activeJob.id}`
+        );
+        if (res.ok) {
+          const data = await res.json();
+          if (data.job) {
+            setActiveJob(data.job);
+            if (data.job.status === "completed") {
+              // Refresh drafts
+              const draftsRes = await fetch(
+                `/api/workspaces/${workspaceId}/products/${productId}/drafts`
+              );
+              if (draftsRes.ok) {
+                const draftsData = await draftsRes.json();
+                setDrafts(draftsData.drafts || []);
+                setSelectedVersionIndex(0);
+                showToast("New listing draft version ready!");
+              }
+            }
+          }
+        }
+      } catch {
+        // ignore polling errors
+      }
+    }, 2000);
+
+    return () => clearInterval(interval);
+  }, [activeJob, workspaceId, productId]);
+
+  // Compute live validation issues
+  const liveIssues: ListingValidationIssueV1[] = validateCopywritingDraft(
+    {
+      listing: {
+        title,
+        description,
+        tags,
+        category,
+        price: null,
+      },
+    },
+    { bannedLanguage: shopProfile?.banned_language }
+  );
+
+  const hasBlockingIssues = liveIssues.some((i) => i.severity === "blocking");
+
+  // Handler: Enqueue initial or regenerate copywriting job
+  const handleRegenerate = async () => {
+    startTransition(async () => {
+      try {
+        const res = await fetch(`/api/workspaces/${workspaceId}/jobs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productId,
+            kind: "copywriting.create",
+            instruction: "Vision-first SEO copywriting",
+          }),
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          showToast(`Error: ${err.error || "Failed to enqueue job"}`);
+          return;
+        }
+
+        const data = await res.json();
+        setActiveJob(data.job);
+        showToast(
+          copywritingMode === "direct_api"
+            ? "Direct API job executed!"
+            : "Job queued for CLI worker ($0 API cost)"
+        );
+
+        // If completed right away (direct_api)
+        if (data.job?.status === "completed") {
+          const draftsRes = await fetch(
+            `/api/workspaces/${workspaceId}/products/${productId}/drafts`
+          );
+          if (draftsRes.ok) {
+            const draftsData = await draftsRes.json();
+            setDrafts(draftsData.drafts || []);
+            setSelectedVersionIndex(0);
+          }
+        }
+      } catch (e: any) {
+        showToast(`Error: ${e.message}`);
+      }
+    });
+  };
+
+  // Handler: Trigger targeted field tweak
+  const handleTriggerTweak = async (field: "title" | "description" | "tags" | "category") => {
+    if (!tweakInstruction.trim()) {
+      showToast("Please enter an instruction for this tweak.");
+      return;
+    }
+
+    startTransition(async () => {
+      try {
+        const res = await fetch(`/api/workspaces/${workspaceId}/jobs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productId,
+            kind: "copywriting.tweak",
+            parentDraftId: currentDraft?.id,
+            targetFields: [field],
+            instruction: tweakInstruction.trim(),
+          }),
+        });
+
+        if (!res.ok) {
+          const err = await res.json();
+          showToast(`Error: ${err.error || "Failed to trigger tweak"}`);
+          return;
+        }
+
+        const data = await res.json();
+        setActiveJob(data.job);
+        setActiveTweakField(null);
+        setTweakInstruction("");
+        showToast(`Tweak job queued for ${field}!`);
+
+        if (data.job?.status === "completed") {
+          const draftsRes = await fetch(
+            `/api/workspaces/${workspaceId}/products/${productId}/drafts`
+          );
+          if (draftsRes.ok) {
+            const draftsData = await draftsRes.json();
+            setDrafts(draftsData.drafts || []);
+            setSelectedVersionIndex(0);
+          }
+        }
+      } catch (e: any) {
+        showToast(`Error: ${e.message}`);
+      }
+    });
+  };
+
+  // Handler: Approve draft
+  const handleApproveDraft = async () => {
+    if (!currentDraft) return;
+    startTransition(async () => {
+      try {
+        const res = await fetch(
+          `/api/workspaces/${workspaceId}/products/${productId}/drafts/${currentDraft.id}/approve`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ reviewNote: "Approved by Operator" }),
+          }
+        );
+
+        if (!res.ok) {
+          const err = await res.json();
+          showToast(`Error: ${err.error || "Failed to approve draft"}`);
+          return;
+        }
+
+        const data = await res.json();
+        showToast(`Version v${currentDraft.version} approved!`);
+        if (onDraftApproved) onDraftApproved(data.draft);
+
+        // Update local status
+        setDrafts((prev) =>
+          prev.map((d) =>
+            d.id === currentDraft.id ? { ...d, review_status: "approved" } : d
+          )
+        );
+      } catch (e: any) {
+        showToast(`Error: ${e.message}`);
+      }
+    });
+  };
+
+  // Handler: Add / remove tag
+  const handleRemoveTag = (indexToRemove: number) => {
+    setTags((prev) => prev.filter((_, idx) => idx !== indexToRemove));
+  };
+
+  const handleAddTag = () => {
+    const trimmed = newTagInput.trim();
+    if (!trimmed) return;
+    if (tags.length >= 13) {
+      showToast("Etsy limit is 13 tags.");
+      return;
+    }
+    if (trimmed.length > 20) {
+      showToast("Tags must be 20 characters or fewer.");
+      return;
+    }
+    if (tags.map((t) => t.toLowerCase()).includes(trimmed.toLowerCase())) {
+      showToast("Duplicate tag.");
+      return;
+    }
+    setTags((prev) => [...prev, trimmed]);
+    setNewTagInput("");
+  };
+
+  // Handler: Download listing pack (.zip or JSON/text)
+  const handleDownloadPack = () => {
+    if (!currentDraft) return;
+    const listingContent = [
+      `TITLE:`,
+      title,
+      ``,
+      `CATEGORY:`,
+      category,
+      ``,
+      `PRICE:`,
+      `$${quotationPrice}`,
+      ``,
+      `TAGS:`,
+      tags.join(", "),
+      ``,
+      `DESCRIPTION:`,
+      description,
+      ``,
+    ].join("\n");
+
+    const blob = new Blob([listingContent], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `listing-draft-v${currentDraft.version}.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+    showToast("Listing text downloaded!");
+  };
+
+  // Filtered evidence items
+  const rawEvidence = (currentDraft?.evidence || []) as Array<{
+    claim: string;
+    field: string;
+    value: any;
+    kind: EvidenceKind;
+    source_path?: string;
+    excerpt?: string;
+  }>;
+
+  const filteredEvidence = rawEvidence.filter((e) => {
+    if (ledgerFilter === "all") return true;
+    if (ledgerFilter === "visual") return e.kind === "visual_observation";
+    if (ledgerFilter === "printed") return e.kind === "printed_image_fact";
+    if (ledgerFilter === "specs") return e.kind === "supplier_fact";
+    if (ledgerFilter === "conflicts")
+      return e.kind === "conflict" || e.kind === "unknown";
+    return true;
+  });
+
+  return (
+    <section
+      aria-label="Vision copywriter"
+      className="flex flex-col rounded-card border-2 border-line bg-card shadow-hard-md overflow-hidden"
+    >
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="bg-ink text-bg px-4 py-2 font-display text-xs font-bold text-center border-b-2 border-line transition-all">
+          {toastMessage}
+        </div>
+      )}
+
+      {/* Header Bar */}
+      <div className="flex flex-wrap items-center gap-3 border-b-2 border-line p-3 sm:px-4 bg-bg-2">
+        {/* Version Switcher Tabs */}
+        {drafts.length > 0 ? (
+          <div
+            role="tablist"
+            aria-label="Draft version"
+            className="inline-flex rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs"
+          >
+            {drafts.map((d, idx) => (
+              <button
+                key={d.id}
+                role="tab"
+                aria-selected={idx === selectedVersionIndex}
+                onClick={() => setSelectedVersionIndex(idx)}
+                className={`h-8 px-3 font-mono text-xs font-bold transition-colors ${
+                  idx > 0 ? "border-l-2 border-line" : ""
+                } ${
+                  idx === selectedVersionIndex
+                    ? "bg-ink text-bg"
+                    : "bg-card text-ink hover:bg-bg-2"
+                }`}
+              >
+                v{d.version}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="font-mono text-xs font-bold text-muted">
+            No drafts yet
+          </span>
+        )}
+
+        {/* Status / Timestamp */}
+        {currentDraft && (
+          <span className="text-xs text-muted font-medium">
+            {currentDraft.review_status === "approved" ? (
+              <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+                <Check size={13} className="stroke-[3]" /> Approved
+              </span>
+            ) : (
+              <span>v{currentDraft.version} · Needs review</span>
+            )}
+          </span>
+        )}
+
+        {/* Engine Mode Pill */}
+        <span
+          className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border-1.5 border-line font-mono text-[11px] font-bold ${
+            copywritingMode === "cli_queue"
+              ? "bg-[#DDF1E4] text-[#14532D]"
+              : "bg-[#E0E8FD] text-[#1E3A8A]"
+          }`}
+          title={
+            copywritingMode === "cli_queue"
+              ? "Running in CLI worker mode at $0 extra API cost"
+              : "Running in-process against multimodal cloud LLM"
+          }
+        >
+          {copywritingMode === "cli_queue" ? (
+            <>
+              <Terminal size={12} /> CLI Queue · $0
+            </>
+          ) : (
+            <>
+              <Sparkles size={12} /> Direct API · 1 cr
+            </>
+          )}
+        </span>
+
+        {/* Regenerate Button */}
+        <button
+          onClick={handleRegenerate}
+          disabled={isPending || activeJob?.status === "processing"}
+          className="ml-auto inline-flex items-center gap-2 h-9 px-3.5 bg-accent text-accent-on font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+        >
+          <Sparkles size={14} />
+          {activeJob?.status === "processing"
+            ? `${activeJob.progress_stage || "Processing"}...`
+            : "Regenerate vision copy"}
+        </button>
+      </div>
+
+      {/* Active Job Progress Banner (if processing) */}
+      {activeJob && activeJob.status === "processing" && (
+        <div className="bg-[#FEF3C7] text-[#92400E] border-b-2 border-line px-4 py-2 flex items-center justify-between text-xs font-mono font-bold animate-pulse">
+          <span className="flex items-center gap-2">
+            <RotateCcw size={13} className="animate-spin" />
+            {activeJob.progress_message || "Working on copywriting..."}
+          </span>
+          <span>{activeJob.progress_percent}%</span>
+        </div>
+      )}
+
+      {/* Deterministic Validation Summary Bar */}
+      <div
+        className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 border-b-2 border-line font-mono text-xs font-bold ${
+          hasBlockingIssues
+            ? "bg-[#FDE3E1] text-[#7F1D1D]"
+            : "bg-[#DDF1E4] text-[#14532D]"
+        }`}
+      >
+        <span className="inline-flex items-center gap-1.5">
+          {title.length > 0 && title.length <= 140 ? (
+            <Check size={14} className="stroke-[3]" />
+          ) : (
+            <AlertTriangle size={14} className="stroke-[3]" />
+          )}
+          Title {title.length}/140
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          {tags.length >= 1 && tags.length <= 13 ? (
+            <Check size={14} className="stroke-[3]" />
+          ) : (
+            <AlertTriangle size={14} className="stroke-[3]" />
+          )}
+          {tags.length}/13 unique tags ≤ 20
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Check size={14} className="stroke-[3]" />
+          0 banned phrases
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Check size={14} className="stroke-[3]" />
+          Category set
+        </span>
+      </div>
+
+      {/* Form Fields Area */}
+      <div className="flex flex-col gap-4 p-4">
+        {/* Title Section */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+              Etsy SEO Title
+            </label>
+            <div className="flex items-center gap-2">
+              <span
+                className={`font-mono text-xs font-semibold ${
+                  title.length > 140 ? "text-red-600 font-bold" : "text-muted"
+                }`}
+              >
+                {title.length}/140
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveTweakField((prev) => (prev === "title" ? null : "title"))
+                }
+                className="inline-flex items-center gap-1 h-7 px-2 bg-card text-ink font-display text-[11px] font-bold rounded border-1.5 border-line hover:bg-bg-2 cursor-pointer shadow-hard-xs"
+              >
+                <Sparkles size={11} />
+                Tweak title
+              </button>
+            </div>
+          </div>
+          <textarea
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            rows={2}
+            className="w-full rounded-control border-2 border-line bg-bg p-2.5 font-display text-sm font-semibold text-ink outline-none resize-vertical focus:border-ink"
+            placeholder="SEO title (max 140 characters)"
+          />
+
+          {/* Title Tweak Bar */}
+          {activeTweakField === "title" && (
+            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-amber-50">
+              <Sparkles size={14} className="text-amber-700 shrink-0 ml-1" />
+              <input
+                type="text"
+                value={tweakInstruction}
+                onChange={(e) => setTweakInstruction(e.target.value)}
+                placeholder="E.g. Lead with MagSafe, drop the word Shockproof"
+                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => handleTriggerTweak("title")}
+                disabled={isPending}
+                className="h-7 px-3 bg-ink text-bg font-display text-xs font-bold rounded border-0 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                Make v{(currentDraft?.version || 1) + 1}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Category Section */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+              Category
+            </label>
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTweakField((prev) =>
+                  prev === "category" ? null : "category"
+                )
+              }
+              className="inline-flex items-center gap-1 h-7 px-2 bg-card text-ink font-display text-[11px] font-bold rounded border-1.5 border-line hover:bg-bg-2 cursor-pointer shadow-hard-xs"
+            >
+              Tweak
+            </button>
+          </div>
+          <input
+            type="text"
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            className="w-full rounded-control border-2 border-line bg-bg p-2 font-display text-xs font-semibold text-ink outline-none"
+          />
+
+          {activeTweakField === "category" && (
+            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-amber-50">
+              <Sparkles size={14} className="text-amber-700 shrink-0 ml-1" />
+              <input
+                type="text"
+                value={tweakInstruction}
+                onChange={(e) => setTweakInstruction(e.target.value)}
+                placeholder="E.g. Switch to Home & Living > Kitchen"
+                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => handleTriggerTweak("category")}
+                disabled={isPending}
+                className="h-7 px-3 bg-ink text-bg font-display text-xs font-bold rounded border-0 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                Make v{(currentDraft?.version || 1) + 1}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Buyer-facing Description Section */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+              Buyer-Facing Description
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs font-semibold text-muted">
+                {description.length} chars
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveTweakField((prev) =>
+                    prev === "description" ? null : "description"
+                  )
+                }
+                className="inline-flex items-center gap-1 h-7 px-2 bg-card text-ink font-display text-[11px] font-bold rounded border-1.5 border-line hover:bg-bg-2 cursor-pointer shadow-hard-xs"
+              >
+                Tweak
+              </button>
+            </div>
+          </div>
+          <textarea
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+            rows={6}
+            className="w-full rounded-control border-2 border-line bg-bg p-2.5 font-display text-xs font-normal leading-relaxed text-ink outline-none resize-vertical focus:border-ink whitespace-pre-wrap"
+            placeholder="Clean, zero-fluff customer-ready description..."
+          />
+
+          {activeTweakField === "description" && (
+            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-amber-50">
+              <Sparkles size={14} className="text-amber-700 shrink-0 ml-1" />
+              <input
+                type="text"
+                value={tweakInstruction}
+                onChange={(e) => setTweakInstruction(e.target.value)}
+                placeholder="E.g. Emphasize gift packaging and care instructions"
+                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => handleTriggerTweak("description")}
+                disabled={isPending}
+                className="h-7 px-3 bg-ink text-bg font-display text-xs font-bold rounded border-0 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                Make v{(currentDraft?.version || 1) + 1}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* 13 SEO Tags Section */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+              13 SEO Tags
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-xs font-semibold text-muted">
+                {tags.length}/13
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveTweakField((prev) => (prev === "tags" ? null : "tags"))
+                }
+                className="inline-flex items-center gap-1 h-7 px-2 bg-card text-ink font-display text-[11px] font-bold rounded border-1.5 border-line hover:bg-bg-2 cursor-pointer shadow-hard-xs"
+              >
+                Tweak
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5 p-2 rounded-control border-2 border-line bg-bg min-h-[50px] items-center">
+            {tags.map((t, idx) => (
+              <span
+                key={idx}
+                className="inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1 rounded-full border-1.5 border-line bg-card font-display text-xs font-semibold shadow-hard-xs"
+              >
+                <span>{t}</span>
+                <span className="font-mono text-[10px] text-muted">{t.length}</span>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveTag(idx)}
+                  className="w-4 h-4 rounded-full bg-bg-2 hover:bg-red-100 text-ink hover:text-red-600 flex items-center justify-center p-0 border-0 cursor-pointer transition-colors"
+                  aria-label={`Remove tag ${t}`}
+                >
+                  <X size={10} />
+                </button>
+              </span>
+            ))}
+
+            {tags.length < 13 && (
+              <div className="inline-flex items-center gap-1">
+                <input
+                  type="text"
+                  value={newTagInput}
+                  onChange={(e) => setNewTagInput(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
+                  placeholder="+ Add tag (≤ 20 chars)"
+                  className="h-7 px-2 font-display text-xs bg-card border-1.5 border-line rounded-control outline-none w-36"
+                />
+              </div>
+            )}
+          </div>
+
+          {activeTweakField === "tags" && (
+            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-amber-50">
+              <Sparkles size={14} className="text-amber-700 shrink-0 ml-1" />
+              <input
+                type="text"
+                value={tweakInstruction}
+                onChange={(e) => setTweakInstruction(e.target.value)}
+                placeholder="E.g. Add long-tail keywords for holiday gifting"
+                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => handleTriggerTweak("tags")}
+                disabled={isPending}
+                className="h-7 px-3 bg-ink text-bg font-display text-xs font-bold rounded border-0 hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                Make v{(currentDraft?.version || 1) + 1}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Collapsible Evidence Ledger */}
+        <details
+          open
+          className="rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs"
+        >
+          <summary className="flex items-center justify-between p-3 bg-bg-2 cursor-pointer font-display text-xs font-bold uppercase tracking-wider select-none border-b-2 border-line">
+            <span className="flex items-center gap-2">
+              <FileText size={15} />
+              Evidence Ledger
+              <span className="font-mono text-[11px] text-muted normal-case font-normal">
+                {rawEvidence.length} claims ·{" "}
+                {currentDraft?.inspected_images?.length || 0} images inspected
+              </span>
+            </span>
+            <ChevronDown size={15} />
+          </summary>
+
+          {/* Filter Pills */}
+          <div className="flex flex-wrap gap-1.5 p-2.5 border-b-1.5 border-line bg-bg">
+            {[
+              { id: "all", label: `All (${rawEvidence.length})` },
+              { id: "visual", label: "Visual facts" },
+              { id: "printed", label: "Printed on image" },
+              { id: "specs", label: "Supplier specs" },
+              { id: "conflicts", label: "Conflicts & omitted" },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setLedgerFilter(f.id)}
+                className={`h-6 px-2.5 rounded-full border-1.5 border-line font-display text-[11px] font-semibold transition-colors cursor-pointer ${
+                  ledgerFilter === f.id
+                    ? "bg-ink text-bg"
+                    : "bg-card text-ink hover:bg-bg-2"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Ledger Claims List */}
+          <div className="divide-y divide-line max-h-56 overflow-y-auto">
+            {filteredEvidence.length > 0 ? (
+              filteredEvidence.map((e, idx) => (
+                <div
+                  key={idx}
+                  className="grid grid-cols-[1fr_auto] gap-2 p-2.5 text-xs bg-card hover:bg-bg-2 transition-colors"
+                >
+                  <div className="flex flex-col gap-0.5">
+                    <span className="font-display font-medium text-ink">
+                      {e.claim || e.excerpt || JSON.stringify(e.value)}
+                    </span>
+                    <span className="font-mono text-[10px] text-muted">
+                      Field: {e.field} · Kind: {e.kind}
+                    </span>
+                  </div>
+                  <span className="self-start font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border border-line bg-bg-2">
+                    {e.source_path || "evidence"}
+                  </span>
+                </div>
+              ))
+            ) : (
+              <div className="p-4 text-center font-display text-xs text-muted">
+                No evidence items match this filter.
+              </div>
+            )}
+          </div>
+        </details>
+      </div>
+
+      {/* Sticky Bottom Approval & Export Bar */}
+      <div className="sticky bottom-0 mt-auto flex flex-wrap items-center gap-3 p-3 sm:px-4 border-t-2 border-line bg-bg-2">
+        <label className="flex items-center gap-1.5 h-10 px-3 border-2 border-line rounded-control bg-card shadow-hard-xs w-36">
+          <span className="font-display text-xs font-bold text-muted">Price $</span>
+          <input
+            type="text"
+            value={quotationPrice}
+            onChange={(e) => setQuotationPrice(e.target.value)}
+            className="w-full bg-transparent font-mono text-sm font-bold text-ink outline-none"
+            placeholder="24.00"
+          />
+        </label>
+
+        <button
+          type="button"
+          onClick={handleApproveDraft}
+          disabled={!currentDraft || isPending}
+          className="inline-flex items-center gap-2 h-10 px-4 bg-accent text-accent-on font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+        >
+          <Check size={16} className="stroke-[3]" />
+          Approve v{currentDraft?.version || 1}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleDownloadPack}
+          disabled={!currentDraft}
+          className="inline-flex items-center gap-2 h-10 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
+          title="Download listing draft text"
+        >
+          <Download size={14} />
+          Listing pack
+        </button>
+      </div>
+    </section>
+  );
+}

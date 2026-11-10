@@ -543,7 +543,7 @@ export function CatalogClientView({
                       <td className="p-3 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <Link
-                            href={`/studio?product=${p.id}`}
+                            href={`/studio/${p.id}`}
                             className="btn-secondary min-h-[30px] px-2 py-1 text-xs"
                             title="Open in Studio"
                           >

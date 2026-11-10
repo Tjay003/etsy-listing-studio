@@ -25,7 +25,7 @@ export default function NavLinks() {
   return (
     <nav aria-label="Primary" className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
       {ITEMS.map(({ href, label, icon: Icon, ready }) => {
-        const active = pathname === href;
+        const active = pathname === href || pathname.startsWith(href + "/");
         const base = "flex min-h-[44px] shrink-0 items-center gap-3 rounded-control px-3 text-sm font-semibold";
         if (!ready) {
           return (

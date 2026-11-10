@@ -539,6 +539,8 @@ export async function updateProduct(
   if (patch.status !== undefined) allowedUpdates.status = patch.status;
   if (patch.notes !== undefined) allowedUpdates.notes = patch.notes;
   if (patch.reference_image_id !== undefined) allowedUpdates.reference_image_id = patch.reference_image_id;
+  if (patch.edited_photos_ready !== undefined) allowedUpdates.edited_photos_ready = patch.edited_photos_ready;
+  if (patch.last_synced_at !== undefined) allowedUpdates.last_synced_at = patch.last_synced_at;
 
   const { error, data } = await db
     .from("source_products")

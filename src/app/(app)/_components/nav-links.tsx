@@ -15,7 +15,7 @@ const ITEMS: Item[] = [
   { href: "/catalog", label: "Catalog & Ingest", icon: Package, ready: true },
   { href: "/studio", label: "Listing & Scene Studio", icon: Sparkles, ready: true },
   { href: "/scrubber", label: "Metadata Cleaner", icon: ShieldCheck, ready: true },
-  { href: "/sheets", label: "Sheets & Export", icon: Sheet, ready: false },
+  { href: "/sheets", label: "Sheets & Export", icon: Sheet, ready: true },
   { href: "/credits", label: "Credits & Usage", icon: Wallet, ready: true },
   { href: "/shop-profiles", label: "Shop Profiles", icon: Store, ready: true },
 ];

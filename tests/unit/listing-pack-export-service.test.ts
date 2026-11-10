@@ -1,0 +1,197 @@
+import { describe, it, expect, vi } from "vitest";
+import JSZip from "jszip";
+import sharp from "sharp";
+import {
+  createListingPackZip,
+  createBatchListingPacksZip,
+  formatListingText,
+  formatListingJson,
+} from "@/services/listing-pack-export-service";
+import { inspectImageMetadata } from "@/services/image-metadata-scrubber";
+
+describe("ListingPackExportService (Seam C)", () => {
+  const mockShop = {
+    id: "shop-1",
+    workspace_id: "ws-1",
+    shop_name: "CozyCaseStudio",
+    google_sheets_webhook_url: "https://script.google.com/test",
+  };
+
+  const mockProduct = {
+    id: "prod-1",
+    workspace_id: "ws-1",
+    shop_profile_id: "shop-1",
+    item_number: 42,
+    source_key: "lavender-marble-case",
+    source_url: "https://aliexpress.com/item/1005006213.html",
+    title: "Supplier Phone Case",
+    supplier_price: "3.12",
+    quotation_price: "24.00",
+    description_text: "Supplier raw specs",
+    status: "approved" as const,
+    edited_photos_ready: true,
+  };
+
+  const mockDraft = {
+    id: "draft-1",
+    product_id: "prod-1",
+    workspace_id: "ws-1",
+    version: 1,
+    title: "Lavender Marble Case for iPhone 15 Pro",
+    category: "Electronics & Accessories > Phone Cases",
+    description: "A lovely marble design case offering full protection.",
+    tags: ["marble phone case", "iphone 15 pro", "kawaii case"],
+    review_status: "approved" as const,
+    evidence: [{ claim: "Glossy finish", source: "printed_image_fact" }],
+  };
+
+  it("formats listing.txt with all required fields cleanly", () => {
+    const text = formatListingText({
+      product: mockProduct,
+      draft: mockDraft,
+    });
+
+    expect(text).toContain("ITEM: #042");
+    expect(text).toContain("TITLE:\nLavender Marble Case for iPhone 15 Pro");
+    expect(text).toContain("CATEGORY:\nElectronics & Accessories > Phone Cases");
+    expect(text).toContain("PRICE:\n$24.00");
+    expect(text).toContain("SUPPLIER PRICE:\n$3.12");
+    expect(text).toContain("TAGS:\nmarble phone case, iphone 15 pro, kawaii case");
+    expect(text).toContain("DESCRIPTION:\nA lovely marble design case offering full protection.");
+  });
+
+  it("formats listing.json with schema metadata and evidence ledger", () => {
+    const jsonStr = formatListingJson({
+      product: mockProduct,
+      shopProfile: mockShop,
+      draft: mockDraft,
+      sceneVariants: [],
+    });
+
+    const parsed = JSON.parse(jsonStr);
+    expect(parsed.schema_version).toBe(1);
+    expect(parsed.product.item_number_formatted).toBe("#042");
+    expect(parsed.listing.title).toBe("Lavender Marble Case for iPhone 15 Pro");
+    expect(parsed.evidence).toHaveLength(1);
+  });
+
+  it("creates a single product listing pack ZIP with sanitized assets and text/json descriptors", async () => {
+    // Synthetic 100x100 JPEG image
+    const rawImage = await sharp({
+      create: {
+        width: 100,
+        height: 100,
+        channels: 3,
+        background: { r: 240, g: 100, b: 50 },
+      },
+    })
+      .jpeg()
+      .toBuffer();
+
+    const mockScenes = [
+      {
+        id: "var-1",
+        product_id: "prod-1",
+        workspace_id: "ws-1",
+        approved: true,
+        preset_key: "studio_marble",
+        format: "jpeg",
+        r2_key: "workspaces/ws-1/scenes/var-1.jpeg",
+        public_url: "https://r2.mock/var-1.jpeg",
+      },
+      {
+        id: "var-2",
+        product_id: "prod-1",
+        workspace_id: "ws-1",
+        approved: false, // Not approved! Should be omitted
+        preset_key: "lifestyle",
+        format: "jpeg",
+        r2_key: "workspaces/ws-1/scenes/var-2.jpeg",
+        public_url: "https://r2.mock/var-2.jpeg",
+      },
+    ];
+
+    const mockFetchImage = vi.fn().mockResolvedValue({
+      buffer: rawImage,
+      contentType: "image/jpeg",
+    });
+
+    const pack = await createListingPackZip({
+      product: mockProduct,
+      shopProfile: mockShop,
+      draft: mockDraft,
+      sceneVariants: mockScenes,
+      fetchImage: mockFetchImage,
+    });
+
+    expect(pack.filename).toContain("042-lavender-marble-case.zip");
+    expect(pack.imageCount).toBe(1);
+
+    // Unzip and inspect files
+    const zip = await JSZip.loadAsync(pack.zipBuffer);
+    expect(zip.file("listing.txt")).toBeTruthy();
+    expect(zip.file("listing.json")).toBeTruthy();
+    expect(zip.file("scene-01-studio_marble.jpeg")).toBeTruthy();
+    expect(zip.file("scene-02-lifestyle.jpeg")).toBeNull();
+
+    // Verify sanitized asset has 0 EXIF / 0 C2PA
+    const imageInZip = await zip.file("scene-01-studio_marble.jpeg")!.async("nodebuffer");
+    const audit = await inspectImageMetadata(imageInZip);
+    expect(audit.hasC2PA).toBe(false);
+    expect(audit.hasExif).toBe(false);
+    expect(audit.hasXmp).toBe(false);
+  });
+
+  it("creates batch listing packs ZIP containing per-product subfolders", async () => {
+    const rawImage = await sharp({
+      create: {
+        width: 50,
+        height: 50,
+        channels: 3,
+        background: { r: 50, g: 150, b: 200 },
+      },
+    })
+      .jpeg()
+      .toBuffer();
+
+    const mockFetchImage = vi.fn().mockResolvedValue({
+      buffer: rawImage,
+      contentType: "image/jpeg",
+    });
+
+    const batch = await createBatchListingPacksZip({
+      items: [
+        {
+          product: mockProduct,
+          shopProfile: mockShop,
+          draft: mockDraft,
+          sceneVariants: [
+            {
+              id: "v-1",
+              product_id: "prod-1",
+              workspace_id: "ws-1",
+              approved: true,
+              preset_key: "desk_flatlay",
+              format: "jpeg",
+              r2_key: "key-1",
+              public_url: "url-1",
+            },
+          ],
+        },
+      ],
+      fetchImage: mockFetchImage,
+    });
+
+    expect(batch.productCount).toBe(1);
+    expect(batch.totalImages).toBe(1);
+
+    const zip = await JSZip.loadAsync(batch.zipBuffer);
+    const subfolder = "[042] lavender-marble-case";
+    expect(zip.file(`${subfolder}/listing.txt`)).toBeTruthy();
+    expect(zip.file(`${subfolder}/listing.json`)).toBeTruthy();
+    expect(zip.file(`${subfolder}/title.txt`)).toBeTruthy();
+    expect(zip.file(`${subfolder}/description.txt`)).toBeTruthy();
+    expect(zip.file(`${subfolder}/tags.txt`)).toBeTruthy();
+    expect(zip.file(`${subfolder}/scene-01-desk_flatlay.jpeg`)).toBeTruthy();
+  });
+});

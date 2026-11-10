@@ -58,6 +58,66 @@ export interface CreateBatchListingPacksOptions {
   fetchImage?: typeof fetchImageBuffer;
 }
 
+export interface ProductExportBundle {
+  draft: ListingExportDraft | null;
+  sceneVariants: ListingExportVariant[];
+}
+
+/**
+ * Consolidates the query logic for fetching the best listing draft (preferring approved)
+ * and all scene variants for a single product.
+ */
+export async function fetchProductExportBundle(
+  client: any,
+  workspaceId: string,
+  productId: string
+): Promise<ProductExportBundle> {
+  const map = await fetchBatchProductExportBundles(client, workspaceId, [productId]);
+  return map.get(productId) || { draft: null, sceneVariants: [] };
+}
+
+/**
+ * Consolidates the batch query logic for fetching drafts and scene variants across multiple products,
+ * executing parallel queries with `in("product_id", productIds)` to avoid N+1 query bottlenecks.
+ */
+export async function fetchBatchProductExportBundles(
+  client: any,
+  workspaceId: string,
+  productIds: string[]
+): Promise<Map<string, ProductExportBundle>> {
+  const map = new Map<string, ProductExportBundle>();
+  if (productIds.length === 0) return map;
+
+  const [{ data: drafts }, { data: scenes }] = await Promise.all([
+    client
+      .from("listing_drafts")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .in("product_id", productIds)
+      .order("version", { ascending: false }),
+    client
+      .from("scene_variants")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .in("product_id", productIds),
+  ]);
+
+  for (const pid of productIds) {
+    const productDrafts = (drafts || []).filter((d: any) => d.product_id === pid);
+    const productScenes = (scenes || []).filter((s: any) => s.product_id === pid);
+
+    const latestApproved = productDrafts.find((d: any) => d.review_status === "approved");
+    const selectedDraft = latestApproved || productDrafts[0] || null;
+
+    map.set(pid, {
+      draft: selectedDraft,
+      sceneVariants: productScenes,
+    });
+  }
+
+  return map;
+}
+
 export function formatListingText(options: {
   product: ListingExportProduct;
   draft?: ListingExportDraft | null;

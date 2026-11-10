@@ -33,6 +33,19 @@ export interface StudioViewProps {
   nextProductId?: string | null;
 }
 
+function resolveStudioImageUrl(img?: {
+  storage_kind?: string;
+  remote_url?: string | null;
+  r2_key?: string | null;
+  url?: string | null;
+} | null): string {
+  if (!img) return "/placeholder.svg";
+  if (img.storage_kind === "r2" && img.r2_key) {
+    return `/api/storage/${img.r2_key}`;
+  }
+  return img.remote_url || (img.r2_key ? `/api/storage/${img.r2_key}` : null) || img.url || "/placeholder.svg";
+}
+
 export function StudioView({
   workspaceId,
   copywritingMode,
@@ -206,7 +219,7 @@ export function StudioView({
                   storage_kind: img.storage_kind,
                   remote_url: img.remote_url,
                   r2_key: img.r2_key,
-                  url: img.remote_url || (img.r2_key ? `/api/storage/${img.r2_key}` : undefined),
+                  url: resolveStudioImageUrl(img),
                   variation_name: img.variation_name,
                 })),
               }}
@@ -225,7 +238,7 @@ export function StudioView({
                     <div className="aspect-square relative bg-bg-2">
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img
-                        src={img.remote_url || "/placeholder.jpg"}
+                        src={resolveStudioImageUrl(img)}
                         alt={img.role}
                         className="w-full h-full object-cover"
                       />
@@ -268,7 +281,7 @@ export function StudioView({
                   >
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={img.remote_url || "/placeholder.jpg"}
+                      src={resolveStudioImageUrl(img)}
                       alt=""
                       className="w-full h-full object-contain"
                     />

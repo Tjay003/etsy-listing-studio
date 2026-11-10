@@ -4,6 +4,7 @@ import { requireAppSession } from "@/lib/app-session";
 import { totalAvailableCredits } from "@/services/credit-wallet-service";
 import NavLinks from "./_components/nav-links";
 import ShopSwitcher from "./_components/shop-switcher";
+import ExtensionStatusDot from "./_components/extension-status-dot";
 
 export const dynamic = "force-dynamic";
 
@@ -48,6 +49,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <ShopSwitcher shops={shopProfiles} activeId={activeShop.id} />
           </div>
           <div className="flex items-center gap-3">
+            <ExtensionStatusDot />
             <div className="flex overflow-hidden rounded-control border shadow-hard-sm" data-testid="credit-pill">
               <span className="flex items-center gap-2 bg-card px-3 py-2 font-mono text-sm font-semibold">
                 <Zap size={16} aria-hidden />

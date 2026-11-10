@@ -35,6 +35,10 @@
     }
   }
 
+  // Mark document with extension connection status
+  document.documentElement.setAttribute("data-etsy-extension-connected", "true");
+  window.postMessage({ type: "ETSY_EXTENSION_PONG", version: "2.0.0" }, "*");
+
   // Initial sync on page load
   await syncSession();
 
@@ -44,6 +48,9 @@
     if (event.data && event.data.type === "STUDIO_AUTH_UPDATE") {
       console.log("[Studio-Bridge] Received STUDIO_AUTH_UPDATE from web app window");
       syncSession();
+    }
+    if (event.data && event.data.type === "ETSY_EXTENSION_PING") {
+      window.postMessage({ type: "ETSY_EXTENSION_PONG", version: "2.0.0" }, "*");
     }
   });
 

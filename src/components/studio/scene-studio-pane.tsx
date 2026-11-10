@@ -123,8 +123,11 @@ export function SceneStudioPane({
   const selectedReferenceImage = images.find((i) => i.id === selectedReferenceId) || images[0];
 
   const getImageUrl = (img?: StudioProductImage) => {
-    if (!img) return "/placeholder-product.png";
-    return img.url || img.remote_url || (img.r2_key ? `/api/storage/${img.r2_key}` : "/placeholder-product.png");
+    if (!img) return "/placeholder.svg";
+    if (img.storage_kind === "r2" && img.r2_key) {
+      return `/api/storage/${img.r2_key}`;
+    }
+    return img.url || img.remote_url || (img.r2_key ? `/api/storage/${img.r2_key}` : "/placeholder.svg");
   };
 
   const handleSelectReference = async (imgId: string) => {

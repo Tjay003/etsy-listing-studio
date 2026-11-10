@@ -50,7 +50,7 @@ export const JOB_PROGRESS_MILESTONES: Record<
   queued: {
     stage: "queued",
     percent: 0,
-    message: "Waiting for Codex processing.",
+    message: "Waiting for Copywriting Engine Adapter processing.",
   },
   claimed: {
     stage: "claimed",

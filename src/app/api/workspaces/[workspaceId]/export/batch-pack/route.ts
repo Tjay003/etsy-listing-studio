@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
-import { createBatchListingPacksZip } from "@/services/listing-pack-export-service";
+import {
+  createBatchListingPacksZip,
+  fetchBatchProductExportBundles,
+} from "@/services/listing-pack-export-service";
 
 export async function POST(
   request: Request,
@@ -37,34 +40,23 @@ export async function POST(
       );
     }
 
-    // Build items bundle
-    const items = [];
-    for (const prod of products) {
-      // Latest draft
-      const { data: drafts } = await authCtx.client
-        .from("listing_drafts")
-        .select("*")
-        .eq("workspace_id", params.workspaceId)
-        .eq("product_id", prod.id)
-        .order("version", { ascending: false });
+    // Build items bundle using consolidated query helper
+    const productIds = products.map((p) => p.id);
+    const bundlesMap = await fetchBatchProductExportBundles(
+      authCtx.client,
+      params.workspaceId,
+      productIds
+    );
 
-      const latestApproved = drafts?.find((d) => d.review_status === "approved");
-      const selectedDraft = latestApproved || (drafts && drafts[0]) || null;
-
-      // Scenes
-      const { data: scenes } = await authCtx.client
-        .from("scene_variants")
-        .select("*")
-        .eq("workspace_id", params.workspaceId)
-        .eq("product_id", prod.id);
-
-      items.push({
+    const items = products.map((prod) => {
+      const bundle = bundlesMap.get(prod.id) || { draft: null, sceneVariants: [] };
+      return {
         product: prod,
         shopProfile: prod.shop_profile,
-        draft: selectedDraft,
-        sceneVariants: scenes || [],
-      });
-    }
+        draft: bundle.draft,
+        sceneVariants: bundle.sceneVariants,
+      };
+    });
 
     const batch = await createBatchListingPacksZip({ items });
 

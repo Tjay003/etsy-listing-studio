@@ -315,6 +315,10 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
     const results: GeneratedVariantResult[] = [];
     const size = input.size || "1024x1024";
 
+    // Transcode reference image to PNG so JPEGs from suppliers (e.g. AliExpress)
+    // don't cause OpenAI /v1/images/edits HTTP 400 errors
+    const pngReference = await sharp(input.referenceImage).png().toBuffer();
+
     // OpenAI /v1/images/edits endpoint
     const url = "https://api.openai.com/v1/images/edits";
 
@@ -322,7 +326,7 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
       const formData = new FormData();
       formData.append(
         "image",
-        new Blob([input.referenceImage], { type: "image/png" }),
+        new Blob([pngReference], { type: "image/png" }),
         "reference.png"
       );
       formData.append("prompt", input.prompt);

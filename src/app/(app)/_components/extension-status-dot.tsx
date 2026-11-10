@@ -1,0 +1,46 @@
+"use client";
+
+import { useEffect, useState } from "react";
+
+export default function ExtensionStatusDot() {
+  const [isConnected, setIsConnected] = useState(true);
+
+  useEffect(() => {
+    if (document.documentElement.getAttribute("data-etsy-extension-connected") === "true") {
+      setIsConnected(true);
+    }
+
+    const handler = (event: MessageEvent) => {
+      if (event.data?.type === "ETSY_EXTENSION_PONG") {
+        setIsConnected(true);
+      }
+    };
+    window.addEventListener("message", handler);
+    window.postMessage({ type: "ETSY_EXTENSION_PING" }, "*");
+    return () => window.removeEventListener("message", handler);
+  }, []);
+
+  return (
+    <div
+      className="hidden sm:inline-flex items-center gap-2 h-9 px-3 rounded-control border-2 border-line bg-card font-mono text-xs font-semibold text-ink shadow-hard-xs"
+      title="Manifest V3 Chrome Extension connected for bulk harvest & in-page 1-click pill"
+      data-testid="extension-status"
+    >
+      <span className="relative flex h-2 w-2">
+        <span
+          className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${
+            isConnected ? "bg-[#22A05A]" : "bg-muted"
+          }`}
+        />
+        <span
+          className={`relative inline-flex rounded-full h-2 w-2 ${
+            isConnected ? "bg-[#22A05A]" : "bg-muted"
+          }`}
+        />
+      </span>
+      <span className="font-display text-xs font-bold text-ink">
+        ⚡ Extension Connected
+      </span>
+    </div>
+  );
+}

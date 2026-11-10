@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
-import { createListingPackZip } from "@/services/listing-pack-export-service";
+import {
+  createListingPackZip,
+  fetchProductExportBundle,
+} from "@/services/listing-pack-export-service";
 
 export async function GET(
   request: Request,
@@ -27,30 +30,19 @@ export async function GET(
       );
     }
 
-    // 2. Fetch latest draft (prefer approved)
-    const { data: drafts } = await authCtx.client
-      .from("listing_drafts")
-      .select("*")
-      .eq("workspace_id", params.workspaceId)
-      .eq("product_id", params.productId)
-      .order("version", { ascending: false });
+    // 2. Fetch draft & scene variants bundle
+    const { draft, sceneVariants } = await fetchProductExportBundle(
+      authCtx.client,
+      params.workspaceId,
+      params.productId
+    );
 
-    const latestApproved = drafts?.find((d) => d.review_status === "approved");
-    const selectedDraft = latestApproved || (drafts && drafts[0]) || null;
-
-    // 3. Fetch scene variants
-    const { data: scenes } = await authCtx.client
-      .from("scene_variants")
-      .select("*")
-      .eq("workspace_id", params.workspaceId)
-      .eq("product_id", params.productId);
-
-    // 4. Create ZIP
+    // 3. Create ZIP
     const pack = await createListingPackZip({
       product,
       shopProfile: product.shop_profile,
-      draft: selectedDraft,
-      sceneVariants: scenes || [],
+      draft,
+      sceneVariants,
     });
 
     return new Response(pack.zipBuffer, {

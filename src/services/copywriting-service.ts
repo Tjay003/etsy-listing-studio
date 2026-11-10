@@ -10,6 +10,7 @@ import {
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import { deductCredits } from "./credit-wallet-service";
 import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
+import { fetchImageBuffer } from "@/lib/image-fetch";
 
 export interface JobRecord {
   id: string;
@@ -559,6 +560,8 @@ export async function executeDirectApiJob(
   return completeJob(db, jobId, generatedDraft);
 }
 
+export const executeDirectApiCopywriting = executeDirectApiJob;
+
 async function generateCopywritingDraftWithVision(
   context: JobContext
 ): Promise<CopywritingResultDraftV1> {
@@ -566,6 +569,19 @@ async function generateCopywritingDraftWithVision(
   const specs = context.product.specs || {};
   const isTweak = context.job.kind === "copywriting.tweak";
   const targetFields = context.job.target_fields || [];
+
+  // Identify the 2 primary images: reference image + first main image
+  const images = context.images || [];
+  const refImage = images.find((img) => img.id === context.product.reference_image_id) || images[0];
+  const firstMainImage =
+    images.find((img) => img.role === "main" && img.id !== refImage?.id) ||
+    images.find((img) => img.role === "main") ||
+    images.find((img) => img.id !== refImage?.id);
+
+  const primaryImageRecords = [refImage, firstMainImage].filter(
+    (img, idx, arr): img is NonNullable<typeof img> =>
+      Boolean(img) && arr.findIndex((other) => other?.id === img?.id) === idx
+  );
 
   // Check if live API key is configured and not in test environment
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
@@ -584,6 +600,25 @@ async function generateCopywritingDraftWithVision(
 
       // Call Gemini 2.5 Flash Multimodal Vision API
       const parts: any[] = [{ text: prompt }];
+
+      // Fetch primary images (reference image + first main image)
+      for (const pImg of primaryImageRecords) {
+        try {
+          const fetched = await fetchImageBuffer({
+            storageKind: pImg.storage_kind,
+            remoteUrl: pImg.remote_url,
+            r2Key: pImg.r2_key,
+          });
+          parts.push({
+            inlineData: {
+              mimeType: fetched.contentType || "image/jpeg",
+              data: fetched.buffer.toString("base64"),
+            },
+          });
+        } catch {
+          // Non-fatal if a primary image cannot be fetched remotely
+        }
+      }
 
       if (context.evidenceSheet?.contactSheetBuffer) {
         parts.push({

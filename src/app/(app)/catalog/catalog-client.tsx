@@ -14,6 +14,7 @@ import {
   Pause,
   CheckSquare,
   Square,
+  Loader2,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
 
@@ -170,6 +171,53 @@ export function CatalogClientView({
     }
   }
 
+  const [isBatchGenerating, setIsBatchGenerating] = useState(false);
+  const [batchMessage, setBatchMessage] = useState<string | null>(null);
+
+  const productsNeedingCopy = initialProducts.filter((p) => p.status === "draft");
+
+  async function handleBatchGenerate() {
+    const targetProductIds =
+      selectedIds.length > 0
+        ? selectedIds
+        : productsNeedingCopy.map((p) => p.id);
+
+    if (targetProductIds.length === 0) return;
+
+    setIsBatchGenerating(true);
+    setBatchMessage(null);
+
+    try {
+      const results = await Promise.allSettled(
+        targetProductIds.map((productId) =>
+          fetch(`/api/workspaces/${workspaceId}/jobs`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              productId,
+              kind: "copywriting.create",
+            }),
+          })
+        )
+      );
+
+      const successful = results.filter(
+        (r) => r.status === "fulfilled" && (r.value as Response).ok
+      ).length;
+
+      setBatchMessage(`Enqueued copywriting jobs for ${successful} product(s).`);
+      setSelectedIds([]);
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Batch generate failed:", err);
+      setBatchMessage("Failed to enqueue batch jobs.");
+    } finally {
+      setIsBatchGenerating(false);
+    }
+  }
+
   const selectedCount = selectedIds.length;
   const estimatedCredits = selectedCount * 17; // 1 copy (1) + 4 scenes (16)
 
@@ -207,17 +255,37 @@ export function CatalogClientView({
           </Link>
 
           <button
-            disabled={selectedCount === 0}
+            onClick={handleBatchGenerate}
+            disabled={isBatchGenerating || (selectedCount === 0 && productsNeedingCopy.length === 0)}
             className="btn-primary flex items-center gap-2 disabled:opacity-50"
+            title="Batch generate copywriting jobs for selected products or products in draft"
           >
-            <Zap size={16} />
-            <span>Batch copy & scenes</span>
+            {isBatchGenerating ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <Zap size={16} />
+            )}
+            <span>⚡ Batch Generate Copy & Scenes</span>
             <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-xs font-semibold text-bg">
-              {selectedCount} selected · {estimatedCredits} cr
+              {selectedCount > 0
+                ? `${selectedCount} selected · ${estimatedCredits} cr`
+                : `${productsNeedingCopy.length} needing copy`}
             </span>
           </button>
         </div>
       </div>
+
+      {batchMessage && (
+        <div className="flex items-center justify-between rounded-control border-2 border-line bg-card p-3 text-sm font-semibold shadow-hard-xs">
+          <span>{batchMessage}</span>
+          <button
+            onClick={() => setBatchMessage(null)}
+            className="text-xs text-muted hover:text-ink font-bold"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Pipeline Summary Bar & Bulk Harvest Card */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">

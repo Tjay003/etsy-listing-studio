@@ -13,6 +13,7 @@ import {
   Layers,
   Terminal,
   Download,
+  Sheet,
   Send,
 } from "lucide-react";
 import type {
@@ -69,6 +70,7 @@ export function CopywriterPane({
   const [quotationPrice, setQuotationPrice] = useState<string>(
     product?.quotation_price || "24.00"
   );
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   // Active draft selection
@@ -285,6 +287,17 @@ export function CopywriterPane({
         }
 
         const data = await res.json();
+
+        // Update product quotation price & status
+        await fetch(`/api/workspaces/${workspaceId}/products/${productId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            quotation_price: quotationPrice,
+            status: "approved",
+          }),
+        }).catch(() => {});
+
         showToast(`Version v${currentDraft.version} approved!`);
         if (onDraftApproved) onDraftApproved(data.draft);
 
@@ -324,35 +337,47 @@ export function CopywriterPane({
     setNewTagInput("");
   };
 
-  // Handler: Download listing pack (.zip or JSON/text)
-  const handleDownloadPack = () => {
-    if (!currentDraft) return;
-    const listingContent = [
-      `TITLE:`,
-      title,
-      ``,
-      `CATEGORY:`,
-      category,
-      ``,
-      `PRICE:`,
-      `$${quotationPrice}`,
-      ``,
-      `TAGS:`,
-      tags.join(", "),
-      ``,
-      `DESCRIPTION:`,
-      description,
-      ``,
-    ].join("\n");
+  // Handler: Sync to Google Sheets
+  const handleSyncGoogleSheets = async () => {
+    setIsSyncing(true);
+    try {
+      // First save quotation price if needed
+      await fetch(`/api/workspaces/${workspaceId}/products/${productId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ quotation_price: quotationPrice }),
+      }).catch(() => {});
 
-    const blob = new Blob([listingContent], { type: "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
+      const res = await fetch(`/api/workspaces/${workspaceId}/export/sheets`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId }),
+      });
+
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        showToast(`Sync error: ${data.error || "Failed to sync to Google Sheets"}`);
+        return;
+      }
+
+      showToast(`Synced to Google Sheets tab "${data.sheetName || shopProfile?.shop_name || "Listings"}"!`);
+    } catch (e: any) {
+      showToast(`Sync error: ${e.message}`);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  // Handler: Download listing pack (.zip)
+  const handleDownloadPack = () => {
+    const packUrl = `/api/workspaces/${workspaceId}/products/${productId}/export/pack`;
     const link = document.createElement("a");
-    link.href = url;
-    link.download = `listing-draft-v${currentDraft.version}.txt`;
+    link.href = packUrl;
+    link.download = "";
+    document.body.appendChild(link);
     link.click();
-    URL.revokeObjectURL(url);
-    showToast("Listing text downloaded!");
+    document.body.removeChild(link);
+    showToast("Downloading listing pack (.zip)...");
   };
 
   // Filtered evidence items
@@ -847,13 +872,23 @@ export function CopywriterPane({
 
         <button
           type="button"
-          onClick={handleDownloadPack}
-          disabled={!currentDraft}
+          onClick={handleSyncGoogleSheets}
+          disabled={isPending || isSyncing}
           className="inline-flex items-center gap-2 h-10 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
-          title="Download listing draft text"
+          title="Sync listing to Google Sheets"
+        >
+          <Sheet size={14} />
+          {isSyncing ? "Syncing..." : "Sync to Sheet"}
+        </button>
+
+        <button
+          type="button"
+          onClick={handleDownloadPack}
+          className="inline-flex items-center gap-2 h-10 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
+          title="Download sanitized listing pack (.zip)"
         >
           <Download size={14} />
-          Listing pack
+          Pack (.zip)
         </button>
       </div>
     </section>

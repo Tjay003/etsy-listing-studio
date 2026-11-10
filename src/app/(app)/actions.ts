@@ -63,6 +63,19 @@ export async function saveShopProfileAction(shopId: string, _prev: FormState, fo
   return { saved: true };
 }
 
+export async function updateShopWebhookAction(shopId: string, webhookUrl: string): Promise<FormState> {
+  const { db, workspace } = await requireAppSession();
+  try {
+    await updateShopProfile(db, workspace.id, shopId, {
+      google_sheets_webhook_url: webhookUrl.trim(),
+    });
+    revalidatePath("/", "layout");
+    return { saved: true };
+  } catch (err) {
+    return { error: messageOf(err) };
+  }
+}
+
 export async function createShopProfileAction(_prev: FormState, formData: FormData): Promise<FormState> {
   const { db, workspace } = await requireAppSession();
   const shopName = String(formData.get("shop_name") ?? "").trim();

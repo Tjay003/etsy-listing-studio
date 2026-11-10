@@ -1,0 +1,806 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import Link from "next/link";
+import {
+  RotateCcw,
+  Check,
+  ExternalLink,
+  Download,
+  Copy,
+  CheckCheck,
+  X,
+  Code2,
+  Sheet as SheetIcon,
+  Archive,
+  AlertCircle,
+  Sparkles,
+} from "lucide-react";
+import type { ShopProfile } from "@/services/shop-profile-service";
+import { formatItemNumber } from "@/lib/domain/item-numbering";
+import { updateShopWebhookAction } from "../actions";
+
+export interface EnrichedProductRow {
+  id: string;
+  item_number: number;
+  title: string;
+  source_key: string;
+  source_url: string;
+  supplier_price: string | null;
+  quotation_price: string | null;
+  description_text: string;
+  status: "draft" | "approved" | "published" | "archived" | "rejected";
+  edited_photos_ready: boolean;
+  last_synced_at: string | null;
+  shop_profile_id: string;
+  shop_profile?: {
+    id: string;
+    shop_name: string;
+    google_sheets_webhook_url: string;
+  };
+  draft?: {
+    id: string;
+    version: number;
+    title: string;
+    category: string;
+    description: string;
+    tags: string[];
+    review_status: string;
+  } | null;
+  scenes?: Array<{
+    id: string;
+    approved: boolean;
+    preset_key?: string;
+    format?: string;
+  }>;
+  approvedScenesCount?: number;
+}
+
+export interface SheetsClientViewProps {
+  workspaceId: string;
+  shopProfiles: ShopProfile[];
+  initialActiveShopId: string;
+  products: EnrichedProductRow[];
+  scriptTemplate: string;
+}
+
+export function SheetsClientView({
+  workspaceId,
+  shopProfiles,
+  initialActiveShopId,
+  products,
+  scriptTemplate,
+}: SheetsClientViewProps) {
+  const [activeShopId, setActiveShopId] = useState<string>(initialActiveShopId);
+  const [webhookUrlInput, setWebhookUrlInput] = useState<string>(() => {
+    const shop = shopProfiles.find((s) => s.id === initialActiveShopId);
+    return shop?.google_sheets_webhook_url || "";
+  });
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [testingWebhook, setTestingWebhook] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
+  const [syncingId, setSyncingId] = useState<string | null>(null);
+  const [downloadingBatch, setDownloadingBatch] = useState(false);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+
+  const activeShop = shopProfiles.find((s) => s.id === activeShopId) || shopProfiles[0];
+
+  const handleSelectShop = (shop: ShopProfile) => {
+    setActiveShopId(shop.id);
+    setWebhookUrlInput(shop.google_sheets_webhook_url || "");
+  };
+
+  const showToast = (msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => setToastMessage(null), 4000);
+  };
+
+  // Filter products by selected shop
+  const shopProducts = products.filter(
+    (p) => p.shop_profile_id === activeShop.id
+  );
+
+  // Calculate metrics
+  const pendingRows = shopProducts.filter((p) => {
+    if (!p.last_synced_at) return true;
+    return false;
+  });
+
+  const approvedProducts = shopProducts.filter(
+    (p) => p.status === "approved" || p.draft?.review_status === "approved"
+  );
+
+  const totalCleanImages = shopProducts.reduce(
+    (sum, p) => sum + (p.approvedScenesCount || 0),
+    0
+  );
+
+  const approxMb = ((totalCleanImages * 0.95) || 0.1).toFixed(1);
+
+  // Copy code handler
+  const handleCopyScript = () => {
+    navigator.clipboard.writeText(scriptTemplate);
+    setCopiedCode(true);
+    setTimeout(() => setCopiedCode(false), 2500);
+    showToast("Google Apps Script v3 template copied to clipboard!");
+  };
+
+  // Save webhook URL handler
+  const handleSaveWebhook = () => {
+    startTransition(async () => {
+      const res = await updateShopWebhookAction(activeShop.id, webhookUrlInput);
+      if (res.saved) {
+        showToast("Webhook URL saved successfully!");
+      } else {
+        showToast(`Failed to save: ${res.error || "Unknown error"}`);
+      }
+    });
+  };
+
+  // Test webhook handler
+  const handleTestWebhook = async () => {
+    const urlToTest = webhookUrlInput.trim();
+    if (!urlToTest) {
+      showToast("Please enter a Google Apps Script webhook URL first.");
+      return;
+    }
+
+    setTestingWebhook(true);
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/export/sheets/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ webhookUrl: urlToTest }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast("Webhook connected! Google Sheets replied online.");
+      } else {
+        showToast(`Connection test failed: ${data.message || data.error || "Unknown error"}`);
+      }
+    } catch (err: any) {
+      showToast(`Connection error: ${err.message}`);
+    } finally {
+      setTestingWebhook(false);
+    }
+  };
+
+  // Sync single product
+  const handleSyncSingle = async (productId: string) => {
+    setSyncingId(productId);
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/export/sheets`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ productId }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast(`Synced item to Google Sheets tab "${data.sheetName || activeShop.shop_name}"!`);
+      } else {
+        showToast(`Sync failed: ${data.error || "Unknown error"}`);
+      }
+    } catch (err: any) {
+      showToast(`Sync error: ${err.message}`);
+    } finally {
+      setSyncingId(null);
+    }
+  };
+
+  // Sync batch
+  const handleSyncPending = async () => {
+    if (!activeShop.google_sheets_webhook_url && !webhookUrlInput) {
+      showToast("Please configure the Webhook URL for this shop first.");
+      return;
+    }
+
+    setSyncingAll(true);
+    try {
+      const idsToSync = pendingRows.length > 0
+        ? pendingRows.map((p) => p.id)
+        : shopProducts.map((p) => p.id);
+
+      const res = await fetch(`/api/workspaces/${workspaceId}/export/sheets`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shopProfileId: activeShop.id,
+          productIds: idsToSync,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        showToast(`Successfully synced ${data.count} items to Google Sheets!`);
+      } else {
+        showToast(`Batch sync failed: ${data.error || "Unknown error"}`);
+      }
+    } catch (err: any) {
+      showToast(`Batch sync error: ${err.message}`);
+    } finally {
+      setSyncingAll(false);
+    }
+  };
+
+  // Download single pack ZIP
+  const handleDownloadSinglePack = (productId: string, itemNum: number, slug: string) => {
+    const packUrl = `/api/workspaces/${workspaceId}/products/${productId}/export/pack`;
+    const link = document.createElement("a");
+    link.href = packUrl;
+    link.download = `listing-pack-${formatItemNumber(itemNum).replace("#", "")}-${slug}.zip`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast("Starting listing pack download (.zip)...");
+  };
+
+  // Download batch pack ZIP
+  const handleDownloadBatchPack = async () => {
+    if (shopProducts.length === 0) {
+      showToast("No products found for this shop.");
+      return;
+    }
+
+    setDownloadingBatch(true);
+    try {
+      showToast("Compiling batch listing packs ZIP...");
+      const res = await fetch(`/api/workspaces/${workspaceId}/export/batch-pack`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          shopProfileId: activeShop.id,
+        }),
+      });
+
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showToast(`Batch export failed: ${err.error || "Unknown error"}`);
+        return;
+      }
+
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `batch-listing-packs-${activeShop.shop_name.toLowerCase().replace(/[^a-z0-9]/g, "-")}.zip`;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+      showToast("Batch ZIP pack downloaded!");
+    } catch (err: any) {
+      showToast(`Download error: ${err.message}`);
+    } finally {
+      setDownloadingBatch(false);
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-6 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-control border-2 border-line bg-card px-4 py-3 text-xs font-bold text-ink shadow-hard-md animate-in slide-in-from-bottom">
+          <Sparkles size={16} className="text-accent" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
+
+      {/* Header Banner */}
+      <div className="flex flex-wrap justify-between items-end gap-4 border-b-2 border-line pb-5">
+        <div className="flex flex-col gap-1.5">
+          <h1 className="font-display text-3xl font-bold tracking-tight text-ink">
+            Sheets &amp; Export
+          </h1>
+          <p className="text-sm text-muted">
+            Approved listings go to the Google Sheet tab of their shop. Assets download as clean ZIPs.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleSyncPending}
+          disabled={syncingAll || shopProducts.length === 0}
+          className="inline-flex items-center gap-2 h-11 px-5 bg-accent text-accent-on font-display text-sm font-bold rounded-control border-2 border-line shadow-hard-md hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+        >
+          <RotateCcw size={16} className={syncingAll ? "animate-spin" : ""} />
+          {syncingAll
+            ? "Syncing..."
+            : pendingRows.length > 0
+            ? `Sync ${pendingRows.length} pending rows`
+            : `Sync all ${shopProducts.length} rows`}
+        </button>
+      </div>
+
+      {/* Top 3 Metric & Action Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        {/* Card 1: Shop Sheet Routing */}
+        <section
+          aria-label="Shop sheet routing"
+          className="rounded-card border-2 border-line bg-card p-5 shadow-hard-sm flex flex-col gap-3.5"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-bold text-ink">
+              Shop sheet routing
+            </h2>
+            <span className="font-mono text-xs text-muted">
+              {shopProfiles.length} SHOPS
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-2.5">
+            {shopProfiles.map((shop) => {
+              const isSelected = shop.id === activeShop.id;
+              const hasUrl = Boolean(shop.google_sheets_webhook_url?.trim());
+              const initials = shop.shop_name
+                .split(/\s+/)
+                .map((w) => w[0])
+                .slice(0, 2)
+                .join("")
+                .toUpperCase() || "SH";
+
+              return (
+                <div
+                  key={shop.id}
+                  onClick={() => handleSelectShop(shop)}
+                  className={`flex items-center gap-3 p-3 rounded-control border-2 border-line cursor-pointer transition-colors ${
+                    isSelected ? "bg-accent-soft" : "bg-card hover:bg-bg-2"
+                  }`}
+                >
+                  <span className="w-9 h-9 shrink-0 rounded-control border-2 border-line bg-card flex items-center justify-center font-display text-xs font-bold text-ink shadow-hard-xs">
+                    {initials}
+                  </span>
+                  <div className="flex-1 min-w-0 flex flex-col">
+                    <span className="font-display text-sm font-bold truncate text-ink">
+                      {shop.shop_name}
+                    </span>
+                    <span className="font-mono text-[11px] text-muted truncate">
+                      {hasUrl ? `Sheet tab: ${shop.shop_name}` : "No webhook yet"}
+                    </span>
+                  </div>
+                  <span
+                    className={`font-mono text-[11px] font-bold px-2.5 py-1 rounded-full border border-line ${
+                      hasUrl
+                        ? "bg-[#DDF1E4] text-[#14532D]"
+                        : "bg-[#FBEFC9] text-[#713F12]"
+                    }`}
+                  >
+                    {hasUrl ? "Connected" : "Setup 3/4"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Card 2: 4-Step Apps Script Setup Wizard */}
+        <section
+          aria-label="Connect sheet wizard"
+          className="rounded-card border-2 border-line bg-card p-5 shadow-hard-sm flex flex-col gap-3.5"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-bold text-ink truncate">
+              Connect {activeShop.shop_name} sheet
+            </h2>
+            <span className="font-mono text-xs font-bold text-muted">
+              {activeShop.google_sheets_webhook_url ? "READY" : "STEP 3 OF 4"}
+            </span>
+          </div>
+
+          <ol className="flex flex-col gap-2.5 text-xs">
+            {/* Step 1 */}
+            <li className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-[#DDF1E4] text-[#14532D] flex items-center justify-center font-mono text-[10px] font-bold">
+                  ✓
+                </span>
+                <span className="font-medium text-ink">1. Copy Apps Script v3 template</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsModalOpen(true)}
+                className="h-6 px-2 rounded border border-line bg-bg-2 hover:bg-card font-display text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Code2 size={12} /> View Code
+              </button>
+            </li>
+
+            {/* Step 2 */}
+            <li className="flex items-center gap-2">
+              <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-[#DDF1E4] text-[#14532D] flex items-center justify-center font-mono text-[10px] font-bold">
+                ✓
+              </span>
+              <span className="font-medium text-ink">2. Deploy as Web App (anyone with link)</span>
+            </li>
+
+            {/* Step 3 */}
+            <li className="flex items-center gap-2 font-bold text-ink">
+              <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-accent text-accent-on flex items-center justify-center font-mono text-[10px] font-bold">
+                3
+              </span>
+              <span>3. Paste Google Web App URL</span>
+            </li>
+          </ol>
+
+          {/* Webhook Input Bar */}
+          <div className="flex gap-2 mt-auto">
+            <input
+              type="url"
+              aria-label="Web app URL"
+              value={webhookUrlInput}
+              onChange={(e) => setWebhookUrlInput(e.target.value)}
+              placeholder="https://script.google.com/macros/s/.../exec"
+              className="flex-1 min-w-0 h-10 px-3 rounded-control border-2 border-line bg-bg text-ink font-mono text-xs outline-none focus:border-accent"
+            />
+            <button
+              type="button"
+              onClick={handleSaveWebhook}
+              disabled={isPending}
+              className="h-10 px-4 bg-ink text-bg font-display text-xs font-bold rounded-control border-2 border-line hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+            >
+              {isPending ? "Saving..." : "Save"}
+            </button>
+          </div>
+
+          {/* Step 4 Test Connection Button */}
+          <div className="flex items-center justify-between pt-1 border-t border-line/30">
+            <span className="font-mono text-[11px] text-muted">
+              Step 4: Verify live connection
+            </span>
+            <button
+              type="button"
+              onClick={handleTestWebhook}
+              disabled={testingWebhook}
+              className="h-7 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border border-line hover:bg-bg-2 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shadow-hard-xs"
+            >
+              <RotateCcw size={12} className={testingWebhook ? "animate-spin" : ""} />
+              {testingWebhook ? "Testing..." : "Test connection"}
+            </button>
+          </div>
+        </section>
+
+        {/* Card 3: Batch ZIP Export */}
+        <section
+          aria-label="Batch ZIP export"
+          className="rounded-card border-2 border-line bg-card p-5 shadow-hard-sm flex flex-col gap-3.5"
+        >
+          <div className="flex items-center justify-between">
+            <h2 className="font-display text-lg font-bold text-ink">
+              Batch ZIP export
+            </h2>
+            <Archive size={18} className="text-muted" />
+          </div>
+
+          <p className="text-xs text-muted leading-relaxed">
+            One folder per product: approved scenes (scrubbed 0 EXIF / 0 C2PA), listing.txt, listing.json, title.txt, description.txt, tags.txt.
+          </p>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div className="p-3 rounded-control border-2 border-line bg-bg-2 flex flex-col gap-1">
+              <span className="font-display text-2xl font-bold text-ink">
+                {approvedProducts.length}
+              </span>
+              <span className="text-[11px] text-muted">approved listings</span>
+            </div>
+            <div className="p-3 rounded-control border-2 border-line bg-bg-2 flex flex-col gap-1">
+              <span className="font-display text-2xl font-bold text-ink">
+                {totalCleanImages}
+              </span>
+              <span className="text-[11px] text-muted">clean images · ~{approxMb} MB</span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleDownloadBatchPack}
+            disabled={downloadingBatch || shopProducts.length === 0}
+            className="mt-auto inline-flex items-center justify-center gap-2 h-11 bg-card text-ink font-display text-sm font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
+          >
+            <Download size={16} />
+            {downloadingBatch
+              ? "Packaging ZIP..."
+              : `Export ${shopProducts.length} listing packs`}
+          </button>
+        </section>
+      </div>
+
+      {/* 13-Column Sheet Preview Section */}
+      <section
+        aria-label="Sheet preview"
+        className="rounded-card border-2 border-line bg-card shadow-hard-sm overflow-hidden flex flex-col"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3 p-4 border-b-2 border-line bg-bg-2">
+          <div className="flex items-center gap-3">
+            <h2 className="font-display text-lg font-bold text-ink">
+              Sheet preview
+            </h2>
+            <span className="font-mono text-xs font-bold px-2 py-0.5 rounded border border-line bg-card text-muted">
+              TAB: {activeShop.shop_name} · 13 COLUMNS
+            </span>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-[#14532D]">
+              <span className="w-2 h-2 rounded-full bg-[#22A05A]" />
+              {pendingRows.length === 0 ? "All rows up to date" : `${pendingRows.length} pending sync`}
+            </span>
+            <a
+              href="https://docs.google.com/spreadsheets"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-control border-2 border-line bg-card text-xs font-bold text-ink hover:bg-bg-2 shadow-hard-xs"
+            >
+              Open Google Sheets <ExternalLink size={12} />
+            </a>
+          </div>
+        </div>
+
+        {/* Scrollable Table */}
+        <div className="overflow-x-auto">
+          <table className="border-collapse w-full min-w-[1550px] text-xs">
+            <thead>
+              <tr className="bg-bg-2 border-b-2 border-line font-mono text-[11px] text-muted text-left">
+                <th className="p-2.5 border-r border-hair font-bold">
+                  <span className="text-accent font-bold">A</span> ID
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold">
+                  <span className="text-accent font-bold">B</span> Title
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold">
+                  <span className="text-accent font-bold">C</span> Link
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold text-center">
+                  <span className="text-accent font-bold">D</span> Photos Ready
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold text-center">
+                  <span className="text-accent font-bold">E</span> Status
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold">
+                  <span className="text-accent font-bold">F</span> Category
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold">
+                  <span className="text-accent font-bold">G</span> Etsy Title
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold">
+                  <span className="text-accent font-bold">H</span> Description
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold">
+                  <span className="text-accent font-bold">I</span> Tags (13)
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold text-right">
+                  <span className="text-accent font-bold">J</span> Supplier $
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold text-right">
+                  <span className="text-accent font-bold">K</span> Quotation $
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold">
+                  <span className="text-accent font-bold">L</span> Folder/Slug
+                </th>
+                <th className="p-2.5 border-r border-hair font-bold">
+                  <span className="text-accent font-bold">M</span> Last Synced
+                </th>
+                <th className="p-2.5 font-bold text-center">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {shopProducts.length === 0 ? (
+                <tr>
+                  <td colSpan={14} className="p-8 text-center text-muted font-display text-sm">
+                    No products in this shop profile yet. Import products from Catalog &amp; Ingest to start.
+                  </td>
+                </tr>
+              ) : (
+                shopProducts.map((p, idx) => {
+                  const itemNumFormatted = formatItemNumber(p.item_number);
+                  const isSyncingThis = syncingId === p.id;
+                  const photosReady = Boolean(
+                    p.edited_photos_ready || (p.approvedScenesCount || 0) > 0
+                  );
+                  const statusLabel =
+                    p.status === "published"
+                      ? "Published"
+                      : p.draft?.review_status === "approved" || p.status === "approved"
+                      ? "Approved"
+                      : "Draft";
+
+                  return (
+                    <tr
+                      key={p.id}
+                      className={`border-b border-hair hover:bg-bg-2/50 transition-colors ${
+                        idx % 2 === 0 ? "bg-card" : "bg-bg/40"
+                      }`}
+                    >
+                      {/* A. ID */}
+                      <td className="p-2.5 border-r border-hair font-mono font-bold text-ink whitespace-nowrap">
+                        <Link
+                          href={`/studio/${p.id}`}
+                          className="hover:underline text-accent"
+                          title="Open in Studio"
+                        >
+                          {itemNumFormatted}
+                        </Link>
+                      </td>
+
+                      {/* B. Title */}
+                      <td className="p-2.5 border-r border-hair max-w-[200px] truncate" title={p.title}>
+                        {p.title}
+                      </td>
+
+                      {/* C. Link */}
+                      <td className="p-2.5 border-r border-hair font-mono text-[11px] whitespace-nowrap">
+                        {p.source_url ? (
+                          <a
+                            href={p.source_url}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-accent hover:underline inline-flex items-center gap-1"
+                          >
+                            aliexpress… <ExternalLink size={10} />
+                          </a>
+                        ) : (
+                          <span className="text-muted">—</span>
+                        )}
+                      </td>
+
+                      {/* D. Photos Ready */}
+                      <td className="p-2.5 border-r border-hair text-center">
+                        <input
+                          type="checkbox"
+                          checked={photosReady}
+                          readOnly
+                          className="w-4 h-4 accent-[#F1641E] rounded cursor-default"
+                        />
+                      </td>
+
+                      {/* E. Status */}
+                      <td className="p-2.5 border-r border-hair text-center whitespace-nowrap">
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold font-mono ${
+                            statusLabel === "Published"
+                              ? "bg-[#DDF1E4] text-[#14532D] border-line"
+                              : statusLabel === "Approved"
+                              ? "bg-[#E0E8FD] text-[#1E3A8A] border-line"
+                              : "bg-[#FBEFC9] text-[#713F12] border-line"
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                      </td>
+
+                      {/* F. Category */}
+                      <td className="p-2.5 border-r border-hair max-w-[160px] truncate text-muted" title={p.draft?.category || ""}>
+                        {p.draft?.category || "—"}
+                      </td>
+
+                      {/* G. Etsy Title */}
+                      <td className="p-2.5 border-r border-hair max-w-[220px] truncate" title={p.draft?.title || p.title}>
+                        {p.draft?.title || p.title}
+                      </td>
+
+                      {/* H. Description */}
+                      <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={p.draft?.description || p.description_text}>
+                        {p.draft?.description || p.description_text || "—"}
+                      </td>
+
+                      {/* I. Tags */}
+                      <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={(p.draft?.tags || []).join(", ")}>
+                        {(p.draft?.tags || []).join(", ") || "—"}
+                      </td>
+
+                      {/* J. Supplier $ */}
+                      <td className="p-2.5 border-r border-hair font-mono text-right whitespace-nowrap">
+                        {p.supplier_price ? `$${p.supplier_price.replace(/^\$/, "")}` : "—"}
+                      </td>
+
+                      {/* K. Quotation $ */}
+                      <td className="p-2.5 border-r border-hair font-mono font-bold text-right text-ink whitespace-nowrap">
+                        {p.quotation_price ? `$${p.quotation_price.replace(/^\$/, "")}` : "—"}
+                      </td>
+
+                      {/* L. Folder Name */}
+                      <td className="p-2.5 border-r border-hair font-mono text-muted text-[11px] max-w-[130px] truncate">
+                        {p.source_key || itemNumFormatted}
+                      </td>
+
+                      {/* M. Last Synced */}
+                      <td className="p-2.5 border-r border-hair font-mono text-[11px] whitespace-nowrap text-muted">
+                        {p.last_synced_at ? (
+                          new Date(p.last_synced_at).toLocaleDateString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        ) : (
+                          <span className="text-[#B23E05] font-bold">Pending</span>
+                        )}
+                      </td>
+
+                      {/* Actions */}
+                      <td className="p-2.5 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleSyncSingle(p.id)}
+                            disabled={isSyncingThis}
+                            className="h-7 px-2 bg-card text-ink rounded border border-line font-display text-[11px] font-bold hover:bg-bg-2 shadow-hard-xs disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
+                            title="Sync this row to Google Sheets"
+                          >
+                            <SheetIcon size={12} />
+                            {isSyncingThis ? "Syncing..." : "Sync"}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDownloadSinglePack(p.id, p.item_number, p.source_key)}
+                            className="h-7 px-2 bg-card text-ink rounded border border-line font-display text-[11px] font-bold hover:bg-bg-2 shadow-hard-xs cursor-pointer inline-flex items-center gap-1"
+                            title="Download listing pack (.zip)"
+                          >
+                            <Download size={12} />
+                            ZIP
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Google Apps Script v3 Template Modal */}
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+          <div className="relative w-full max-w-4xl max-h-[85vh] bg-card rounded-card border-2 border-line shadow-hard-lg flex flex-col overflow-hidden">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between p-4 border-b-2 border-line bg-bg-2">
+              <div className="flex items-center gap-2">
+                <Code2 size={20} className="text-accent" />
+                <h3 className="font-display text-base font-bold text-ink">
+                  Google Apps Script v3 — Webhook Template
+                </h3>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCopyScript}
+                  className="h-8 px-3 rounded-control border-2 border-line bg-accent text-accent-on font-display text-xs font-bold inline-flex items-center gap-1.5 shadow-hard-xs hover:opacity-90 cursor-pointer"
+                >
+                  {copiedCode ? <CheckCheck size={14} /> : <Copy size={14} />}
+                  {copiedCode ? "Copied!" : "Copy Code"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  className="w-8 h-8 rounded-control border-2 border-line bg-card flex items-center justify-center hover:bg-bg-2 cursor-pointer"
+                  title="Close modal"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            {/* Modal Instructions */}
+            <div className="p-4 bg-bg border-b border-line text-xs text-muted flex flex-col gap-1">
+              <p className="font-semibold text-ink">Instructions:</p>
+              <ol className="list-decimal list-inside space-y-0.5">
+                <li>In your Google Sheet, go to <strong>Extensions &gt; Apps Script</strong>.</li>
+                <li>Paste this entire script, replacing everything in <code>Code.gs</code>, then click <strong>Save</strong> (Ctrl+S).</li>
+                <li>Click <strong>Deploy &gt; New deployment</strong>, select type <strong>Web app</strong>.</li>
+                <li>Set <em>Execute as</em>: <strong>Me</strong>, and <em>Who has access</em>: <strong>Anyone</strong>.</li>
+                <li>Copy the resulting Web App URL and paste it into the Web App URL box above.</li>
+              </ol>
+            </div>
+
+            {/* Code Body */}
+            <div className="flex-1 overflow-auto p-4 bg-[#1e293b] text-slate-100 font-mono text-xs">
+              <pre className="whitespace-pre">{scriptTemplate}</pre>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

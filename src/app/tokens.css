@@ -89,3 +89,53 @@
   --rail-w: 72px;         /* collapsed sidebar, used in the Studio workbench */
   --control-h: 44px;      /* minimum touch target */
 }
+
+/* ---------------------------------------------------------------------------
+ * Theme-aware display helpers (Logo & Icon visibility across SSR + Client)
+ * --------------------------------------------------------------------------- */
+
+.brand-logo-dark {
+  display: none !important;
+}
+.brand-logo-light {
+  display: inline-block !important;
+}
+
+:root[data-theme="dark"] .brand-logo-dark {
+  display: inline-block !important;
+}
+:root[data-theme="dark"] .brand-logo-light {
+  display: none !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .brand-logo-dark {
+    display: inline-block !important;
+  }
+  :root:not([data-theme="light"]) .brand-logo-light {
+    display: none !important;
+  }
+}
+
+.theme-dark-only {
+  display: none !important;
+}
+.theme-light-only {
+  display: inline-block !important;
+}
+
+:root[data-theme="dark"] .theme-dark-only {
+  display: inline-block !important;
+}
+:root[data-theme="dark"] .theme-light-only {
+  display: none !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-dark-only {
+    display: inline-block !important;
+  }
+  :root:not([data-theme="light"]) .theme-light-only {
+    display: none !important;
+  }
+}

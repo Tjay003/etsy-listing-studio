@@ -504,22 +504,34 @@ export function getImageProvider(providerId: ImageProviderId): ImageProviderAdap
     return testAdapter;
   }
 
-  // If in test environment without API keys, fallback to FakeImageProvider
-  if (process.env.NODE_ENV === "test") {
-    if (providerId === "openai-gpt-image" && !process.env.OPENAI_API_KEY) {
+  const isDevOrTest = process.env.NODE_ENV !== "production";
+  const hasOpenAiKey = Boolean(process.env.OPENAI_API_KEY);
+  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+
+  // Fall back gracefully to FakeImageProvider when offline / missing API keys
+  if (providerId === "openai-gpt-image") {
+    if (!hasOpenAiKey || (isDevOrTest && !process.env.OPENAI_API_KEY)) {
+      if (process.env.NODE_ENV !== "test") {
+        console.info(
+          `[image-provider] OPENAI_API_KEY is not configured. Falling back to FakeImageProvider for offline/dev generation.`
+        );
+      }
       return new FakeImageProvider();
     }
-    if (providerId === "google-nanobanana" && !process.env.GEMINI_API_KEY) {
-      return new FakeImageProvider();
-    }
+    return new OpenAiImageProvider();
   }
 
-  switch (providerId) {
-    case "openai-gpt-image":
-      return new OpenAiImageProvider();
-    case "google-nanobanana":
-      return new GoogleNanoBananaProvider();
-    default:
+  if (providerId === "google-nanobanana") {
+    if (!hasGeminiKey || (isDevOrTest && !process.env.GEMINI_API_KEY && !process.env.GOOGLE_API_KEY)) {
+      if (process.env.NODE_ENV !== "test") {
+        console.info(
+          `[image-provider] GEMINI_API_KEY is not configured. Falling back to FakeImageProvider for offline/dev generation.`
+        );
+      }
       return new FakeImageProvider();
+    }
+    return new GoogleNanoBananaProvider();
   }
+
+  return new FakeImageProvider();
 }

@@ -227,4 +227,46 @@ describe("ImageProviderAdapter (Seam 1)", () => {
     expect(SCENE_PRESETS.desk_flat_lay).toBeDefined();
     expect(SCENE_PRESETS.warm_daily_context).toBeDefined();
   });
+
+  describe("getImageProvider factory & offline fallback", () => {
+    const originalEnv = { ...process.env };
+
+    afterEach(() => {
+      process.env = { ...originalEnv };
+      setImageProviderForTesting(null);
+    });
+
+    it("falls back to FakeImageProvider when API keys are missing", () => {
+      delete process.env.OPENAI_API_KEY;
+      delete process.env.GEMINI_API_KEY;
+      delete process.env.GOOGLE_API_KEY;
+
+      const openAiProvider = getImageProvider("openai-gpt-image");
+      expect(openAiProvider).toBeInstanceOf(FakeImageProvider);
+
+      const geminiProvider = getImageProvider("google-nanobanana");
+      expect(geminiProvider).toBeInstanceOf(FakeImageProvider);
+    });
+
+    it("returns OpenAiImageProvider when OPENAI_API_KEY is present", () => {
+      process.env.OPENAI_API_KEY = "sk-test-key-12345";
+      const provider = getImageProvider("openai-gpt-image");
+      expect(provider).toBeInstanceOf(OpenAiImageProvider);
+    });
+
+    it("returns GoogleNanoBananaProvider when GEMINI_API_KEY is present", () => {
+      process.env.GEMINI_API_KEY = "gemini-test-key-12345";
+      const provider = getImageProvider("google-nanobanana");
+      expect(provider).toBeInstanceOf(GoogleNanoBananaProvider);
+    });
+
+    it("respects setImageProviderForTesting override even when keys exist", () => {
+      process.env.OPENAI_API_KEY = "sk-test-key-12345";
+      const mockAdapter = new FakeImageProvider();
+      setImageProviderForTesting(mockAdapter);
+
+      const provider = getImageProvider("openai-gpt-image");
+      expect(provider).toBe(mockAdapter);
+    });
+  });
 });

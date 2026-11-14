@@ -5,6 +5,8 @@ import { totalAvailableCredits } from "@/services/credit-wallet-service";
 import NavLinks from "./_components/nav-links";
 import ShopSwitcher from "./_components/shop-switcher";
 import ExtensionStatusDot from "./_components/extension-status-dot";
+import { BrandLogo } from "@/components/brand-logo";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export const dynamic = "force-dynamic";
 
@@ -24,9 +26,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[var(--sidebar-w)_1fr]">
       <aside className="flex flex-col gap-4 border-b bg-bg-2 p-4 lg:sticky lg:top-0 lg:h-screen lg:border-b-0 lg:border-r">
-        <div className="flex items-center gap-3">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/logo-lockup-light.svg" alt="Listing Studio" className="h-9" />
+        <div className="flex items-center justify-between gap-3">
+          <Link href="/products" className="inline-flex items-center">
+            <BrandLogo className="h-9" priority />
+          </Link>
+          <div className="lg:hidden">
+            <ThemeToggle />
+          </div>
         </div>
         <div className="card flex items-center gap-3 p-3" data-testid="workspace-switcher">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-control bg-ink font-display text-sm font-bold text-bg">
@@ -60,6 +66,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               </Link>
             </div>
             <span className="hidden text-sm text-muted sm:inline" title={user.email}>{user.email}</span>
+            <ThemeToggle />
             <form action="/auth/sign-out" method="post">
               <button type="submit" className="btn-secondary min-h-[38px]">Sign out</button>
             </form>

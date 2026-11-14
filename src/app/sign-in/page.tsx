@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Check, Mail } from "lucide-react";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
+import { BrandLogo } from "@/components/brand-logo";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 type Mode = "password" | "magic";
 
@@ -63,9 +65,9 @@ export default function SignInPage() {
   return (
     <main className="grid min-h-screen lg:grid-cols-2">
       <section className="flex flex-col gap-10 p-6 sm:p-10">
-        <div className="flex items-center gap-3">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/logo-lockup-light.svg" alt="Listing Studio" className="h-10" />
+        <div className="flex items-center justify-between gap-3">
+          <BrandLogo className="h-10" priority />
+          <ThemeToggle />
         </div>
         <div className="mx-auto w-full max-w-md">
           <h1 className="text-[32px] leading-tight">{creating ? "Create your workspace" : "Sign in to your workspace"}</h1>

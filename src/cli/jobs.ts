@@ -2,7 +2,15 @@ import { createClient } from "@supabase/supabase-js";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import "dotenv/config";
+import dotenv from "dotenv";
+import WebSocket from "ws";
+
+dotenv.config({ path: ".env.local" });
+dotenv.config();
+
+if (typeof globalThis.WebSocket === "undefined") {
+  globalThis.WebSocket = WebSocket as unknown as typeof globalThis.WebSocket;
+}
 import {
   claimNextJob,
   getJobContext,

@@ -207,6 +207,26 @@ async function uploadScrapedProduct(scrapedData, tabUrl, tabId) {
 // ------------------------------------------
 // 3. BULK HARVEST QUEUE ENGINE
 // ------------------------------------------
+async function enqueueCopywritingJob(productId) {
+  const { studioSession: session } = await chrome.storage.local.get(["studioSession"]);
+  if (!session || !session.accessToken || !session.workspace?.id) {
+    throw new Error("No active Studio session. Please sign in to Listing Studio.");
+  }
+  const studioUrl = (session.studioUrl || "http://localhost:3000").replace(/\/+$/, "");
+  const res = await fetch(`${studioUrl}/api/workspaces/${session.workspace.id}/jobs`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${session.accessToken}`,
+    },
+    body: JSON.stringify({ productId, kind: "copywriting.create" }),
+  });
+  if (!res.ok) {
+    throw new Error(`Copy job failed (${res.status}): ${await res.text()}`);
+  }
+  return res.json();
+}
+
 async function getQueueState() {
   const result = await chrome.storage.local.get(["bulkHarvestQueue"]);
   return (
@@ -222,7 +242,19 @@ async function setQueueState(state) {
   await chrome.storage.local.set({ bulkHarvestQueue: state });
 }
 
+let isProcessingQueue = false;
+
 async function processNextQueueItem() {
+  if (isProcessingQueue) return;
+  isProcessingQueue = true;
+  try {
+    await processQueueItemOnce();
+  } finally {
+    isProcessingQueue = false;
+  }
+}
+
+async function processQueueItemOnce() {
   const queue = await getQueueState();
   if (queue.status !== "running") return;
 
@@ -292,6 +324,16 @@ async function processNextQueueItem() {
     item.itemNumber = uploadRes.itemNumber;
     item.counts = uploadRes.imageCounts;
     item.finishedAt = Date.now();
+
+    if (item.autoQueueCopy && uploadRes.product?.id) {
+      try {
+        await enqueueCopywritingJob(uploadRes.product.id);
+        item.copyQueued = true;
+      } catch (jobErr) {
+        item.copyQueued = false;
+        item.copyError = jobErr.message || "Copy job failed";
+      }
+    }
   } catch (err) {
     console.error(`[BulkQueue] Failed to harvest item ${item.cleanUrl}:`, err);
     item.status = "failed";
@@ -370,7 +412,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "ENQUEUE_BULK_URLS") {
     (async () => {
       try {
-        const { urls, autoStart = true } = request;
+        const { urls, autoStart = true, autoQueueCopy = false } = request;
         if (!Array.isArray(urls) || urls.length === 0) {
           throw new Error("No URLs provided");
         }
@@ -388,6 +430,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
               cleanUrl: clean,
               sourceProductId: id,
               status: "queued",
+              autoQueueCopy: Boolean(autoQueueCopy),
               tabId: null,
             };
           });

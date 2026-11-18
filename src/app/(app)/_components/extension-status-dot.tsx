@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 export default function ExtensionStatusDot() {
-  const [isConnected, setIsConnected] = useState(true);
+  const [isConnected, setIsConnected] = useState(false);
 
   useEffect(() => {
     if (document.documentElement.getAttribute("data-etsy-extension-connected") === "true") {

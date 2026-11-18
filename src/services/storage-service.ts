@@ -1,3 +1,5 @@
+import { promises as fs } from "node:fs";
+import path from "node:path";
 import {
   S3Client,
   PutObjectCommand,
@@ -60,6 +62,70 @@ export class MemoryStorageService implements StorageService {
   getPublicUrl(key: string): string {
     const cleanKey = key.replace(/^\/+/, "");
     return `${this.baseUrl}/${cleanKey}`;
+  }
+}
+
+export const LOCAL_STORAGE_ROOT = path.join(".scratch", "local-storage");
+
+export function resolveLocalStoragePath(root: string, key: string): string {
+  const cleanKey = key.replace(/\\/g, "/").replace(/^\/+/, "");
+  const absRoot = path.resolve(root);
+  const target = path.resolve(absRoot, cleanKey);
+  if (
+    !cleanKey ||
+    cleanKey.split("/").includes("..") ||
+    !target.startsWith(absRoot + path.sep)
+  ) {
+    throw new Error(`Invalid storage key: ${key}`);
+  }
+  return target;
+}
+
+/** Dev/local fallback: stores objects on disk and serves them via /api/storage/[...key]. */
+export class LocalDiskStorageService implements StorageService {
+  private readonly root: string;
+
+  constructor(root = LOCAL_STORAGE_ROOT) {
+    this.root = path.resolve(root);
+  }
+
+  async upload(params: StorageUploadParams): Promise<StorageUploadResult> {
+    const file = resolveLocalStoragePath(this.root, params.key);
+    await fs.mkdir(path.dirname(file), { recursive: true });
+    await fs.writeFile(file, params.body);
+    if (params.contentType) {
+      await fs.writeFile(`${file}.contenttype`, params.contentType, "utf8");
+    }
+    return { key: params.key, publicUrl: this.getPublicUrl(params.key) };
+  }
+
+  async download(key: string): Promise<Buffer> {
+    const file = resolveLocalStoragePath(this.root, key);
+    try {
+      return await fs.readFile(file);
+    } catch {
+      throw new Error(`Object not found in storage: ${key}`);
+    }
+  }
+
+  async getContentType(key: string): Promise<string | undefined> {
+    const file = resolveLocalStoragePath(this.root, key);
+    try {
+      return (await fs.readFile(`${file}.contenttype`, "utf8")).trim();
+    } catch {
+      return undefined;
+    }
+  }
+
+  async delete(key: string): Promise<void> {
+    const file = resolveLocalStoragePath(this.root, key);
+    await fs.rm(file, { force: true });
+    await fs.rm(`${file}.contenttype`, { force: true });
+  }
+
+  getPublicUrl(key: string): string {
+    const cleanKey = key.replace(/^\/+/, "");
+    return `/api/storage/${cleanKey}`;
   }
 }
 
@@ -170,7 +236,11 @@ export function createStorageService(): StorageService {
     });
   }
 
-  return new MemoryStorageService();
+  if (process.env.NODE_ENV === "test") {
+    return new MemoryStorageService();
+  }
+
+  return new LocalDiskStorageService();
 }
 
 export function getStorageService(): StorageService {

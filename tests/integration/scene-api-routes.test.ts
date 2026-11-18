@@ -60,6 +60,7 @@ describe("Scene API Routes (Seam 3)", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     setStorageServiceForTesting(null);
     setImageProviderForTesting(null);
     vi.restoreAllMocks();
@@ -196,5 +197,37 @@ describe("Scene API Routes (Seam 3)", () => {
     expect(delRes.status).toBe(200);
     const delData = await delRes.json();
     expect(delData.ok).toBe(true);
+  });
+
+  it("POST /scenes returns 503 when AI scene generation is disabled outside test env", async () => {
+    const { workspaceId, product, token } = await createFixture();
+
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("OPENAI_API_KEY", "");
+    vi.stubEnv("GEMINI_API_KEY", "");
+    vi.stubEnv("GOOGLE_API_KEY", "");
+    vi.stubEnv("ENABLE_MOCK_SCENES", "");
+
+    const postReq = new Request(
+      `http://localhost:3000/api/workspaces/${workspaceId}/products/${product.id}/scenes`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ count: 1 }),
+      }
+    );
+
+    const postRes = await generateScenesRoute(postReq, {
+      params: { workspaceId, productId: product.id },
+    });
+
+    expect(postRes.status).toBe(503);
+    const data = await postRes.json();
+    expect(data.error).toBe(
+      "AI Scene Generation is currently disabled. Add OPENAI_API_KEY or GEMINI_API_KEY to enable."
+    );
   });
 });

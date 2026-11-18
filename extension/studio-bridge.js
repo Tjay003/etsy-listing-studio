@@ -35,6 +35,50 @@
     }
   }
 
+  // Web app window.postMessage type -> background chrome.runtime action
+  const QUEUE_ACTIONS = {
+    STUDIO_HARVEST_BULK: "ENQUEUE_BULK_URLS",
+    STUDIO_QUEUE_PAUSE: "PAUSE_QUEUE",
+    STUDIO_QUEUE_RESUME: "RESUME_QUEUE",
+    STUDIO_QUEUE_RETRY: "RETRY_FAILED_QUEUE",
+    STUDIO_QUEUE_CLEAR: "CLEAR_QUEUE",
+    STUDIO_QUEUE_GET_STATE: "GET_QUEUE_STATE",
+  };
+
+  function postQueueState(queue) {
+    window.postMessage(
+      { type: "STUDIO_QUEUE_STATE", queue: queue || { status: "idle", activeTabId: null, items: [] } },
+      "*"
+    );
+  }
+
+  function relayQueueAction(action, data) {
+    const message = { action };
+    if (action === "ENQUEUE_BULK_URLS") {
+      message.urls = Array.isArray(data.urls) ? data.urls : [];
+      message.autoQueueCopy = Boolean(data.autoQueueCopy);
+    }
+    chrome.runtime.sendMessage(message, (response) => {
+      if (chrome.runtime.lastError) {
+        window.postMessage(
+          { type: "STUDIO_QUEUE_ERROR", error: chrome.runtime.lastError.message },
+          "*"
+        );
+        return;
+      }
+      if (response && response.success === false) {
+        window.postMessage({ type: "STUDIO_QUEUE_ERROR", error: response.error }, "*");
+      }
+      if (action === "GET_QUEUE_STATE") {
+        postQueueState(response && response.queue);
+      } else {
+        chrome.runtime.sendMessage({ action: "GET_QUEUE_STATE" }, (stateRes) => {
+          if (!chrome.runtime.lastError) postQueueState(stateRes && stateRes.queue);
+        });
+      }
+    });
+  }
+
   // Mark document with extension connection status
   document.documentElement.setAttribute("data-etsy-extension-connected", "true");
   window.postMessage({ type: "ETSY_EXTENSION_PONG", version: "2.0.0" }, "*");
@@ -52,7 +96,20 @@
     if (event.data && event.data.type === "ETSY_EXTENSION_PING") {
       window.postMessage({ type: "ETSY_EXTENSION_PONG", version: "2.0.0" }, "*");
     }
+    const queueAction = event.data && QUEUE_ACTIONS[event.data.type];
+    if (queueAction) {
+      relayQueueAction(queueAction, event.data);
+    }
   });
+
+  // Push live queue changes from the extension to the web app
+  if (chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area === "local" && changes.bulkHarvestQueue) {
+        postQueueState(changes.bulkHarvestQueue.newValue);
+      }
+    });
+  }
 
   // Re-sync on document visibility change (e.g. user navigated back to Studio tab)
   document.addEventListener("visibilitychange", () => {

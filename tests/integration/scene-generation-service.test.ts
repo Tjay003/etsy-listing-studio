@@ -22,6 +22,7 @@ import { inspectImageMetadata } from "@/services/image-metadata-scrubber";
 describe("SceneGenerationService (Seam 2)", () => {
   let memoryStorage: MemoryStorageService;
   const originalFetch = globalThis.fetch;
+  const originalBilling = process.env.BILLING_ENABLED;
   let sampleProductPng: Buffer;
 
   beforeEach(async () => {
@@ -58,6 +59,11 @@ describe("SceneGenerationService (Seam 2)", () => {
   });
 
   afterEach(() => {
+    if (originalBilling === undefined) {
+      delete process.env.BILLING_ENABLED;
+    } else {
+      process.env.BILLING_ENABLED = originalBilling;
+    }
     setImageProviderForTesting(null);
     setStorageServiceForTesting(null);
     vi.restoreAllMocks();
@@ -87,6 +93,7 @@ describe("SceneGenerationService (Seam 2)", () => {
   }
 
   it("deducts 4 credits per scene, generates, scrubs metadata, and persists to scene_variants", async () => {
+    process.env.BILLING_ENABLED = "true";
     const { op, workspaceId, product } = await createFixture();
 
     const startWallet = await getWallet(op.client, workspaceId);
@@ -129,6 +136,7 @@ describe("SceneGenerationService (Seam 2)", () => {
   });
 
   it("blocks generation and throws InsufficientCreditsError when wallet balance is lower than cost", async () => {
+    process.env.BILLING_ENABLED = "true";
     const { op, workspaceId, product } = await createFixture();
 
     const admin = adminClient();
@@ -151,6 +159,29 @@ describe("SceneGenerationService (Seam 2)", () => {
     // Verify wallet still has 3 credits (not deducted)
     const walletAfter = await getWallet(op.client, workspaceId);
     expect(walletAfter.monthly_credits_remaining).toBe(3);
+  });
+
+  it("bypasses credit deduction and InsufficientCreditsError when BILLING_ENABLED is false", async () => {
+    delete process.env.BILLING_ENABLED;
+    const { op, workspaceId, product } = await createFixture();
+
+    const admin = adminClient();
+    await admin
+      .from("credit_wallets")
+      .update({ monthly_credits_remaining: 0, topup_credits_balance: 0 })
+      .eq("workspace_id", workspaceId);
+
+    const variants = await generateScenesForProduct(op.client, {
+      workspaceId,
+      productId: product.id,
+      provider: "openai-gpt-image",
+      count: 2,
+    });
+
+    expect(variants).toHaveLength(2);
+    const walletAfter = await getWallet(op.client, workspaceId);
+    expect(walletAfter.monthly_credits_remaining).toBe(0);
+    expect(walletAfter.topup_credits_balance).toBe(0);
   });
 
   it("toggling variant approval updates variant and source_products.edited_photos_ready", async () => {

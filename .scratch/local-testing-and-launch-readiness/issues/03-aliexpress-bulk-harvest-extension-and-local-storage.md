@@ -1,7 +1,7 @@
 # 03: Wire AliExpress Bulk Harvest Queue, Local Storage & Navigation Fixes
 
 **Parent Spec:** [Local Testing & Launch Readiness Spec](./spec.md)
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Model Hint:** `inherit` (touches Chrome extension bridge + React state + Next.js storage route)
 
 ## What to build
@@ -21,3 +21,8 @@
 - [ ] Pause, Resume, Retry Failed, and Clear buttons in `/harvest` control the real extension queue.
 - [ ] Manual photo uploads in `/harvest` render properly in `/catalog` and `/studio/[productId]` via `/api/storage/[...key]` even without Cloudflare R2 credentials.
 - [ ] Unit tests cover `LocalDiskStorageService`, `/api/storage/[...key]`, and the queue message bridge contract.
+
+
+## Answer
+
+Bridge relays all six STUDIO_* messages to the extension and posts STUDIO_QUEUE_STATE (also on storage changes); background supports autoQueueCopy (per-item, posts copywriting.create job after ingest) and guards against concurrent queue runs; harvest-client starts empty and drives Pause/Resume/Retry/Clear live (contract in src/lib/harvest-queue-bridge.ts). Status dot starts disconnected; nav link fixed to /catalog. LocalDiskStorageService (.scratch/local-storage, gitignored) is the non-test fallback; /api/storage/[...key] serves files and blocks traversal. Tests: tests/unit/{local-disk-storage,storage-route,studio-bridge-contract}.test.ts.

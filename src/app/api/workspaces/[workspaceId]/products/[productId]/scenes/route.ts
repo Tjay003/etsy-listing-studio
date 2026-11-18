@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
+import { getAiCapabilities } from "@/lib/feature-flags";
 import {
   generateScenesForProduct,
   listSceneVariants,
@@ -37,6 +38,17 @@ export async function POST(
 ) {
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
+
+    if (!getAiCapabilities().scenesEnabled && process.env.NODE_ENV !== "test") {
+      return NextResponse.json(
+        {
+          error:
+            "AI Scene Generation is currently disabled. Add OPENAI_API_KEY or GEMINI_API_KEY to enable.",
+        },
+        { status: 503 }
+      );
+    }
+
     const body = await request.json();
 
     const variants = await generateScenesForProduct(authCtx.client, {

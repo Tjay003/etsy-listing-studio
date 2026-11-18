@@ -1,4 +1,5 @@
 import { requireAppSession } from "@/lib/app-session";
+import { isBillingEnabled } from "@/lib/feature-flags";
 import { listSourceProducts } from "@/services/ingest-service";
 import { CatalogClientView } from "./catalog-client";
 
@@ -61,6 +62,7 @@ export default async function CatalogPage({
       pipelineCounts={pipelineCounts}
       currentStatus={currentStatus}
       initialSearch={initialSearch}
+      billingEnabled={isBillingEnabled()}
     />
   );
 }

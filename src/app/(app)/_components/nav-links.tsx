@@ -20,11 +20,12 @@ const ITEMS: Item[] = [
   { href: "/shop-profiles", label: "Shop Profiles", icon: Store, ready: true },
 ];
 
-export default function NavLinks() {
+export default function NavLinks({ billingEnabled = false }: { billingEnabled?: boolean }) {
   const pathname = usePathname();
+  const visibleItems = billingEnabled ? ITEMS : ITEMS.filter((item) => item.href !== "/credits");
   return (
     <nav aria-label="Primary" className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
-      {ITEMS.map(({ href, label, icon: Icon, ready }) => {
+      {visibleItems.map(({ href, label, icon: Icon, ready }) => {
         const active = pathname === href || pathname.startsWith(href + "/");
         const base = "flex min-h-[44px] shrink-0 items-center gap-3 rounded-control px-3 text-sm font-semibold";
         if (!ready) {

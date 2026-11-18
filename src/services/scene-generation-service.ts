@@ -15,6 +15,7 @@ import {
 } from "./image-provider-adapter";
 import { getStorageService } from "./storage-service";
 import { fetchImageBuffer } from "@/lib/image-fetch";
+import { isBillingEnabled } from "@/lib/feature-flags";
 import {
   sanitizeImageBuffer,
   type ScrubAudit,
@@ -146,23 +147,25 @@ export async function generateScenesForProduct(
     prompt = SCENE_PRESETS.marble_wood_hero.prompt;
   }
 
-  // 5. Calculate and atomically deduct credits
-  const creditsNeeded = count * CREDITS_PER_SCENE;
-  const unitCost = PROVIDER_UNIT_COSTS[provider] ?? 0.041;
-  const estimatedUsdCost = count * unitCost;
+  // 5. Calculate and atomically deduct credits when billing is enabled
+  if (isBillingEnabled()) {
+    const creditsNeeded = count * CREDITS_PER_SCENE;
+    const unitCost = PROVIDER_UNIT_COSTS[provider] ?? 0.041;
+    const estimatedUsdCost = count * unitCost;
 
-  await deductCredits(db, workspaceId, {
-    amount: creditsNeeded,
-    actionType: "scene_generation",
-    provider,
-    productId,
-    estimatedUsdCost,
-    metadata: {
-      preset_key: params.presetKey ?? null,
-      strict_product_lock: strictLock,
-      count,
-    },
-  });
+    await deductCredits(db, workspaceId, {
+      amount: creditsNeeded,
+      actionType: "scene_generation",
+      provider,
+      productId,
+      estimatedUsdCost,
+      metadata: {
+        preset_key: params.presetKey ?? null,
+        strict_product_lock: strictLock,
+        count,
+      },
+    });
+  }
 
   // 6. Call provider adapter
   const adapter = getImageProvider(provider);

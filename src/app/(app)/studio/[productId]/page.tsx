@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import { requireAppSession } from "@/lib/app-session";
+import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import { getListingDrafts } from "@/services/copywriting-service";
 import { listSceneVariants } from "@/services/scene-generation-service";
 import { StudioView } from "./studio-view";
@@ -73,6 +74,8 @@ export default async function StudioProductPage({
     <StudioView
       workspaceId={workspace.id}
       copywritingMode={(workspace.copywriting_mode as any) || "cli_queue"}
+      billingEnabled={isBillingEnabled()}
+      aiCapabilities={getAiCapabilities()}
       product={product}
       images={images || []}
       drafts={drafts}

@@ -1,7 +1,7 @@
 # 02: Billing-Free Mode & AI Scene Generation Feature Gate
 
 **Parent Spec:** [Local Testing & Launch Readiness Spec](./spec.md)
-**Status:** `ready-for-agent`
+Status: resolved
 **Model Hint:** `flash` (small, well-scoped vertical slice)
 
 ## What to build
@@ -17,7 +17,10 @@
    - Disable the `"Generate Scenes"` button in `SceneStudioPane` and `"Also generate 4 scenes each"` checkbox in `HarvestClientView` with a clear status badge/tooltip explaining that adding `OPENAI_API_KEY` or `GEMINI_API_KEY` automatically re-enables it.
 
 ## Acceptance Criteria
-- [ ] With `BILLING_ENABLED` unset/`false`, no credit pill or `[PRICE]` buy buttons appear in the app UI, and copywriting/scene endpoints never fail with `402 Insufficient credits`.
-- [ ] With `OPENAI_API_KEY` and `GEMINI_API_KEY` unset, the Scene Studio Generate button is visibly disabled with clear instructions, and `POST .../scenes` does not emit fake SVG scenes in dev/prod.
-- [ ] Setting `OPENAI_API_KEY` or `GEMINI_API_KEY` re-enables Scene Generation automatically; setting `BILLING_ENABLED=true` restores the Credit Wallet UI and deductions.
-- [ ] Existing unit & integration tests continue to pass (`pnpm test`, `pnpm typecheck`).
+- [x] With `BILLING_ENABLED` unset/`false`, no credit pill or `[PRICE]` buy buttons appear in the app UI, and copywriting/scene endpoints never fail with `402 Insufficient credits`.
+- [x] With `OPENAI_API_KEY` and `GEMINI_API_KEY` unset, the Scene Studio Generate button is visibly disabled with clear instructions, and `POST .../scenes` does not emit fake SVG scenes in dev/prod.
+- [x] Setting `OPENAI_API_KEY` or `GEMINI_API_KEY` re-enables Scene Generation automatically; setting `BILLING_ENABLED=true` restores the Credit Wallet UI and deductions.
+- [x] Existing unit & integration tests continue to pass (`pnpm test`, `pnpm typecheck`).
+
+## Answer
+Implemented `src/lib/feature-flags.ts` (`isBillingEnabled()` defaulting to `false`, `getAiCapabilities()` checking `OPENAI_API_KEY`, `GEMINI_API_KEY || GOOGLE_API_KEY`, and `ENABLE_MOCK_SCENES === "true"`), gated `deductCredits` calls in `scene-generation-service.ts` and `executeDirectApiJob` in `copywriting-service.ts`, added the HTTP `503` guard to `POST /api/workspaces/[workspaceId]/products/[productId]/scenes`, hid credit wallet/cost UI across the app when billing is disabled, and disabled AI scene generation controls with clear re-enablement guidance when no scene keys/mock flag are configured. Verified with `corepack pnpm typecheck`, `corepack pnpm lint`, and Vitest (`6` test files, `27` tests passing).

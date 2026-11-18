@@ -9,6 +9,7 @@ import {
 } from "@/lib/domain/contracts";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import { deductCredits } from "./credit-wallet-service";
+import { isBillingEnabled } from "@/lib/feature-flags";
 import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
 import { fetchImageBuffer } from "@/lib/image-fetch";
 
@@ -525,15 +526,17 @@ export async function executeDirectApiJob(
 
   const context = await getJobContext(db, jobId);
 
-  // Deduct 1 credit from workspace Credit Wallet
-  await deductCredits(db, workspaceId, {
-    amount: 1,
-    actionType: "vision_copywriting",
-    productId: context.product.id,
-    provider: "gemini-2.5-flash",
-    estimatedUsdCost: 0.0034,
-    metadata: { job_id: jobId },
-  });
+  // Deduct 1 credit from workspace Credit Wallet when billing is enabled
+  if (isBillingEnabled()) {
+    await deductCredits(db, workspaceId, {
+      amount: 1,
+      actionType: "vision_copywriting",
+      productId: context.product.id,
+      provider: "gemini-2.5-flash",
+      estimatedUsdCost: 0.0034,
+      metadata: { job_id: jobId },
+    });
+  }
 
   // Advance progress to synthesis
   await updateJobProgress(
@@ -562,6 +565,77 @@ export async function executeDirectApiJob(
 
 export const executeDirectApiCopywriting = executeDirectApiJob;
 
+type VisionImage = { mimeType: string; data: string };
+
+function parseDraftJson(text: string): CopywritingResultDraftV1 {
+  const parsed = JSON.parse(text);
+  if (!parsed?.listing) throw new Error("Model response did not contain a listing.");
+  return parsed as CopywritingResultDraftV1;
+}
+
+async function callGeminiVision(
+  apiKey: string,
+  prompt: string,
+  images: VisionImage[]
+): Promise<CopywritingResultDraftV1> {
+  const parts: any[] = [
+    { text: prompt },
+    ...images.map((i) => ({ inlineData: { mimeType: i.mimeType, data: i.data } })),
+  ];
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: COPYWRITING_SYSTEM_PROMPT }] },
+        contents: [{ parts }],
+        generationConfig: { responseMimeType: "application/json", temperature: 0.2 },
+      }),
+    }
+  );
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const json = await response.json();
+  const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!text) throw new Error("Empty response.");
+  return parseDraftJson(text);
+}
+
+async function callOpenAiVision(
+  apiKey: string,
+  prompt: string,
+  images: VisionImage[]
+): Promise<CopywritingResultDraftV1> {
+  const model = process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini";
+  const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
+    body: JSON.stringify({
+      model,
+      temperature: 0.2,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: COPYWRITING_SYSTEM_PROMPT },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            ...images.map((i) => ({
+              type: "image_url",
+              image_url: { url: `data:${i.mimeType};base64,${i.data}` },
+            })),
+          ],
+        },
+      ],
+    }),
+  });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const json = await response.json();
+  const text = json.choices?.[0]?.message?.content;
+  if (!text) throw new Error("Empty response.");
+  return parseDraftJson(text);
+}
+
 async function generateCopywritingDraftWithVision(
   context: JobContext
 ): Promise<CopywritingResultDraftV1> {
@@ -583,79 +657,72 @@ async function generateCopywritingDraftWithVision(
       Boolean(img) && arr.findIndex((other) => other?.id === img?.id) === idx
   );
 
-  // Check if live API key is configured and not in test environment
-  const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (apiKey && process.env.NODE_ENV !== "test") {
-    try {
-      const prompt = buildCopywritingPrompt({
-        productTitle,
-        specs,
-        supplierDescription: context.product.description_text,
-        shopProfile: context.shopProfile,
-        instruction: context.job.instruction || undefined,
-        isTweak,
-        parentDraft: context.parentDraft,
-        targetFields,
-      });
+  // Live providers: Gemini first, OpenAI vision as fallback. Mock copy is only
+  // allowed in tests or when ALLOW_MOCK_COPY=true; otherwise fail fast.
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const openaiKey = process.env.OPENAI_API_KEY;
+  const isTest = process.env.NODE_ENV === "test";
+  const allowMock = isTest || process.env.ALLOW_MOCK_COPY === "true";
 
-      // Call Gemini 2.5 Flash Multimodal Vision API
-      const parts: any[] = [{ text: prompt }];
+  if (!geminiKey && !openaiKey && !allowMock) {
+    throw new Error(
+      "No cloud LLM API key configured for direct_api copywriting. Set GEMINI_API_KEY (or GOOGLE_API_KEY) or OPENAI_API_KEY, switch to CLI queue mode, or set ALLOW_MOCK_COPY=true for offline mock copy."
+    );
+  }
 
-      // Fetch primary images (reference image + first main image)
-      for (const pImg of primaryImageRecords) {
-        try {
-          const fetched = await fetchImageBuffer({
-            storageKind: pImg.storage_kind,
-            remoteUrl: pImg.remote_url,
-            r2Key: pImg.r2_key,
-          });
-          parts.push({
-            inlineData: {
-              mimeType: fetched.contentType || "image/jpeg",
-              data: fetched.buffer.toString("base64"),
-            },
-          });
-        } catch {
-          // Non-fatal if a primary image cannot be fetched remotely
-        }
-      }
+  if ((geminiKey || openaiKey) && !isTest) {
+    const prompt = buildCopywritingPrompt({
+      productTitle,
+      specs,
+      supplierDescription: context.product.description_text,
+      shopProfile: context.shopProfile,
+      instruction: context.job.instruction || undefined,
+      isTweak,
+      parentDraft: context.parentDraft,
+      targetFields,
+    });
 
-      if (context.evidenceSheet?.contactSheetBuffer) {
-        parts.push({
-          inlineData: {
-            mimeType: "image/jpeg",
-            data: context.evidenceSheet.contactSheetBuffer.toString("base64"),
-          },
+    // Reference image + first main image + the 48-tile contact sheet
+    const images64: Array<{ mimeType: string; data: string }> = [];
+    for (const pImg of primaryImageRecords) {
+      try {
+        const fetched = await fetchImageBuffer({
+          storageKind: pImg.storage_kind,
+          remoteUrl: pImg.remote_url,
+          r2Key: pImg.r2_key,
         });
+        images64.push({
+          mimeType: fetched.contentType || "image/jpeg",
+          data: fetched.buffer.toString("base64"),
+        });
+      } catch {
+        // Non-fatal if a primary image cannot be fetched remotely
       }
+    }
+    if (context.evidenceSheet?.contactSheetBuffer) {
+      images64.push({
+        mimeType: "image/jpeg",
+        data: context.evidenceSheet.contactSheetBuffer.toString("base64"),
+      });
+    }
 
-      const response = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: COPYWRITING_SYSTEM_PROMPT }] },
-            contents: [{ parts }],
-            generationConfig: {
-              responseMimeType: "application/json",
-              temperature: 0.2,
-            },
-          }),
-        }
-      );
-
-      if (response.ok) {
-        const json = await response.json();
-        const contentText =
-          json.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (contentText) {
-          const parsed = JSON.parse(contentText);
-          if (parsed.listing) return parsed as CopywritingResultDraftV1;
-        }
+    const errors: string[] = [];
+    if (geminiKey) {
+      try {
+        return await callGeminiVision(geminiKey, prompt, images64);
+      } catch (e) {
+        errors.push(`Gemini: ${(e as Error).message}`);
       }
-    } catch (e) {
-      // Fallback to deterministic generator if API call fails
+    }
+    if (openaiKey) {
+      try {
+        return await callOpenAiVision(openaiKey, prompt, images64);
+      } catch (e) {
+        errors.push(`OpenAI: ${(e as Error).message}`);
+      }
+    }
+    if (!allowMock) {
+      throw new Error(`Cloud copywriting failed. ${errors.join(" | ")}`);
     }
   }
 

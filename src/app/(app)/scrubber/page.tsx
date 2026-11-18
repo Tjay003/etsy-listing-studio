@@ -345,7 +345,7 @@ export default function ScrubberPage() {
                         </span>
                       )}
                       <span className="font-mono text-[11px] text-muted">
-                        {formatBytes(file.audit.before_metadata_bytes || 2400)}
+                        {formatBytes(file.audit.before_metadata_bytes ?? 0)}
                       </span>
                     </div>
 

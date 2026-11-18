@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "jobs": "tsx src/cli/jobs.ts",
+    "jobs:worker": "tsx src/cli/worker.ts",
     "db:start": "supabase start",
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset"

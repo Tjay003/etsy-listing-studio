@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Zap } from "lucide-react";
 import { requireAppSession } from "@/lib/app-session";
+import { isBillingEnabled } from "@/lib/feature-flags";
 import { totalAvailableCredits } from "@/services/credit-wallet-service";
 import NavLinks from "./_components/nav-links";
 import ShopSwitcher from "./_components/shop-switcher";
@@ -21,13 +22,14 @@ function initials(name: string) {
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, workspace, shopProfiles, activeShop, wallet } = await requireAppSession();
+  const billingEnabled = isBillingEnabled();
   const total = totalAvailableCredits(wallet);
 
   return (
     <div className="min-h-screen lg:grid lg:grid-cols-[var(--sidebar-w)_1fr]">
       <aside className="flex flex-col gap-4 border-b bg-bg-2 p-4 lg:sticky lg:top-0 lg:h-screen lg:border-b-0 lg:border-r">
         <div className="flex items-center justify-between gap-3">
-          <Link href="/products" className="inline-flex items-center">
+          <Link href="/catalog" className="inline-flex items-center">
             <BrandLogo className="h-9" priority />
           </Link>
           <div className="lg:hidden">
@@ -44,7 +46,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </span>
         </div>
         <div className="mono-head hidden lg:block">Studio</div>
-        <NavLinks />
+        <NavLinks billingEnabled={billingEnabled} />
       </aside>
 
       <div className="min-w-0">
@@ -56,15 +58,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
           <div className="flex items-center gap-3">
             <ExtensionStatusDot />
-            <div className="flex overflow-hidden rounded-control border shadow-hard-sm" data-testid="credit-pill">
-              <span className="flex items-center gap-2 bg-card px-3 py-2 font-mono text-sm font-semibold">
-                <Zap size={16} aria-hidden />
-                <span data-testid="credit-total">{total.toLocaleString("en-US")}</span> left
-              </span>
-              <Link href="/credits#add-credits" className="border-l bg-accent px-3 py-2 text-sm font-bold text-accent-on">
-                Top up
-              </Link>
-            </div>
+            {billingEnabled && (
+              <div className="flex overflow-hidden rounded-control border shadow-hard-sm" data-testid="credit-pill">
+                <span className="flex items-center gap-2 bg-card px-3 py-2 font-mono text-sm font-semibold">
+                  <Zap size={16} aria-hidden />
+                  <span data-testid="credit-total">{total.toLocaleString("en-US")}</span> left
+                </span>
+                <Link href="/credits#add-credits" className="border-l bg-accent px-3 py-2 text-sm font-bold text-accent-on">
+                  Top up
+                </Link>
+              </div>
+            )}
             <span className="hidden text-sm text-muted sm:inline" title={user.email}>{user.email}</span>
             <ThemeToggle />
             <form action="/auth/sign-out" method="post">

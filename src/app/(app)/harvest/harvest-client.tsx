@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useRef, useTransition } from "react";
+import { useState, useRef, useEffect, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -13,24 +13,29 @@ import {
   Loader2,
   FileImage,
   ArrowRight,
+  RotateCcw,
+  Trash2,
 } from "lucide-react";
-
-interface QueueItem {
-  id: string;
-  url: string;
-  status: "done" | "running" | "failed" | "wait";
-  note: string;
-  tag: string;
-}
+import {
+  STUDIO_QUEUE_MESSAGE_TYPES,
+  buildHarvestBulkMessage,
+  parseQueueStateMessage,
+  toQueueItemViews,
+  type QueueItemView,
+} from "@/lib/harvest-queue-bridge";
 
 export function HarvestClientView({
   workspaceId,
   shopProfileId,
   nextItemNumber,
+  billingEnabled = false,
+  scenesEnabled = true,
 }: {
   workspaceId: string;
   shopProfileId: string;
   nextItemNumber: number;
+  billingEnabled?: boolean;
+  scenesEnabled?: boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -49,44 +54,37 @@ export function HarvestClientView({
   const validAliLinks = rawLines.filter((l) => l.includes("aliexpress"));
   const validCount = validAliLinks.length;
 
-  // Queue simulation / integration
-  const [queueItems, setQueueItems] = useState<QueueItem[]>([
-    {
-      id: "1",
-      url: "aliexpress.com/item/1005005931047728.html",
-      status: "done",
-      note: "Sent as #032 · M 6 · V 4 · D 18",
-      tag: "#032",
-    },
-    {
-      id: "2",
-      url: "aliexpress.com/item/3256805740019931.html",
-      status: "done",
-      note: "Sent as #033 · M 5 · V 9 · D 11",
-      tag: "#033",
-    },
-    {
-      id: "3",
-      url: "aliexpress.com/item/1005006104772210.html",
-      status: "failed",
-      note: "Slider check shown. Solve it in the tab, then retry.",
-      tag: "Retry",
-    },
-    {
-      id: "4",
-      url: "aliexpress.com/item/1005006213884512.html",
-      status: "running",
-      note: "Scrolling for description images · 14 found",
-      tag: "Tab open",
-    },
-    {
-      id: "5",
-      url: "aliexpress.com/item/1005006630018874.html",
-      status: "wait",
-      note: "Waiting",
-      tag: "Next",
-    },
-  ]);
+  // Live queue hydrated from the Chrome extension via studio-bridge.js
+  const [queueItems, setQueueItems] = useState<QueueItemView[]>([]);
+  const [queueStatus, setQueueStatus] = useState<string>("idle");
+  const [extensionError, setExtensionError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handler = (event: MessageEvent) => {
+      if (event.source !== window) return;
+      const state = parseQueueStateMessage(event.data);
+      if (state) {
+        setQueueItems(toQueueItemViews(state.items));
+        setQueueStatus(state.status);
+        setQueueRunning(state.status === "running");
+        return;
+      }
+      if (event.data?.type === "STUDIO_QUEUE_ERROR") {
+        setExtensionError(String(event.data.error ?? "Extension error"));
+      }
+    };
+    window.addEventListener("message", handler);
+    window.postMessage({ type: STUDIO_QUEUE_MESSAGE_TYPES.getState }, "*");
+    return () => window.removeEventListener("message", handler);
+  }, []);
+
+  function sendQueueCommand(type: string) {
+    setExtensionError(null);
+    window.postMessage({ type }, "*");
+  }
+
+  const doneCount = queueItems.filter((i) => i.status === "done").length;
+  const failedCount = queueItems.filter((i) => i.status === "failed").length;
 
   // Raw photo dropzone state
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -164,31 +162,10 @@ export function HarvestClientView({
   function handleStartHarvest() {
     if (validCount === 0) return;
 
-    // Send to Chrome Extension if available via window messaging
-    if (typeof window !== "undefined") {
-      window.postMessage(
-        {
-          type: "STUDIO_HARVEST_BULK",
-          urls: validAliLinks,
-        },
-        "*"
-      );
-    }
-
-    // Add to local state for live feedback
-    const newQueueItems: QueueItem[] = validAliLinks.map((url, idx) => ({
-      id: `new-${idx}-${Date.now()}`,
-      url: url.replace(/^https?:\/\//, ""),
-      status: idx === 0 ? "running" : "wait",
-      note: idx === 0 ? "Opening tab via extension..." : "Waiting",
-      tag: idx === 0 ? "Tab open" : "Next",
-    }));
-
-    setQueueItems((prev) => [...newQueueItems, ...prev]);
+    setExtensionError(null);
+    window.postMessage(buildHarvestBulkMessage(validAliLinks, queueCopy), "*");
     setPasteText("");
-    setQueueRunning(true);
   }
-
   const nextFormatted = `#${String(nextItemNumber).padStart(3, "0")}`;
 
   return (
@@ -246,14 +223,32 @@ export function HarvestClientView({
               />
               <span>Queue vision copy for each product when it lands</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer font-semibold">
+            <label
+              className={`flex flex-wrap items-center gap-2 font-semibold ${
+                scenesEnabled ? "cursor-pointer" : "cursor-not-allowed opacity-60"
+              }`}
+              title={
+                !scenesEnabled
+                  ? "Paused until OPENAI_API_KEY or GEMINI_API_KEY is added"
+                  : undefined
+              }
+            >
               <input
                 type="checkbox"
-                checked={queueScenes}
+                checked={scenesEnabled && queueScenes}
+                disabled={!scenesEnabled}
                 onChange={(e) => setQueueScenes(e.target.checked)}
                 className="h-4 w-4 accent-accent"
               />
-              <span>Also generate 4 scenes each (16 credits per product)</span>
+              <span>
+                Also generate 4 scenes each
+                {billingEnabled ? " (16 credits per product)" : ""}
+              </span>
+              {!scenesEnabled && (
+                <span className="chip border bg-card font-mono text-[10px] font-bold text-muted">
+                  Paused · Add OPENAI_API_KEY or GEMINI_API_KEY
+                </span>
+              )}
             </label>
           </div>
 
@@ -281,17 +276,41 @@ export function HarvestClientView({
             <div className="flex items-center gap-2">
               <h2 className="font-display text-lg font-bold">Live queue</h2>
               <span className="font-mono text-xs text-muted">
-                {queueItems.filter((i) => i.status === "done").length} of{" "}
-                {queueItems.length} · ~3 min left
+                {doneCount} of {queueItems.length}
               </span>
             </div>
-            <button
-              onClick={() => setQueueRunning(!queueRunning)}
-              className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5"
-            >
-              {queueRunning ? <Pause size={14} /> : <Play size={14} />}
-              <span>{queueRunning ? "Pause" : "Resume"}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() =>
+                  sendQueueCommand(
+                    queueRunning
+                      ? STUDIO_QUEUE_MESSAGE_TYPES.pause
+                      : STUDIO_QUEUE_MESSAGE_TYPES.resume
+                  )
+                }
+                disabled={queueItems.length === 0}
+                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {queueRunning ? <Pause size={14} /> : <Play size={14} />}
+                <span>{queueRunning ? "Pause" : "Resume"}</span>
+              </button>
+              <button
+                onClick={() => sendQueueCommand(STUDIO_QUEUE_MESSAGE_TYPES.retry)}
+                disabled={failedCount === 0}
+                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <RotateCcw size={14} />
+                <span>Retry failed</span>
+              </button>
+              <button
+                onClick={() => sendQueueCommand(STUDIO_QUEUE_MESSAGE_TYPES.clear)}
+                disabled={queueItems.length === 0}
+                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 disabled:opacity-50"
+              >
+                <Trash2 size={14} />
+                <span>Clear</span>
+              </button>
+            </div>
           </div>
 
           <div className="p-4 pb-2">
@@ -300,16 +319,30 @@ export function HarvestClientView({
                 className="h-full border-r-2 border-line bg-accent transition-all duration-300"
                 style={{
                   width: `${Math.round(
-                    (queueItems.filter((i) => i.status === "done").length /
-                      queueItems.length) *
-                      100
+                    queueItems.length === 0
+                      ? 0
+                      : (doneCount / queueItems.length) * 100
                   )}%`,
                 }}
               />
             </div>
           </div>
 
+          {extensionError && (
+            <div className="mx-4 mb-2 flex items-center gap-2 rounded-lg border-2 border-line bg-danger-bg p-2 text-xs font-semibold text-danger-fg">
+              <AlertCircle size={14} />
+              <span>{extensionError}</span>
+            </div>
+          )}
+
           <div className="flex flex-1 flex-col divide-y divide-hair overflow-y-auto max-h-80">
+            {queueItems.length === 0 && (
+              <p className="p-4 text-xs text-muted">
+                {queueStatus === "idle"
+                  ? "No harvests yet. Paste URLs and start; the queue appears here once your extension picks them up."
+                  : "Queue is empty."}
+              </p>
+            )}
             {queueItems.map((q) => {
               const isDone = q.status === "done";
               const isRunning = q.status === "running";

@@ -1,5 +1,7 @@
+import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { requireAppSession } from "@/lib/app-session";
+import { isBillingEnabled } from "@/lib/feature-flags";
 import { actionLabel, creditsSpent, formatDelta } from "@/lib/ledger-format";
 import { listLedger, totalAvailableCredits } from "@/services/credit-wallet-service";
 import { topUpAction } from "../actions";
@@ -21,6 +23,36 @@ const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", 
 
 export default async function CreditsPage() {
   const { db, user, workspace, wallet } = await requireAppSession();
+
+  if (!isBillingEnabled()) {
+    return (
+      <div className="mx-auto max-w-[800px] space-y-6">
+        <div className="card p-6 space-y-4" data-testid="billing-disabled-state">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h1 className="text-[28px] leading-tight">Billing Disabled (Free Mode)</h1>
+            <span className="chip border bg-ok-bg text-ok-fg font-mono text-xs font-bold">
+              FREE MODE ACTIVE
+            </span>
+          </div>
+          <p className="text-sm text-muted">
+            Credit billing and top-up paywalls are currently turned off (<code>BILLING_ENABLED=false</code>). Copywriting and scene generation run without credit balance checks or deductions.
+          </p>
+          <p className="text-xs text-muted">
+            To restore the Credit Wallet, usage ledger, and top-up packages, set <code>BILLING_ENABLED=true</code> in your environment.
+          </p>
+          <div className="flex flex-wrap gap-3 pt-2">
+            <Link href="/catalog" className="btn-primary inline-flex items-center gap-2">
+              Go to Catalog &amp; Ingest <ArrowRight size={14} />
+            </Link>
+            <Link href="/studio" className="btn-secondary inline-flex items-center gap-2">
+              Open Studio
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   const ledger = await listLedger(db, workspace.id, 100);
   const total = totalAvailableCredits(wallet);
   const used = Math.max(wallet.monthly_credits_limit - wallet.monthly_credits_remaining, 0);

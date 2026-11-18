@@ -1,7 +1,7 @@
 # 04: Automated Local CLI Copywriter Worker (`claude` / `agy`) & Deploy API Readiness
 
 **Parent Spec:** [Local Testing & Launch Readiness Spec](./spec.md)
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Model Hint:** `inherit`
 
 ## What to build
@@ -21,3 +21,7 @@
 - [ ] `CopywriterPane` polls and displays the newly created draft automatically once the worker finishes.
 - [ ] `direct_api` supports both Gemini and OpenAI vision APIs when keys are present and fails explicitly without keys in production.
 - [ ] Unit tests verify CLI output parsing, validation retry logic, and provider selection without invoking live paid APIs.
+
+## Answer
+Added src/cli/worker.ts (pnpm jobs:worker; --once, --provider=auto|agy|claude, --workspace). auto tries agy then claude; output is parsed, validated with one retry, then completeJob/failJob. direct_api now supports Gemini then OpenAI and fails fast without a key unless ALLOW_MOCK_COPY=true (or test). UI text updated. Tests: tests/cli-worker.test.ts (10 pass, fake executor).
+

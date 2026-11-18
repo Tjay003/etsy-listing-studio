@@ -21,6 +21,7 @@ import {
 } from "@/components/forensics-audit-modal";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ImageProviderId } from "@/services/image-provider-adapter";
+import type { AiCapabilities } from "@/lib/feature-flags";
 
 export interface StudioProductImage {
   id: string;
@@ -46,6 +47,8 @@ export interface StudioProduct {
 export interface SceneStudioPaneProps {
   workspaceId: string;
   product: StudioProduct;
+  billingEnabled?: boolean;
+  aiCapabilities?: AiCapabilities;
   initialVariants?: SceneVariantRecord[];
   onVariantsUpdated?: (variants: SceneVariantRecord[]) => void;
   onCreditDeducted?: (creditsDeducted: number) => void;
@@ -81,10 +84,13 @@ const PRESET_OPTIONS = [
 export function SceneStudioPane({
   workspaceId,
   product,
+  billingEnabled = false,
+  aiCapabilities,
   initialVariants = [],
   onVariantsUpdated,
   onCreditDeducted,
 }: SceneStudioPaneProps) {
+  const scenesEnabled = aiCapabilities ? aiCapabilities.scenesEnabled : true;
   const images = product.images || [];
 
   // Active Tab
@@ -174,7 +180,9 @@ export function SceneStudioPane({
       const newVariants = [...(data.variants || []), ...variants];
       setVariants(newVariants);
       onVariantsUpdated?.(newVariants);
-      onCreditDeducted?.(creditsCost);
+      if (billingEnabled) {
+        onCreditDeducted?.(creditsCost);
+      }
     } catch (err: unknown) {
       setGenerationError(
         err instanceof Error ? err.message : "Failed to generate scene variants"
@@ -486,8 +494,13 @@ export function SceneStudioPane({
                   <button
                     type="button"
                     onClick={handleGenerate}
-                    disabled={isGenerating}
-                    className="btn-primary flex min-h-[48px] items-center gap-2 whitespace-nowrap px-4 text-sm font-bold shadow-hard-md"
+                    disabled={isGenerating || !scenesEnabled}
+                    title={
+                      !scenesEnabled
+                        ? "Paused until OPENAI_API_KEY or GEMINI_API_KEY is added"
+                        : undefined
+                    }
+                    className="btn-primary flex min-h-[48px] items-center gap-2 whitespace-nowrap px-4 text-sm font-bold shadow-hard-md disabled:cursor-not-allowed disabled:opacity-50"
                   >
                     {isGenerating ? (
                       <>
@@ -498,14 +511,31 @@ export function SceneStudioPane({
                       <>
                         <Wand2 size={16} />
                         Generate {generateCount} {generateCount === 1 ? "scene" : "scenes"}
-                        <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-xs font-semibold text-white">
-                          −{generateCount * 4} cr
-                        </span>
+                        {billingEnabled && (
+                          <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-xs font-semibold text-white">
+                            −{generateCount * 4} cr
+                          </span>
+                        )}
                       </>
                     )}
                   </button>
                 </div>
               </div>
+
+              {!scenesEnabled && (
+                <div
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-bg-2 px-3 py-2 text-xs"
+                  data-testid="scenes-disabled-banner"
+                  title="Add OPENAI_API_KEY or GEMINI_API_KEY to automatically re-enable AI scene generation."
+                >
+                  <span className="font-semibold text-ink">
+                    AI Scene Generation is paused
+                  </span>
+                  <span className="font-mono text-[11px] text-muted">
+                    Add OPENAI_API_KEY or GEMINI_API_KEY to automatically re-enable it.
+                  </span>
+                </div>
+              )}
 
               {generationError && (
                 <div className="flex items-center gap-2 rounded-control border border-danger-fg bg-danger-bg p-3 text-xs font-semibold text-danger-fg">

@@ -35,6 +35,7 @@ export function CatalogClientView({
   pipelineCounts,
   currentStatus,
   initialSearch,
+  billingEnabled = false,
 }: {
   workspaceId: string;
   shopProfileId: string;
@@ -43,6 +44,7 @@ export function CatalogClientView({
   pipelineCounts: Record<string, number>;
   currentStatus: string;
   initialSearch: string;
+  billingEnabled?: boolean;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -268,7 +270,9 @@ export function CatalogClientView({
             <span>⚡ Batch Generate Copy & Scenes</span>
             <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-xs font-semibold text-bg">
               {selectedCount > 0
-                ? `${selectedCount} selected · ${estimatedCredits} cr`
+                ? billingEnabled
+                  ? `${selectedCount} selected · ${estimatedCredits} cr`
+                  : `${selectedCount} selected`
                 : `${productsNeedingCopy.length} needing copy`}
             </span>
           </button>

@@ -19,10 +19,13 @@ import { SceneStudioPane } from "@/components/studio/scene-studio-pane";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
+import type { AiCapabilities } from "@/lib/feature-flags";
 
 export interface StudioViewProps {
   workspaceId: string;
   copywritingMode: "cli_queue" | "direct_api";
+  billingEnabled?: boolean;
+  aiCapabilities?: AiCapabilities;
   product: any;
   images: any[];
   drafts: ListingDraftRecord[];
@@ -49,6 +52,8 @@ function resolveStudioImageUrl(img?: {
 export function StudioView({
   workspaceId,
   copywritingMode,
+  billingEnabled = false,
+  aiCapabilities,
   product,
   images,
   drafts,
@@ -205,6 +210,8 @@ export function StudioView({
           {activeTab === "scene" && (
             <SceneStudioPane
               workspaceId={workspaceId}
+              billingEnabled={billingEnabled}
+              aiCapabilities={aiCapabilities}
               product={{
                 id: product.id,
                 item_number: product.item_number,
@@ -301,6 +308,8 @@ export function StudioView({
             workspaceId={workspaceId}
             productId={product.id}
             copywritingMode={copywritingMode}
+            billingEnabled={billingEnabled}
+            copywritingApiEnabled={aiCapabilities?.copywritingApiEnabled ?? false}
             initialDrafts={drafts}
             initialActiveJob={activeJob}
             shopProfile={shopProfile}

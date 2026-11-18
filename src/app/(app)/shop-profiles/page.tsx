@@ -1,15 +1,29 @@
 import { requireAppSession } from "@/lib/app-session";
+import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import { setActiveShop, setCopywritingModeAction } from "../actions";
 import NewShopForm from "./new-shop-form";
 import ShopProfileForm from "./shop-profile-form";
 
-const MODES = [
-  { value: "cli_queue", title: "CLI queue · $0", body: "Jobs wait for your local agent to claim them." },
-  { value: "direct_api", title: "Direct cloud API · 1 cr", body: "Runs on the server right away. No worker needed." },
-] as const;
-
 export default async function ShopProfilesPage() {
   const { workspace, shopProfiles, activeShop } = await requireAppSession();
+  const billingEnabled = isBillingEnabled();
+  const { copywritingApiEnabled } = getAiCapabilities();
+  const modes = [
+    {
+      value: "cli_queue",
+      title: "CLI queue · $0",
+      body: "Jobs wait for your local agent. Run `pnpm jobs:worker` in a terminal (uses agy, then claude).",
+      disabled: false,
+    },
+    {
+      value: "direct_api",
+      title: billingEnabled ? "Direct cloud API · 1 cr" : "Direct cloud API",
+      body: copywritingApiEnabled
+        ? "Runs on the server right away using your configured cloud LLM key."
+        : "Disabled until GEMINI_API_KEY or OPENAI_API_KEY is configured on the server.",
+      disabled: !copywritingApiEnabled,
+    },
+  ] as const;
 
   return (
     <div className="mx-auto max-w-[1280px]">
@@ -48,7 +62,7 @@ export default async function ShopProfilesPage() {
               <span className="chip border">WORKSPACE</span>
             </div>
             <div className="space-y-2">
-              {MODES.map((m) => {
+              {modes.map((m) => {
                 const selected = workspace.copywriting_mode === m.value;
                 return (
                   <form key={m.value} action={setCopywritingModeAction}>
@@ -56,9 +70,15 @@ export default async function ShopProfilesPage() {
                     <button
                       type="submit"
                       aria-pressed={selected}
-                      className={`w-full rounded-control border-chip p-3 text-left ${selected ? "border-line bg-accent-soft" : "border-hair"}`}
+                      disabled={m.disabled && !selected}
+                      className={`w-full rounded-control border-chip p-3 text-left ${selected ? "border-line bg-accent-soft" : "border-hair"} ${m.disabled && !selected ? "opacity-60 cursor-not-allowed" : ""}`}
                     >
-                      <span className="block text-sm font-bold">{m.title}</span>
+                      <span className="flex items-center justify-between gap-2 text-sm font-bold">
+                        <span>{m.title}</span>
+                        {m.disabled && (
+                          <span className="chip border bg-warn-bg text-warn-fg text-[10px]">NO API KEY</span>
+                        )}
+                      </span>
                       <span className="text-sm text-muted">{m.body}</span>
                     </button>
                   </form>

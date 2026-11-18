@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { createOperator } from "../helpers/operators";
+import { describe, it, expect, afterEach } from "vitest";
+import { createOperator, adminClient } from "../helpers/operators";
 import { ensureWorkspace, setCopywritingMode } from "@/services/workspace-service";
 import { listShopProfiles } from "@/services/shop-profile-service";
 import { ingestAliExpressProduct } from "@/services/ingest-service";
@@ -19,6 +19,16 @@ import {
 import type { CopywritingResultDraftV1 } from "@/lib/domain/contracts";
 
 describe("CopywritingService (Seam 1)", () => {
+  const originalBilling = process.env.BILLING_ENABLED;
+
+  afterEach(() => {
+    if (originalBilling === undefined) {
+      delete process.env.BILLING_ENABLED;
+    } else {
+      process.env.BILLING_ENABLED = originalBilling;
+    }
+  });
+
   it("manages full lifecycle in cli_queue mode: enqueue, claim-next, progress, validation check, complete, and targeted tweaks", async () => {
     const op = await createOperator();
     const { workspaceId } = await ensureWorkspace(op.client);
@@ -200,6 +210,7 @@ describe("CopywritingService (Seam 1)", () => {
   });
 
   it("handles direct_api mode: executes vision copywriting, deducts credit, and saves completed draft", async () => {
+    process.env.BILLING_ENABLED = "true";
     const op = await createOperator();
     const { workspaceId } = await ensureWorkspace(op.client);
     const [shop] = await listShopProfiles(op.client, workspaceId);
@@ -247,5 +258,38 @@ describe("CopywritingService (Seam 1)", () => {
     expect(
       initialWallet.monthly_credits_remaining - updatedWallet.monthly_credits_remaining
     ).toBe(1);
+  });
+
+  it("handles direct_api mode without deducting credits when BILLING_ENABLED is false", async () => {
+    delete process.env.BILLING_ENABLED;
+    const op = await createOperator();
+    const { workspaceId } = await ensureWorkspace(op.client);
+    const [shop] = await listShopProfiles(op.client, workspaceId);
+
+    await setCopywritingMode(op.client, workspaceId, "direct_api");
+    await adminClient()
+      .from("credit_wallets")
+      .update({ monthly_credits_remaining: 0, topup_credits_balance: 0 })
+      .eq("workspace_id", workspaceId);
+
+    const ingest = await ingestAliExpressProduct(op.client, {
+      workspaceId,
+      shopProfileId: shop.id,
+      sourceUrl: "https://www.aliexpress.us/item/1005007788991133.html",
+      sourceProductId: "1005007788991133",
+      title: "Boho Woven Wall Hanging Macrame Tapestry Free Mode",
+      mainImages: ["https://ae01.alicdn.com/kf/Smacrame1.jpg"],
+    });
+
+    const job = await enqueueCopywritingJob(op.client, workspaceId, {
+      productId: ingest.product.id,
+      kind: "copywriting.create",
+      instruction: "Write warm bohemian home decor copy",
+    });
+
+    expect(job.status).toBe("completed");
+    const walletAfter = await getWallet(op.client, workspaceId);
+    expect(walletAfter.monthly_credits_remaining).toBe(0);
+    expect(walletAfter.topup_credits_balance).toBe(0);
   });
 });

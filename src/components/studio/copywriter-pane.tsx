@@ -28,6 +28,8 @@ export interface CopywriterPaneProps {
   workspaceId: string;
   productId: string;
   copywritingMode: "cli_queue" | "direct_api";
+  billingEnabled?: boolean;
+  copywritingApiEnabled?: boolean;
   initialDrafts: ListingDraftRecord[];
   initialActiveJob?: JobRecord | null;
   shopProfile?: {
@@ -44,6 +46,8 @@ export function CopywriterPane({
   workspaceId,
   productId,
   copywritingMode,
+  billingEnabled = false,
+  copywritingApiEnabled = true,
   initialDrafts,
   initialActiveJob,
   shopProfile,
@@ -467,7 +471,7 @@ export function CopywriterPane({
           }`}
           title={
             copywritingMode === "cli_queue"
-              ? "Running in CLI worker mode at $0 extra API cost"
+              ? "CLI worker mode at $0 API cost. Run `pnpm jobs:worker` in a terminal to process queued jobs."
               : "Running in-process against multimodal cloud LLM"
           }
         >
@@ -477,7 +481,7 @@ export function CopywriterPane({
             </>
           ) : (
             <>
-              <Sparkles size={12} /> Direct API · 1 cr
+              <Sparkles size={12} /> {billingEnabled ? "Direct API · 1 cr" : "Direct API"}
             </>
           )}
         </span>
@@ -494,6 +498,20 @@ export function CopywriterPane({
             : "Regenerate vision copy"}
         </button>
       </div>
+
+      {/* CLI Queue / Direct API Status Banner */}
+      {copywritingMode === "cli_queue" && activeJob?.status === "queued" && (
+        <div className="bg-bg-2 text-ink border-b-2 border-line px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
+          <span>
+            Queued for local CLI ($0). Run <code className="px-1.5 py-0.5 rounded bg-card border border-line font-bold">pnpm jobs:worker</code> to process.
+          </span>
+        </div>
+      )}
+      {copywritingMode === "direct_api" && !copywritingApiEnabled && (
+        <div className="bg-[#FBEFC9] text-[#713F12] border-b-2 border-line px-4 py-2 text-xs font-mono font-semibold">
+          Direct API mode requires <code>GEMINI_API_KEY</code> or <code>OPENAI_API_KEY</code>. Switch to CLI Queue in Shop Profiles for $0 local runs.
+        </div>
+      )}
 
       {/* Active Job Progress Banner (if processing) */}
       {activeJob && activeJob.status === "processing" && (

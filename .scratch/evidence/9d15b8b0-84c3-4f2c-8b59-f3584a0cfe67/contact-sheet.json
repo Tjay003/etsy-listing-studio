@@ -1,0 +1,197 @@
+{
+  "schema_version": 1,
+  "product_id": "5964f575-640b-4693-9b6a-f60f730a3918",
+  "reference_image_id": "d18633a8-0cbf-4e2d-89e8-2ab4a3ead639",
+  "total_images": 21,
+  "images": [
+    {
+      "position": 1,
+      "id": "d18633a8-0cbf-4e2d-89e8-2ab4a3ead639",
+      "role": "main",
+      "variation_name": null,
+      "reference": true,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S6b17ac5463cd409c8b6c36c7484adc168.jpg?has_lang=1&ver=2",
+      "r2_key": null
+    },
+    {
+      "position": 2,
+      "id": "52afcee8-87db-4119-a45d-2c07591b72aa",
+      "role": "description",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S715ab95d818642d98eb4f559f57fb2baW.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 3,
+      "id": "71a8ccc9-d60e-4f8c-9331-c78cd33fbdfb",
+      "role": "description",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S6b17ac5463cd409c8b6c36c7484adc168.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 4,
+      "id": "050e1499-87c0-450b-8b0d-01db1c54a5aa",
+      "role": "description",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S26c67dc800c74603af9a3e1ec7354c71X.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 5,
+      "id": "17c55873-5dfd-4818-8da3-e6ba0af2ca2e",
+      "role": "description",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/Sab8614e905434865bc8296f3776205ccy.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 6,
+      "id": "310523f2-a165-4dd3-80e2-701f931cac99",
+      "role": "description",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/Scfd42f4b25854152ba79baae5da751adA.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 7,
+      "id": "eab4a3b3-8fae-4457-826b-10494082eaba",
+      "role": "description",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/Sf76c92a496a7447087eaaf63ec21b83fo.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 8,
+      "id": "b6ab3014-2451-45d8-a098-31a265f20836",
+      "role": "description",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S80e8e49d919c4a958acde23d05b1f9aeG.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 9,
+      "id": "2df15018-8d7e-4e04-804a-77ab16b7273d",
+      "role": "description",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/Sbdcd1cccb6654941a0e6c2671e81e911T.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 10,
+      "id": "7309d842-ce5f-4d56-a415-e6e38307d112",
+      "role": "description",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/Sf29e952323004901a42b7194360ffcf7j.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 11,
+      "id": "99366ae2-bf43-4f90-b975-4d06029f6f17",
+      "role": "main",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/Sa0623e7cd65844fb94883db0e28b83212.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 12,
+      "id": "f61b44ad-5fd8-4942-bfdb-78e5c2b698df",
+      "role": "main",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S86448f77612f4182947d508b992f680bj.jpg?has_lang=1&ver=2",
+      "r2_key": null
+    },
+    {
+      "position": 13,
+      "id": "3444b6be-86d7-4f89-b5af-b8c05986a06e",
+      "role": "main",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S80e4127a6d9f4e99808b6b7b509a369dg.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 14,
+      "id": "97cf746c-c8d5-4143-901e-fd922430a9ff",
+      "role": "main",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/Saef6a32d964340309efb94127bb0ca59I.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 15,
+      "id": "55f8f06f-731b-4a3e-b948-4348c05bc1f6",
+      "role": "main",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S715ab95d818642d98eb4f559f57fb2baW.jpg?has_lang=1&ver=1",
+      "r2_key": null
+    },
+    {
+      "position": 16,
+      "id": "1107361d-fb6b-457b-935c-4b039efd1b11",
+      "role": "main",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S67b8559f1df8488794348a0545411b76g.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 17,
+      "id": "73680b62-ef2e-43c1-b33f-d43a2a4e6fb7",
+      "role": "main",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S670ed17d6a404dc5a99906e68948588em.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 18,
+      "id": "36e98438-be11-426c-88cb-2d76454cdab6",
+      "role": "main",
+      "variation_name": null,
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S86448f77612f4182947d508b992f680bj.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 19,
+      "id": "c052565a-e131-404e-9a42-87581e8c604b",
+      "role": "variation",
+      "variation_name": "J002-gold",
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S67b8559f1df8488794348a0545411b76g.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 20,
+      "id": "ee202a14-929c-4443-9945-327070dcb061",
+      "role": "variation",
+      "variation_name": "J002-black",
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S670ed17d6a404dc5a99906e68948588em.jpg",
+      "r2_key": null
+    },
+    {
+      "position": 21,
+      "id": "c0984740-e749-4f7e-b08f-9cc80619dcd8",
+      "role": "variation",
+      "variation_name": "J002-Silver",
+      "reference": false,
+      "remote_url": "https://ae-pic-a1.aliexpress-media.com/kf/S86448f77612f4182947d508b992f680bj.jpg",
+      "r2_key": null
+    }
+  ]
+}

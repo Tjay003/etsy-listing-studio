@@ -20,20 +20,28 @@ const ITEMS: Item[] = [
   { href: "/shop-profiles", label: "Shop Profiles", icon: Store, ready: true },
 ];
 
-export default function NavLinks({ billingEnabled = false }: { billingEnabled?: boolean }) {
+export default function NavLinks({
+  billingEnabled = false,
+  collapsed = false,
+}: {
+  billingEnabled?: boolean;
+  collapsed?: boolean;
+}) {
   const pathname = usePathname();
   const visibleItems = billingEnabled ? ITEMS : ITEMS.filter((item) => item.href !== "/credits");
   return (
     <nav aria-label="Primary" className="flex gap-2 overflow-x-auto lg:flex-col lg:overflow-visible">
       {visibleItems.map(({ href, label, icon: Icon, ready }) => {
         const active = pathname === href || pathname.startsWith(href + "/");
-        const base = "flex min-h-[44px] shrink-0 items-center gap-3 rounded-control px-3 text-sm font-semibold";
+        const base = `flex min-h-[44px] shrink-0 items-center gap-3 rounded-control text-sm font-semibold ${
+          collapsed ? "px-3 lg:justify-center lg:px-0 lg:w-11" : "px-3"
+        }`;
         if (!ready) {
           return (
             <span key={href} aria-disabled="true" className={`${base} cursor-not-allowed text-muted`} title="Coming soon">
               <Icon size={18} />
-              <span className="whitespace-nowrap">{label}</span>
-              <span className="chip ml-auto hidden border bg-bg-2 lg:inline-flex">SOON</span>
+              <span className={`whitespace-nowrap ${collapsed ? "lg:hidden" : ""}`}>{label}</span>
+              {!collapsed && <span className="chip ml-auto hidden border bg-bg-2 lg:inline-flex">SOON</span>}
             </span>
           );
         }
@@ -42,10 +50,11 @@ export default function NavLinks({ billingEnabled = false }: { billingEnabled?: 
             key={href}
             href={href}
             aria-current={active ? "page" : undefined}
+            title={collapsed ? label : undefined}
             className={`${base} ${active ? "border bg-accent text-accent-on shadow-hard-md" : "text-ink hover:bg-card"}`}
           >
             <Icon size={18} />
-            <span className="whitespace-nowrap">{label}</span>
+            <span className={`whitespace-nowrap ${collapsed ? "lg:hidden" : ""}`}>{label}</span>
           </Link>
         );
       })}

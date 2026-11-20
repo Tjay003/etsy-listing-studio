@@ -172,7 +172,7 @@ export default function ScrubberPage() {
             Strip C2PA, XMP, EXIF, IPTC and color-profile chunks from any image, including ones made outside the studio. Free, no credits used.
           </span>
         </div>
-        <span className="inline-flex h-[30px] items-center gap-1.5 rounded-full border-[1.5px] border-line bg-card px-3 font-mono text-xs font-semibold">
+        <span className="inline-flex h-[30px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border-[1.5px] border-line bg-card px-3 font-mono text-xs font-semibold">
           PNG · JPEG · WEBP
         </span>
       </div>
@@ -272,120 +272,216 @@ export default function ScrubberPage() {
             <button
               type="button"
               onClick={handleDownloadAllZip}
-              className="ml-auto inline-flex h-[42px] items-center gap-2 rounded-control border-2 border-line bg-accent px-3.5 text-xs font-bold text-accent-on shadow-hard-sm transition-transform hover:brightness-105 active:translate-x-[1px] active:translate-y-[1px]"
+              className="ml-auto inline-flex h-[42px] shrink-0 whitespace-nowrap items-center gap-2 rounded-control border-2 border-line bg-accent px-3.5 text-xs font-bold text-accent-on shadow-hard-sm transition-transform hover:brightness-105 active:translate-x-[1px] active:translate-y-[1px]"
             >
               <Archive size={16} />
               Download all clean (.zip)
             </button>
           </div>
 
-          {/* Table Body */}
-          <div className="overflow-x-auto">
-            <div className="min-w-[880px]">
-              <div className="grid grid-cols-[minmax(220px,1.4fr)_minmax(280px,2fr)_32px_minmax(180px,1.1fr)_90px] items-center gap-3.5 border-b-2 border-line bg-bg-2 px-4.5 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
-                <span>FILE</span>
-                <span>BEFORE SCRUB</span>
-                <span></span>
-                <span>AFTER SCRUB</span>
-                <span className="text-right">ACTIONS</span>
-              </div>
-
-              <div className="divide-y divide-hair">
-                {scrubbedFiles.map((file) => (
-                  <div
-                    key={file.id}
-                    className="grid grid-cols-[minmax(220px,1.4fr)_minmax(280px,2fr)_32px_minmax(180px,1.1fr)_90px] items-center gap-3.5 px-4.5 py-3 hover:bg-bg/50"
-                  >
-                    {/* File identity + thumbnail */}
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <div className="relative flex h-11 w-11 shrink-0 overflow-hidden rounded-lg border-2 border-line bg-bg-2">
-                        {file.data_url ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
-                            src={file.data_url}
-                            alt={file.original_name}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <div className="flex h-full w-full items-center justify-center font-mono text-xs">IMG</div>
-                        )}
-                      </div>
-                      <div className="flex min-w-0 flex-col gap-1">
-                        <span
-                          className="truncate font-mono text-xs font-semibold"
-                          title={file.original_name}
-                        >
-                          {file.original_name}
-                        </span>
-                        <span className="font-mono text-[11px] text-muted">
-                          {file.audit.output_format.toUpperCase()} · {file.audit.width}×{file.audit.height}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Before scrub markers */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {file.audit.detected_chunks.length > 0 ? (
-                        file.audit.detected_chunks.map((chunk, ci) => {
-                          const isDanger = chunk.toLowerCase().includes("c2pa") || chunk.includes("trainedAlgorithmicMedia");
-                          return (
-                            <span
-                              key={ci}
-                              className={`rounded-md border-[1.5px] border-line px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                                isDanger ? "bg-danger-bg text-danger-fg" : "bg-warn-bg text-warn-fg"
-                              }`}
-                            >
-                              {chunk}
-                            </span>
-                          );
-                        })
+          {/* Compact Card List (< lg) */}
+          <div className="divide-y divide-hair lg:hidden">
+            {scrubbedFiles.map((file) => (
+              <div
+                key={file.id}
+                className="flex flex-col gap-3 p-3.5 sm:p-4 hover:bg-bg/50"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <div className="relative flex h-11 w-11 shrink-0 overflow-hidden rounded-lg border-2 border-line bg-bg-2">
+                      {file.data_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={file.data_url}
+                          alt={file.original_name}
+                          className="h-full w-full object-cover"
+                        />
                       ) : (
-                        <span className="rounded-md border-[1.5px] border-line bg-bg-2 px-1.5 py-0.5 font-mono text-[10px] text-muted">
-                          Standard headers
-                        </span>
+                        <div className="flex h-full w-full items-center justify-center font-mono text-xs">
+                          IMG
+                        </div>
                       )}
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-0.5">
+                      <span
+                        className="truncate font-mono text-xs font-semibold text-ink"
+                        title={file.original_name}
+                      >
+                        {file.original_name}
+                      </span>
                       <span className="font-mono text-[11px] text-muted">
-                        {formatBytes(file.audit.before_metadata_bytes ?? 0)}
+                        {file.audit.output_format.toUpperCase()} · {file.audit.width}×{file.audit.height}
                       </span>
-                    </div>
-
-                    {/* Arrow */}
-                    <ArrowRight size={20} strokeWidth={2.5} className="text-ink" />
-
-                    {/* After scrub */}
-                    <div className="flex flex-col gap-1">
-                      <span className="inline-flex self-start items-center gap-1 rounded-full border-[1.5px] border-line bg-ok-bg px-2 py-1 font-mono text-[11px] font-semibold text-ok-fg">
-                        <Check size={12} strokeWidth={3} />
-                        0 bytes metadata
-                      </span>
-                      <span className="text-xs text-muted">Clean sRGB pixel buffer</span>
-                    </div>
-
-                    {/* Actions: View audit & Download */}
-                    <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setSelectedAuditItem(file)}
-                        title="View forensics audit"
-                        aria-label={`View audit for ${file.original_name}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border-2 border-line bg-card text-ink transition-transform hover:bg-bg-2 active:translate-x-[1px] active:translate-y-[1px]"
-                      >
-                        <FileSearch size={15} />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => handleDownloadSingle(file)}
-                        title="Download clean asset"
-                        aria-label={`Download ${file.clean_name}`}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border-2 border-line bg-card text-ink transition-transform hover:bg-bg-2 active:translate-x-[1px] active:translate-y-[1px]"
-                      >
-                        <Download size={15} />
-                      </button>
                     </div>
                   </div>
-                ))}
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAuditItem(file)}
+                      title="View forensics audit"
+                      aria-label={`View audit for ${file.original_name}`}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border-2 border-line bg-card px-2.5 text-xs font-semibold text-ink transition-transform hover:bg-bg-2 active:translate-x-[1px] active:translate-y-[1px]"
+                    >
+                      <FileSearch size={14} />
+                      <span>Audit</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadSingle(file)}
+                      title="Download clean asset"
+                      aria-label={`Download ${file.clean_name}`}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border-2 border-line bg-card px-2.5 text-xs font-semibold text-ink transition-transform hover:bg-bg-2 active:translate-x-[1px] active:translate-y-[1px]"
+                    >
+                      <Download size={14} />
+                      <span>Download</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {file.audit.detected_chunks.length > 0 ? (
+                    file.audit.detected_chunks.map((chunk, ci) => {
+                      const isDanger =
+                        chunk.toLowerCase().includes("c2pa") ||
+                        chunk.includes("trainedAlgorithmicMedia");
+                      return (
+                        <span
+                          key={ci}
+                          className={`rounded-md border-[1.5px] border-line px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                            isDanger
+                              ? "bg-danger-bg text-danger-fg"
+                              : "bg-warn-bg text-warn-fg"
+                          }`}
+                        >
+                          {chunk}
+                        </span>
+                      );
+                    })
+                  ) : (
+                    <span className="rounded-md border-[1.5px] border-line bg-bg-2 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                      Standard headers
+                    </span>
+                  )}
+                  <span className="font-mono text-[11px] text-muted">
+                    {formatBytes(file.audit.before_metadata_bytes ?? 0)}
+                  </span>
+
+                  <span className="ml-auto inline-flex items-center gap-1 rounded-full border-[1.5px] border-line bg-ok-bg px-2 py-0.5 font-mono text-[11px] font-semibold text-ok-fg">
+                    <Check size={11} strokeWidth={3} />
+                    0 bytes metadata
+                  </span>
+                </div>
               </div>
+            ))}
+          </div>
+
+          {/* Desktop Table (lg+, fits without horizontal scroll) */}
+          <div className="hidden lg:block">
+            <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1.7fr)_24px_minmax(0,1.1fr)_84px] items-center gap-3 border-b-2 border-line bg-bg-2 px-4 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+              <span>FILE</span>
+              <span>BEFORE SCRUB</span>
+              <span></span>
+              <span>AFTER SCRUB</span>
+              <span className="text-right">ACTIONS</span>
+            </div>
+
+            <div className="divide-y divide-hair">
+              {scrubbedFiles.map((file) => (
+                <div
+                  key={file.id}
+                  className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1.7fr)_24px_minmax(0,1.1fr)_84px] items-center gap-3 px-4 py-3 hover:bg-bg/50"
+                >
+                  {/* File identity + thumbnail */}
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    <div className="relative flex h-11 w-11 shrink-0 overflow-hidden rounded-lg border-2 border-line bg-bg-2">
+                      {file.data_url ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={file.data_url}
+                          alt={file.original_name}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center font-mono text-xs">IMG</div>
+                      )}
+                    </div>
+                    <div className="flex min-w-0 flex-col gap-1">
+                      <span
+                        className="truncate font-mono text-xs font-semibold"
+                        title={file.original_name}
+                      >
+                        {file.original_name}
+                      </span>
+                      <span className="font-mono text-[11px] text-muted">
+                        {file.audit.output_format.toUpperCase()} · {file.audit.width}×{file.audit.height}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Before scrub markers */}
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    {file.audit.detected_chunks.length > 0 ? (
+                      file.audit.detected_chunks.map((chunk, ci) => {
+                        const isDanger = chunk.toLowerCase().includes("c2pa") || chunk.includes("trainedAlgorithmicMedia");
+                        return (
+                          <span
+                            key={ci}
+                            className={`rounded-md border-[1.5px] border-line px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                              isDanger ? "bg-danger-bg text-danger-fg" : "bg-warn-bg text-warn-fg"
+                            }`}
+                          >
+                            {chunk}
+                          </span>
+                        );
+                      })
+                    ) : (
+                      <span className="rounded-md border-[1.5px] border-line bg-bg-2 px-1.5 py-0.5 font-mono text-[10px] text-muted">
+                        Standard headers
+                      </span>
+                    )}
+                    <span className="font-mono text-[11px] text-muted">
+                      {formatBytes(file.audit.before_metadata_bytes ?? 0)}
+                    </span>
+                  </div>
+
+                  {/* Arrow */}
+                  <ArrowRight size={18} strokeWidth={2.5} className="text-ink" />
+
+                  {/* After scrub */}
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <span className="inline-flex self-start items-center gap-1 rounded-full border-[1.5px] border-line bg-ok-bg px-2 py-1 font-mono text-[11px] font-semibold text-ok-fg whitespace-nowrap">
+                      <Check size={12} strokeWidth={3} />
+                      0 bytes metadata
+                    </span>
+                    <span className="truncate text-xs text-muted">Clean sRGB pixel buffer</span>
+                  </div>
+
+                  {/* Actions: View audit & Download */}
+                  <div className="flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedAuditItem(file)}
+                      title="View forensics audit"
+                      aria-label={`View audit for ${file.original_name}`}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border-2 border-line bg-card text-ink transition-transform hover:bg-bg-2 active:translate-x-[1px] active:translate-y-[1px]"
+                    >
+                      <FileSearch size={15} />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadSingle(file)}
+                      title="Download clean asset"
+                      aria-label={`Download ${file.clean_name}`}
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-[8px] border-2 border-line bg-card text-ink transition-transform hover:bg-bg-2 active:translate-x-[1px] active:translate-y-[1px]"
+                    >
+                      <Download size={15} />
+                    </button>
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
         </section>

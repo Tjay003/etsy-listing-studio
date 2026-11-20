@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -15,8 +15,20 @@ import {
   CheckSquare,
   Square,
   Loader2,
+  Eye,
+  AlertTriangle,
+  Ban,
+  X,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
+import type { JobRecord } from "@/services/copywriting-service";
+import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
+import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
+
+export interface ProductCopyStatus {
+  latestDraft: { version: number; review_status: string } | null;
+  latestJob: JobRecord | null;
+}
 
 interface PipelineStat {
   label: string;
@@ -36,6 +48,9 @@ export function CatalogClientView({
   currentStatus,
   initialSearch,
   billingEnabled = false,
+  scenesEnabled = true,
+  copywritingMode = "cli_queue",
+  copyStatusMap: initialCopyStatusMap = {},
 }: {
   workspaceId: string;
   shopProfileId: string;
@@ -45,6 +60,9 @@ export function CatalogClientView({
   currentStatus: string;
   initialSearch: string;
   billingEnabled?: boolean;
+  scenesEnabled?: boolean;
+  copywritingMode?: "cli_queue" | "direct_api";
+  copyStatusMap?: Record<string, ProductCopyStatus>;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -52,6 +70,105 @@ export function CatalogClientView({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [priceInput, setPriceInput] = useState("");
+  const [detailsProductId, setDetailsProductId] = useState<string | null>(null);
+  const [copyStatusMap, setCopyStatusMap] = useState<
+    Record<string, ProductCopyStatus>
+  >(initialCopyStatusMap);
+  const [flowModalProductId, setFlowModalProductId] = useState<string | null>(
+    null
+  );
+  const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    setCopyStatusMap(initialCopyStatusMap);
+  }, [initialCopyStatusMap]);
+
+  const hasActiveJobs = Object.values(copyStatusMap).some(
+    (s) =>
+      s.latestJob?.status === "queued" || s.latestJob?.status === "processing"
+  );
+
+  const pollJobs = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/workspaces/${workspaceId}/jobs`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const jobs: JobRecord[] = Array.isArray(data.jobs) ? data.jobs : [];
+
+      const latestByProduct = new Map<string, JobRecord>();
+      for (const job of jobs) {
+        if (
+          job.kind !== "copywriting.create" &&
+          job.kind !== "copywriting.tweak"
+        ) {
+          continue;
+        }
+        if (!latestByProduct.has(job.product_id)) {
+          latestByProduct.set(job.product_id, job);
+        }
+      }
+
+      let completedTransition = false;
+      const nextActiveIds = new Set<string>();
+
+      setCopyStatusMap((prev) => {
+        const next: Record<string, ProductCopyStatus> = { ...prev };
+        for (const [productId, job] of latestByProduct.entries()) {
+          const existing = prev[productId] || {
+            latestDraft: null,
+            latestJob: null,
+          };
+          next[productId] = {
+            ...existing,
+            latestJob: job,
+          };
+          if (job.status === "queued" || job.status === "processing") {
+            nextActiveIds.add(job.id);
+          } else if (
+            job.status === "completed" &&
+            prevActiveJobIdsRef.current.has(job.id)
+          ) {
+            completedTransition = true;
+          }
+        }
+        return next;
+      });
+
+      prevActiveJobIdsRef.current = nextActiveIds;
+
+      if (completedTransition) {
+        startTransition(() => {
+          router.refresh();
+        });
+      }
+    } catch (err) {
+      console.error("Failed to poll catalog jobs:", err);
+    }
+  }, [workspaceId, router]);
+
+  useEffect(() => {
+    const activeIds = new Set<string>();
+    for (const status of Object.values(copyStatusMap)) {
+      if (
+        status.latestJob &&
+        (status.latestJob.status === "queued" ||
+          status.latestJob.status === "processing")
+      ) {
+        activeIds.add(status.latestJob.id);
+      }
+    }
+    prevActiveJobIdsRef.current = activeIds;
+  }, [copyStatusMap]);
+
+  useEffect(() => {
+    if (!hasActiveJobs) return;
+    const intervalId = window.setInterval(() => {
+      void pollJobs();
+    }, 2500);
+    return () => window.clearInterval(intervalId);
+  }, [hasActiveJobs, pollJobs]);
 
   const totalProducts = Object.values(pipelineCounts).reduce((a, b) => a + b, 0);
 
@@ -176,13 +293,20 @@ export function CatalogClientView({
   const [isBatchGenerating, setIsBatchGenerating] = useState(false);
   const [batchMessage, setBatchMessage] = useState<string | null>(null);
 
-  const productsNeedingCopy = initialProducts.filter((p) => p.status === "draft");
+  const ungeneratedProducts = initialProducts.filter((p) => {
+    const status = copyStatusMap[p.id];
+    const hasDraft = Boolean(status?.latestDraft);
+    const hasActiveJob =
+      status?.latestJob?.status === "queued" ||
+      status?.latestJob?.status === "processing";
+    return !hasDraft && !hasActiveJob;
+  });
 
   async function handleBatchGenerate() {
     const targetProductIds =
       selectedIds.length > 0
         ? selectedIds
-        : productsNeedingCopy.map((p) => p.id);
+        : ungeneratedProducts.map((p) => p.id);
 
     if (targetProductIds.length === 0) return;
 
@@ -209,6 +333,7 @@ export function CatalogClientView({
 
       setBatchMessage(`Enqueued copywriting jobs for ${successful} product(s).`);
       setSelectedIds([]);
+      await pollJobs();
       startTransition(() => {
         router.refresh();
       });
@@ -220,8 +345,79 @@ export function CatalogClientView({
     }
   }
 
+  function renderCopyStatusBadge(productId: string) {
+    const status = copyStatusMap[productId];
+    const latestJob = status?.latestJob ?? null;
+    const latestDraft = status?.latestDraft ?? null;
+
+    if (
+      latestJob &&
+      (latestJob.status === "queued" || latestJob.status === "processing")
+    ) {
+      const pct = Math.max(0, Math.min(100, latestJob.progress_percent ?? 0));
+      return (
+        <button
+          type="button"
+          onClick={() => setFlowModalProductId(productId)}
+          className="chip inline-flex cursor-pointer items-center gap-1.5 border border-line bg-warn-bg text-warn-fg font-mono text-[11px] font-bold whitespace-nowrap hover:opacity-90"
+          title="Inspect live AI copywriting flow or cancel job"
+        >
+          <Loader2 size={12} className="shrink-0 animate-spin" />
+          <span>
+            {latestJob.status === "queued" ? "Queued" : `Processing ${pct}%`}
+          </span>
+        </button>
+      );
+    }
+
+    if (latestDraft) {
+      const isApproved = latestDraft.review_status === "approved";
+      return (
+        <span
+          className={`chip inline-flex items-center border whitespace-nowrap font-mono text-[11px] font-bold ${
+            isApproved
+              ? "bg-ok-bg text-ok-fg border-line"
+              : "bg-info-bg text-info-fg border-line"
+          }`}
+        >
+          v{latestDraft.version} · {isApproved ? "Approved" : "Review"}
+        </span>
+      );
+    }
+
+    if (latestJob?.status === "failed" || latestJob?.status === "cancelled") {
+      const isFailed = latestJob.status === "failed";
+      return (
+        <button
+          type="button"
+          onClick={() => setFlowModalProductId(productId)}
+          className={`chip inline-flex cursor-pointer items-center gap-1 border whitespace-nowrap font-mono text-[11px] font-bold hover:opacity-90 ${
+            isFailed
+              ? "bg-danger-bg text-danger-fg border-line"
+              : "bg-bg-2 text-muted border-hair"
+          }`}
+          title="Inspect job details"
+        >
+          {isFailed ? (
+            <AlertTriangle size={11} className="shrink-0" />
+          ) : (
+            <Ban size={11} className="shrink-0" />
+          )}
+          <span>{isFailed ? "Failed" : "Cancelled"}</span>
+        </button>
+      );
+    }
+
+    return (
+      <span className="chip inline-flex items-center border border-hair bg-bg-2 text-muted whitespace-nowrap font-mono text-[11px]">
+        No copy yet
+      </span>
+    );
+  }
+
   const selectedCount = selectedIds.length;
-  const estimatedCredits = selectedCount * 17; // 1 copy (1) + 4 scenes (16)
+  const creditsPerProduct = scenesEnabled ? 17 : 1;
+  const estimatedCredits = selectedCount * creditsPerProduct;
 
   return (
     <div className="flex flex-col gap-6">
@@ -242,7 +438,7 @@ export function CatalogClientView({
         <div className="flex flex-wrap items-center gap-2.5">
           <Link
             href="/harvest"
-            className="btn-secondary flex items-center gap-2"
+            className="btn-secondary flex items-center gap-2 whitespace-nowrap"
           >
             <LinkIcon size={16} />
             <span>Paste AliExpress URLs</span>
@@ -250,7 +446,7 @@ export function CatalogClientView({
 
           <Link
             href="/harvest#dropzone"
-            className="btn-secondary flex items-center gap-2"
+            className="btn-secondary flex items-center gap-2 whitespace-nowrap"
           >
             <Upload size={16} />
             <span>Upload raw photos</span>
@@ -258,22 +454,29 @@ export function CatalogClientView({
 
           <button
             onClick={handleBatchGenerate}
-            disabled={isBatchGenerating || (selectedCount === 0 && productsNeedingCopy.length === 0)}
-            className="btn-primary flex items-center gap-2 disabled:opacity-50"
-            title="Batch generate copywriting jobs for selected products or products in draft"
+            disabled={
+              isBatchGenerating ||
+              (selectedCount === 0 && ungeneratedProducts.length === 0)
+            }
+            className="btn-primary flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+            title="Batch generate copywriting jobs for selected or ungenerated products"
           >
             {isBatchGenerating ? (
               <Loader2 size={16} className="animate-spin" />
             ) : (
               <Zap size={16} />
             )}
-            <span>⚡ Batch Generate Copy & Scenes</span>
-            <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-xs font-semibold text-bg">
+            <span>
+              {scenesEnabled
+                ? "Batch Generate Copy & Scenes"
+                : "Batch Generate Copy"}
+            </span>
+            <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-xs font-semibold text-bg whitespace-nowrap">
               {selectedCount > 0
                 ? billingEnabled
                   ? `${selectedCount} selected · ${estimatedCredits} cr`
                   : `${selectedCount} selected`
-                : `${productsNeedingCopy.length} needing copy`}
+                : `${ungeneratedProducts.length} needing copy`}
             </span>
           </button>
         </div>
@@ -355,12 +558,14 @@ export function CatalogClientView({
 
         {/* Bulk Harvest Active Card */}
         <section className="card flex flex-col gap-3.5 p-5">
-          <div className="flex items-center gap-2">
-            <span className="h-2.5 w-2.5 rounded-full border border-line bg-ok" />
-            <h2 className="font-display text-lg font-bold">Bulk Harvest Queue</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-line bg-ok" />
+              <h2 className="font-display text-lg font-bold whitespace-nowrap">Bulk Harvest Queue</h2>
+            </div>
             <Link
               href="/harvest"
-              className="ml-auto font-mono text-xs font-semibold text-accent hover:underline"
+              className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold text-accent hover:underline"
             >
               Open queue →
             </Link>
@@ -382,17 +587,17 @@ export function CatalogClientView({
               Stores remote CDN images with 0 MB bucket cost
             </span>
           </div>
-          <div className="mt-auto flex gap-2">
+          <div className="mt-auto flex flex-wrap gap-2">
             <Link
               href="/harvest"
-              className="btn-secondary flex flex-1 items-center justify-center gap-1.5 py-2 text-xs"
+              className="btn-secondary flex min-h-[40px] flex-1 basis-[120px] items-center justify-center gap-1.5 whitespace-nowrap px-3 py-2 text-xs"
             >
-              <Pause size={14} />
+              <Pause size={14} className="shrink-0" />
               <span>Queue settings</span>
             </Link>
             <Link
               href="/harvest"
-              className="flex flex-1 items-center justify-center rounded-control border-2 border-line bg-ink py-2 text-xs font-bold text-bg shadow-hard-sm"
+              className="btn-dark flex min-h-[40px] flex-1 basis-[120px] items-center justify-center whitespace-nowrap px-3 py-2 text-xs"
             >
               Harvest links
             </Link>
@@ -404,9 +609,9 @@ export function CatalogClientView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <form
           onSubmit={handleSearchSubmit}
-          className="flex flex-1 items-center gap-2 sm:max-w-md"
+          className="flex min-w-0 flex-1 items-center gap-2 sm:max-w-md"
         >
-          <div className="relative flex-1">
+          <div className="relative min-w-0 flex-1">
             <Search
               size={16}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
@@ -419,25 +624,243 @@ export function CatalogClientView({
               className="input pl-9"
             />
           </div>
-          <button type="submit" className="btn-secondary min-h-[44px]">
+          <button type="submit" className="btn-secondary min-h-[44px] whitespace-nowrap">
             Search
           </button>
         </form>
 
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-muted">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setSelectedIds(ungeneratedProducts.map((p) => p.id))}
+            disabled={ungeneratedProducts.length === 0}
+            className="btn-secondary min-h-[36px] whitespace-nowrap px-3 py-1.5 text-xs disabled:opacity-50"
+          >
+            Select ungenerated ({ungeneratedProducts.length})
+          </button>
+
+          {selectedCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="btn-secondary inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap px-2.5 py-1.5 text-xs"
+            >
+              <X size={13} />
+              <span>Clear</span>
+            </button>
+          )}
+
+          <span className="whitespace-nowrap text-xs text-muted">
             Showing {initialProducts.length} items
           </span>
         </div>
       </div>
 
-      {/* Product Catalog Table */}
+      {/* Product Catalog: Compact Card List (< xl) & Desktop Table (xl+) */}
       <div className="card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-sm">
+        {/* Compact Card List (< 1280px) */}
+        <div className="xl:hidden">
+          {initialProducts.length > 0 && (
+            <div className="flex items-center justify-between border-b-2 border-line bg-bg-2 px-3.5 py-2.5 text-xs font-semibold text-muted">
+              <button
+                type="button"
+                onClick={toggleSelectAll}
+                className="flex cursor-pointer items-center gap-2 text-ink"
+              >
+                {selectedIds.length === initialProducts.length ? (
+                  <CheckSquare size={16} />
+                ) : (
+                  <Square size={16} />
+                )}
+                <span>Select all ({initialProducts.length})</span>
+              </button>
+              {selectedCount > 0 && (
+                <span className="font-mono text-xs font-bold text-ink">
+                  {selectedCount} selected
+                </span>
+              )}
+            </div>
+          )}
+
+          {initialProducts.length === 0 ? (
+            <div className="p-10 text-center text-sm text-muted">
+              No products found. Paste AliExpress URLs or drop raw supplier
+              photos to begin.
+            </div>
+          ) : (
+            <div className="divide-y divide-hair">
+              {initialProducts.map((p) => {
+                const isSelected = selectedIds.includes(p.id);
+                const isTrashed = Boolean(p.trashed_at);
+
+                return (
+                  <div
+                    key={p.id}
+                    className={`flex flex-col gap-3 p-3.5 sm:p-4 transition ${
+                      isSelected ? "bg-accent-soft" : "hover:bg-bg/40"
+                    } ${isTrashed ? "opacity-60" : ""}`}
+                  >
+                    {/* Top Row: Checkbox + #ITEM + Thumbnail + Title + Source + Actions */}
+                    <div className="flex flex-wrap items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => toggleSelect(p.id)}
+                          aria-label={`Select ${p.itemNumberFormatted}`}
+                          className="mt-1 shrink-0 cursor-pointer text-ink"
+                        >
+                          {isSelected ? (
+                            <CheckSquare size={16} />
+                          ) : (
+                            <Square size={16} />
+                          )}
+                        </button>
+
+                        {p.thumbnailUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={p.thumbnailUrl}
+                            alt=""
+                            className="h-11 w-11 shrink-0 rounded-lg border border-line object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-line bg-bg-2 font-mono text-xs">
+                            IMG
+                          </div>
+                        )}
+
+                        <div className="flex min-w-0 flex-1 flex-col gap-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-xs font-bold text-ink">
+                              {p.itemNumberFormatted}
+                            </span>
+                            {p.source_domain === "manual" ? (
+                              <span className="whitespace-nowrap rounded bg-bg-2 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">
+                                raw upload · R2
+                              </span>
+                            ) : (
+                              <span className="whitespace-nowrap rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ok-fg">
+                                aliexpress.com · CDN linked
+                              </span>
+                            )}
+                            {p.source_url && (
+                              <a
+                                href={p.source_url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-0.5 whitespace-nowrap text-[11px] text-muted hover:underline"
+                              >
+                                <span>link</span>
+                                <ExternalLink size={10} />
+                              </a>
+                            )}
+                          </div>
+                          <span className="line-clamp-2 text-sm font-semibold leading-snug text-ink">
+                            {p.title || "Untitled Product"}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Compact Action Buttons */}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setDetailsProductId(p.id)}
+                          className="btn-secondary min-h-[30px] whitespace-nowrap px-2 py-1 text-xs"
+                          title="Inspect scraped details"
+                        >
+                          <Eye size={13} />
+                          <span>Details</span>
+                        </button>
+
+                        <Link
+                          href={`/studio/${p.id}`}
+                          className="btn-secondary min-h-[30px] whitespace-nowrap px-2 py-1 text-xs"
+                          title="Open in Studio"
+                        >
+                          Studio
+                        </Link>
+
+                        <button
+                          type="button"
+                          onClick={() => handleToggleTrash(p)}
+                          className="btn-secondary min-h-[30px] shrink-0 p-1.5 text-muted hover:text-danger-fg"
+                          title={isTrashed ? "Restore" : "Move to Trash"}
+                          aria-label={isTrashed ? "Restore" : "Move to Trash"}
+                        >
+                          {isTrashed ? (
+                            <RotateCcw size={14} />
+                          ) : (
+                            <Trash2 size={14} />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Bottom Metadata Row */}
+                    <div className="flex flex-wrap items-center gap-2 pl-6 text-xs">
+                      <span className="chip border bg-bg-2 font-mono text-[11px] whitespace-nowrap">
+                        M {p.imageCounts.main} · V {p.imageCounts.variation} · D{" "}
+                        {p.imageCounts.description}
+                      </span>
+                      {renderCopyStatusBadge(p.id)}
+                      <span className="chip border bg-bg-2 text-[11px] whitespace-nowrap">
+                        Scenes: {p.edited_photos_ready ? "Ready" : "0 / 4"}
+                      </span>
+
+                      <div className="ml-auto flex items-center">
+                        {editingPriceId === p.id ? (
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={priceInput}
+                              onChange={(e) => setPriceInput(e.target.value)}
+                              className="w-20 rounded border border-line px-1.5 py-0.5 font-mono text-xs"
+                              placeholder="$0.00"
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleSavePrice(p.id)}
+                              className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
+                            >
+                              ✓
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingPriceId(null)}
+                              className="text-xs text-muted"
+                            >
+                              ✕
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPriceId(p.id);
+                              setPriceInput(p.quotation_price || "");
+                            }}
+                            className="whitespace-nowrap font-mono text-xs font-semibold text-accent-text hover:underline"
+                          >
+                            {p.quotation_price || "+ Add Price"}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Table (>= 1280px, fits inside ~968px with zero horizontal scroll) */}
+        <div className="hidden xl:block">
+          <table className="w-full table-auto border-collapse text-left text-sm">
             <thead>
               <tr className="border-b-2 border-line bg-bg-2 text-xs font-semibold text-muted">
-                <th className="w-10 p-3 text-center">
+                <th className="w-9 px-2 py-2.5 text-center">
                   <button
                     onClick={toggleSelectAll}
                     className="cursor-pointer text-ink"
@@ -451,13 +874,13 @@ export function CatalogClientView({
                     )}
                   </button>
                 </th>
-                <th className="w-16 p-3 font-mono">#ITEM</th>
-                <th className="p-3">PRODUCT / SOURCE</th>
-                <th className="w-28 p-3 font-mono">IMAGES</th>
-                <th className="w-24 p-3">COPY</th>
-                <th className="w-24 p-3">SCENES</th>
-                <th className="w-32 p-3">QUOTATION</th>
-                <th className="w-24 p-3 text-right">ACTIONS</th>
+                <th className="px-2 py-2.5 font-mono whitespace-nowrap">#ITEM</th>
+                <th className="px-2 py-2.5 min-w-0">PRODUCT / SOURCE</th>
+                <th className="px-2 py-2.5 font-mono whitespace-nowrap">IMAGES</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">COPY</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">SCENES</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">QUOTATION</th>
+                <th className="px-2 py-2.5 text-right whitespace-nowrap">ACTIONS</th>
               </tr>
             </thead>
             <tbody>
@@ -481,7 +904,7 @@ export function CatalogClientView({
                       } ${isTrashed ? "opacity-60" : ""}`}
                     >
                       {/* Checkbox */}
-                      <td className="p-3 text-center">
+                      <td className="px-2 py-2.5 text-center">
                         <button
                           onClick={() => toggleSelect(p.id)}
                           className="cursor-pointer text-ink"
@@ -495,36 +918,36 @@ export function CatalogClientView({
                       </td>
 
                       {/* Item # */}
-                      <td className="p-3 font-mono font-bold text-ink">
+                      <td className="px-2 py-2.5 font-mono font-bold text-ink whitespace-nowrap">
                         {p.itemNumberFormatted}
                       </td>
 
                       {/* Title + Thumbnail + Source */}
-                      <td className="p-3">
-                        <div className="flex items-center gap-3">
+                      <td className="px-2 py-2.5 min-w-0">
+                        <div className="flex min-w-0 items-center gap-2.5">
                           {p.thumbnailUrl ? (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
                               src={p.thumbnailUrl}
                               alt=""
-                              className="h-12 w-12 rounded-lg border border-line object-cover"
+                              className="h-10 w-10 shrink-0 rounded-lg border border-line object-cover"
                             />
                           ) : (
-                            <div className="flex h-12 w-12 items-center justify-center rounded-lg border border-line bg-bg-2 font-mono text-xs">
+                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-bg-2 font-mono text-xs">
                               IMG
                             </div>
                           )}
                           <div className="flex min-w-0 flex-col gap-0.5">
-                            <span className="truncate font-semibold text-ink max-w-sm">
+                            <span className="truncate font-semibold text-ink max-w-[200px] 2xl:max-w-[360px]">
                               {p.title || "Untitled Product"}
                             </span>
-                            <div className="flex items-center gap-2 text-xs text-muted">
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
                               {p.source_domain === "manual" ? (
-                                <span className="rounded bg-bg-2 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">
+                                <span className="whitespace-nowrap rounded bg-bg-2 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">
                                   raw upload · R2
                                 </span>
                               ) : (
-                                <span className="rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ok-fg">
+                                <span className="whitespace-nowrap rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ok-fg">
                                   aliexpress.com · CDN linked
                                 </span>
                               )}
@@ -533,7 +956,7 @@ export function CatalogClientView({
                                   href={p.source_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="flex items-center gap-0.5 hover:underline"
+                                  className="flex items-center gap-0.5 whitespace-nowrap hover:underline"
                                 >
                                   <span>link</span>
                                   <ExternalLink size={10} />
@@ -545,7 +968,7 @@ export function CatalogClientView({
                       </td>
 
                       {/* Image Counts M/V/D */}
-                      <td className="p-3 font-mono text-xs">
+                      <td className="px-2 py-2.5 font-mono text-xs whitespace-nowrap">
                         <span className="font-semibold text-ink">
                           M {p.imageCounts.main}
                         </span>{" "}
@@ -560,21 +983,19 @@ export function CatalogClientView({
                       </td>
 
                       {/* Copy Status */}
-                      <td className="p-3">
-                        <span className="chip border bg-bg-2">
-                          {p.status === "draft" ? "Draft" : p.status}
-                        </span>
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        {renderCopyStatusBadge(p.id)}
                       </td>
 
                       {/* Scene Status */}
-                      <td className="p-3">
-                        <span className="chip border bg-bg-2">
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        <span className="chip border bg-bg-2 whitespace-nowrap">
                           {p.edited_photos_ready ? "Ready" : "0 / 4"}
                         </span>
                       </td>
 
                       {/* Quotation Price */}
-                      <td className="p-3">
+                      <td className="px-2 py-2.5 whitespace-nowrap">
                         {editingPriceId === p.id ? (
                           <div className="flex items-center gap-1">
                             <input
@@ -604,7 +1025,7 @@ export function CatalogClientView({
                               setEditingPriceId(p.id);
                               setPriceInput(p.quotation_price || "");
                             }}
-                            className="font-mono text-xs font-semibold text-accent-text hover:underline"
+                            className="whitespace-nowrap font-mono text-xs font-semibold text-accent-text hover:underline"
                           >
                             {p.quotation_price || "+ Add Price"}
                           </button>
@@ -612,11 +1033,21 @@ export function CatalogClientView({
                       </td>
 
                       {/* Actions */}
-                      <td className="p-3 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
+                      <td className="px-2 py-2.5 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setDetailsProductId(p.id)}
+                            className="btn-secondary min-h-[30px] whitespace-nowrap px-2 py-1 text-xs"
+                            title="Inspect scraped details"
+                          >
+                            <Eye size={13} />
+                            <span>Details</span>
+                          </button>
+
                           <Link
                             href={`/studio/${p.id}`}
-                            className="btn-secondary min-h-[30px] px-2 py-1 text-xs"
+                            className="btn-secondary min-h-[30px] whitespace-nowrap px-2 py-1 text-xs"
                             title="Open in Studio"
                           >
                             Studio
@@ -624,7 +1055,7 @@ export function CatalogClientView({
 
                           <button
                             onClick={() => handleToggleTrash(p)}
-                            className="btn-secondary min-h-[30px] p-1.5 text-muted hover:text-danger-fg"
+                            className="btn-secondary min-h-[30px] shrink-0 p-1.5 text-muted hover:text-danger-fg"
                             title={isTrashed ? "Restore" : "Move to Trash"}
                           >
                             {isTrashed ? (
@@ -643,6 +1074,46 @@ export function CatalogClientView({
           </table>
         </div>
       </div>
+
+      {detailsProductId && (
+        <ScrapedDetailsModal
+          isOpen={Boolean(detailsProductId)}
+          onClose={() => setDetailsProductId(null)}
+          workspaceId={workspaceId}
+          productId={detailsProductId}
+          initialTitle={
+            initialProducts.find((p) => p.id === detailsProductId)?.title
+          }
+        />
+      )}
+
+      {flowModalProductId && (
+        <CopywriterFlowModal
+          isOpen={Boolean(flowModalProductId)}
+          onClose={() => setFlowModalProductId(null)}
+          workspaceId={workspaceId}
+          job={copyStatusMap[flowModalProductId]?.latestJob ?? null}
+          copywritingMode={copywritingMode}
+          onJobUpdated={(updatedJob) => {
+            setCopyStatusMap((prev) => {
+              const existing = prev[updatedJob.product_id] || {
+                latestDraft: null,
+                latestJob: null,
+              };
+              return {
+                ...prev,
+                [updatedJob.product_id]: {
+                  ...existing,
+                  latestJob: updatedJob,
+                },
+              };
+            });
+            startTransition(() => {
+              router.refresh();
+            });
+          }}
+        />
+      )}
     </div>
   );
 }

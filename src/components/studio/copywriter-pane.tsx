@@ -15,6 +15,7 @@ import {
   Download,
   Sheet,
   Send,
+  Activity,
 } from "lucide-react";
 import type {
   CopywritingResultDraftV1,
@@ -23,6 +24,7 @@ import type {
 } from "@/lib/domain/contracts";
 import { validateCopywritingDraft } from "@/lib/domain/contracts";
 import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
+import { CopywriterFlowModal } from "./copywriter-flow-modal";
 
 export interface CopywriterPaneProps {
   workspaceId: string;
@@ -59,6 +61,7 @@ export function CopywriterPane({
   const [activeJob, setActiveJob] = useState<JobRecord | null>(
     initialActiveJob || null
   );
+  const [isFlowModalOpen, setIsFlowModalOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   // Active tweak form state
@@ -125,7 +128,12 @@ export function CopywriterPane({
 
   // Poll for job updates if there is an active processing/queued job
   useEffect(() => {
-    if (!activeJob || activeJob.status === "completed" || activeJob.status === "failed") {
+    if (
+      !activeJob ||
+      activeJob.status === "completed" ||
+      activeJob.status === "failed" ||
+      activeJob.status === "cancelled"
+    ) {
       return;
     }
 
@@ -486,17 +494,54 @@ export function CopywriterPane({
           )}
         </span>
 
-        {/* Regenerate Button */}
-        <button
-          onClick={handleRegenerate}
-          disabled={isPending || activeJob?.status === "processing"}
-          className="ml-auto inline-flex items-center gap-2 h-9 px-3.5 bg-accent text-accent-on font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
-        >
-          <Sparkles size={14} />
-          {activeJob?.status === "processing"
-            ? `${activeJob.progress_stage || "Processing"}...`
-            : "Regenerate vision copy"}
-        </button>
+        {/* Right-side Header Actions */}
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setIsFlowModalOpen(true)}
+            className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 h-9 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg transition-all cursor-pointer"
+          >
+            <Activity size={14} />
+            <span>AI Flow</span>
+            {activeJob &&
+              (activeJob.status === "queued" ||
+                activeJob.status === "processing") && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-line bg-[#FEF3C7] text-[#92400E] px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#D97706] animate-pulse" />
+                  {activeJob.status === "queued"
+                    ? "Queued"
+                    : `${activeJob.progress_percent}%`}
+                </span>
+              )}
+            {activeJob?.status === "cancelled" && (
+              <span className="inline-flex items-center rounded-full border border-line bg-bg-2 text-muted px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                Cancelled
+              </span>
+            )}
+            {activeJob?.status === "failed" && (
+              <span className="inline-flex items-center rounded-full border border-line bg-[#FDE3E1] text-[#7F1D1D] px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                Failed
+              </span>
+            )}
+            {activeJob?.status === "completed" && (
+              <span className="inline-flex items-center rounded-full border border-line bg-[#DDF1E4] text-[#14532D] px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                Done
+              </span>
+            )}
+          </button>
+
+          {/* Regenerate Button */}
+          <button
+            onClick={handleRegenerate}
+            disabled={isPending || activeJob?.status === "processing"}
+            className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 h-9 px-3.5 bg-accent text-accent-on font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+          >
+            <Sparkles size={14} />
+            {activeJob?.status === "processing"
+              ? `${activeJob.progress_stage || "Processing"}...`
+              : "Regenerate vision copy"}
+          </button>
+        </div>
       </div>
 
       {/* CLI Queue / Direct API Status Banner */}
@@ -841,17 +886,17 @@ export function CopywriterPane({
               filteredEvidence.map((e, idx) => (
                 <div
                   key={idx}
-                  className="grid grid-cols-[1fr_auto] gap-2 p-2.5 text-xs bg-card hover:bg-bg-2 transition-colors"
+                  className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 p-2.5 text-xs bg-card hover:bg-bg-2 transition-colors"
                 >
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-display font-medium text-ink">
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="font-display font-medium text-ink break-words">
                       {e.claim || e.excerpt || JSON.stringify(e.value)}
                     </span>
                     <span className="font-mono text-[10px] text-muted">
                       Field: {e.field} · Kind: {e.kind}
                     </span>
                   </div>
-                  <span className="self-start font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border border-line bg-bg-2">
+                  <span className="self-start whitespace-nowrap font-mono text-[10px] font-bold px-1.5 py-0.5 rounded border border-line bg-bg-2">
                     {e.source_path || "evidence"}
                   </span>
                 </div>
@@ -882,7 +927,7 @@ export function CopywriterPane({
           type="button"
           onClick={handleApproveDraft}
           disabled={!currentDraft || isPending}
-          className="inline-flex items-center gap-2 h-10 px-4 bg-accent text-accent-on font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+          className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 h-10 px-4 bg-accent text-accent-on font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
         >
           <Check size={16} className="stroke-[3]" />
           Approve v{currentDraft?.version || 1}
@@ -892,7 +937,7 @@ export function CopywriterPane({
           type="button"
           onClick={handleSyncGoogleSheets}
           disabled={isPending || isSyncing}
-          className="inline-flex items-center gap-2 h-10 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
+          className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 h-10 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
           title="Sync listing to Google Sheets"
         >
           <Sheet size={14} />
@@ -902,13 +947,38 @@ export function CopywriterPane({
         <button
           type="button"
           onClick={handleDownloadPack}
-          className="inline-flex items-center gap-2 h-10 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
+          className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 h-10 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
           title="Download sanitized listing pack (.zip)"
         >
           <Download size={14} />
           Pack (.zip)
         </button>
       </div>
+
+      <CopywriterFlowModal
+        isOpen={isFlowModalOpen}
+        onClose={() => setIsFlowModalOpen(false)}
+        workspaceId={workspaceId}
+        job={activeJob}
+        copywritingMode={copywritingMode}
+        telemetry={{
+          imageCount: currentDraft?.inspected_images?.length ?? 0,
+          printedFactsCount: rawEvidence.filter(
+            (e) => e.kind === "printed_image_fact"
+          ).length,
+          conflictsCount:
+            currentDraft?.conflicts?.length ??
+            rawEvidence.filter((e) => e.kind === "conflict").length,
+          titleLength: title.length,
+          tagsCount: tags.length,
+        }}
+        onJobUpdated={(updatedJob) => {
+          setActiveJob(updatedJob);
+          if (updatedJob.status === "cancelled") {
+            showToast("Copywriting job cancelled.");
+          }
+        }}
+      />
     </section>
   );
 }

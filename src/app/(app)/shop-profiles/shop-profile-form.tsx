@@ -35,12 +35,24 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
           <input id="tagline" name="tagline" defaultValue={shop.tagline} className="input" />
         </div>
         <div className="md:col-span-2">
+          <label htmlFor="brand_profile" className="label">Brand profile &amp; target buyer</label>
+          <textarea id="brand_profile" name="brand_profile" rows={3} defaultValue={shop.brand_profile} className="input py-2" placeholder="Who this shop serves, positioning, and key buyer priorities (e.g., everyday commuters, thoughtful gift shoppers)." />
+        </div>
+        <div className="md:col-span-2">
           <label htmlFor="voice" className="label">Brand voice</label>
           <textarea id="voice" name="voice" rows={3} defaultValue={shop.voice} className="input py-2" placeholder="Talk like a friend who checked the product in hand. Short sentences. No hype words." />
         </div>
         <div>
           <label htmlFor="description_structure" className="label">Description structure</label>
           <textarea id="description_structure" name="description_structure" rows={4} defaultValue={shop.description_structure} className="input py-2" placeholder={"One-line hook from visual facts\nVerified spec bullets\nFit and compatibility\nPolicy footer"} />
+        </div>
+        <div>
+          <label htmlFor="formatting_rules" className="label">Formatting &amp; bullet rules</label>
+          <textarea id="formatting_rules" name="formatting_rules" rows={4} defaultValue={shop.formatting_rules} className="input py-2" placeholder={"Short paragraphs (2-3 lines max)\nPlain hyphen (-) spec bullets\nNo ALL-CAPS or excessive emoji"} />
+        </div>
+        <div>
+          <label htmlFor="seo_rules" className="label">SEO title, tags &amp; category rules</label>
+          <textarea id="seo_rules" name="seo_rules" rows={4} defaultValue={shop.seo_rules} className="input py-2" placeholder={"Front-load buyer search terms in title\nUse 13 multi-word long-tail tags\nPick the most specific Etsy category"} />
         </div>
         <div>
           <label htmlFor="banned_language" className="label">Banned language (one phrase per line)</label>
@@ -67,6 +79,37 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
           <label htmlFor="google_sheets_webhook_url" className="label">Google Sheets webhook URL</label>
           <input id="google_sheets_webhook_url" name="google_sheets_webhook_url" type="url" defaultValue={shop.google_sheets_webhook_url} placeholder="https://script.google.com/macros/s/…/exec" className="input" />
         </div>
+
+        <details className="group md:col-span-2 rounded-control border bg-bg-2 shadow-hard-sm">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-bold select-none [&::-webkit-details-marker]:hidden">
+            <span className="flex items-center gap-2">
+              <span aria-hidden="true" className="inline-block font-mono text-xs transition-transform group-open:rotate-90">▸</span>
+              Enforced Etsy &amp; Evidence Rules
+            </span>
+            <span className="chip shrink-0 border bg-card text-ink">AUTO-VALIDATED</span>
+          </summary>
+          <div className="border-t px-4 py-3 text-sm text-muted">
+            <p className="mb-2">Enforced automatically on every generated draft before saving:</p>
+            <ul className="grid gap-1.5 sm:grid-cols-2">
+              <li className="flex items-start gap-2">
+                <span aria-hidden="true" className="font-mono text-xs font-bold text-ink">•</span>
+                <span><strong className="text-ink">Title &le; 140 chars</strong> (required Etsy limit)</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span aria-hidden="true" className="font-mono text-xs font-bold text-ink">•</span>
+                <span><strong className="text-ink">1–13 unique tags &le; 20 chars</strong> each (case-insensitive)</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span aria-hidden="true" className="font-mono text-xs font-bold text-ink">•</span>
+                <span><strong className="text-ink">Evidence-only claims</strong> grounded in photos or confirmed specs</span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span aria-hidden="true" className="font-mono text-xs font-bold text-ink">•</span>
+                <span><strong className="text-ink">Zero supplier-leakage phrases</strong> or internal metadata</span>
+              </li>
+            </ul>
+          </div>
+        </details>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-bg-2 px-6 py-4">

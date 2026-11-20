@@ -270,13 +270,13 @@ export function SceneStudioPane({
       {/* Visual Asset Tabs */}
       <div
         role="tablist"
-        className="flex items-center self-start overflow-hidden rounded-control border bg-card shadow-hard-sm"
+        className="flex max-w-full items-center self-start overflow-x-auto rounded-control border bg-card shadow-hard-sm"
       >
         <button
           role="tab"
           aria-selected={activeTab === "studio"}
           onClick={() => setActiveTab("studio")}
-          className={`flex h-10 items-center gap-2 px-3.5 text-sm font-bold ${
+          className={`flex h-10 shrink-0 whitespace-nowrap items-center gap-2 px-3.5 text-sm font-bold ${
             activeTab === "studio"
               ? "bg-ink text-bg"
               : "text-ink hover:bg-bg-2"
@@ -289,7 +289,7 @@ export function SceneStudioPane({
           role="tab"
           aria-selected={activeTab === "photos"}
           onClick={() => setActiveTab("photos")}
-          className={`flex h-10 items-center gap-2 border-l px-3.5 text-sm font-semibold ${
+          className={`flex h-10 shrink-0 whitespace-nowrap items-center gap-2 border-l px-3.5 text-sm font-semibold ${
             activeTab === "photos"
               ? "bg-ink text-bg"
               : "text-ink hover:bg-bg-2"
@@ -305,7 +305,7 @@ export function SceneStudioPane({
           role="tab"
           aria-selected={activeTab === "sheet"}
           onClick={() => setActiveTab("sheet")}
-          className={`flex h-10 items-center gap-2 border-l px-3.5 text-sm font-semibold ${
+          className={`flex h-10 shrink-0 whitespace-nowrap items-center gap-2 border-l px-3.5 text-sm font-semibold ${
             activeTab === "sheet"
               ? "bg-ink text-bg"
               : "text-ink hover:bg-bg-2"
@@ -373,19 +373,19 @@ export function SceneStudioPane({
 
             {/* Step 2: Provider & Strict Lock Bar */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border bg-bg-2 p-3">
-              <div className="flex flex-wrap items-center gap-3">
+              <div className="flex min-w-0 flex-wrap items-center gap-3">
                 <span className="text-sm font-bold text-ink">2. Provider</span>
                 <div
                   role="radiogroup"
                   aria-label="Image provider"
-                  className="inline-flex overflow-hidden rounded-control border bg-card shadow-hard-sm"
+                  className="inline-flex max-w-full overflow-x-auto rounded-control border bg-card shadow-hard-sm"
                 >
                   <button
                     type="button"
                     role="radio"
                     aria-checked={provider === "openai-gpt-image"}
                     onClick={() => setProvider("openai-gpt-image")}
-                    className={`flex h-9 items-center gap-2 px-3 text-xs font-bold transition-colors ${
+                    className={`flex h-9 shrink-0 whitespace-nowrap items-center gap-2 px-3 text-xs font-bold transition-colors ${
                       provider === "openai-gpt-image"
                         ? "bg-ink text-bg"
                         : "text-ink hover:bg-bg-2"
@@ -401,7 +401,7 @@ export function SceneStudioPane({
                     role="radio"
                     aria-checked={provider === "google-nanobanana"}
                     onClick={() => setProvider("google-nanobanana")}
-                    className={`flex h-9 items-center border-l px-3 text-xs font-bold transition-colors ${
+                    className={`flex h-9 shrink-0 whitespace-nowrap items-center border-l px-3 text-xs font-bold transition-colors ${
                       provider === "google-nanobanana"
                         ? "bg-ink text-bg"
                         : "text-ink hover:bg-bg-2"
@@ -615,7 +615,7 @@ export function SceneStudioPane({
                         type="button"
                         onClick={() => handleToggleApproval(v)}
                         disabled={actionLoadingId === v.id}
-                        className={`flex flex-1 items-center justify-center gap-1.5 py-2.5 text-xs font-bold transition-colors ${
+                        className={`flex flex-1 whitespace-nowrap items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-bold transition-colors ${
                           v.approved
                             ? "bg-accent text-accent-on"
                             : "bg-card text-ink hover:bg-bg-2"
@@ -629,7 +629,7 @@ export function SceneStudioPane({
                         type="button"
                         aria-label="Compare side by side with original reference"
                         onClick={() => setCompareVariant(v)}
-                        className="flex items-center justify-center gap-1 px-3 py-2.5 text-xs font-semibold text-ink hover:bg-bg-2"
+                        className="flex whitespace-nowrap items-center justify-center gap-1 px-3 py-2.5 text-xs font-semibold text-ink hover:bg-bg-2"
                       >
                         <Columns size={14} />
                         Compare

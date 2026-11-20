@@ -1,7 +1,8 @@
 import { requireAppSession } from "@/lib/app-session";
-import { isBillingEnabled } from "@/lib/feature-flags";
+import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
+import type { JobRecord } from "@/services/copywriting-service";
 import { listSourceProducts } from "@/services/ingest-service";
-import { CatalogClientView } from "./catalog-client";
+import { CatalogClientView, type ProductCopyStatus } from "./catalog-client";
 
 export const dynamic = "force-dynamic";
 
@@ -53,6 +54,58 @@ export default async function CatalogPage({
     }
   });
 
+  const productIds = products.map((p) => p.id);
+  const copyStatusMap: Record<string, ProductCopyStatus> = {};
+
+  if (productIds.length > 0) {
+    const [{ data: drafts }, { data: jobs }] = await Promise.all([
+      db
+        .from("listing_drafts")
+        .select("product_id, version, review_status")
+        .eq("workspace_id", workspace.id)
+        .in("product_id", productIds)
+        .order("version", { ascending: false }),
+      db
+        .from("jobs")
+        .select(
+          "id, workspace_id, product_id, kind, status, instruction, target_fields, parent_draft_id, progress_stage, progress_percent, progress_message, error, started_at, finished_at, created_at, updated_at"
+        )
+        .eq("workspace_id", workspace.id)
+        .in("product_id", productIds)
+        .in("kind", ["copywriting.create", "copywriting.tweak"])
+        .order("created_at", { ascending: false }),
+    ]);
+
+    const latestDraftByProduct = new Map<
+      string,
+      { version: number; review_status: string }
+    >();
+    for (const draft of drafts || []) {
+      if (!latestDraftByProduct.has(draft.product_id)) {
+        latestDraftByProduct.set(draft.product_id, {
+          version: draft.version,
+          review_status: draft.review_status,
+        });
+      }
+    }
+
+    const latestJobByProduct = new Map<string, JobRecord>();
+    for (const job of jobs || []) {
+      if (!latestJobByProduct.has(job.product_id)) {
+        latestJobByProduct.set(job.product_id, job as JobRecord);
+      }
+    }
+
+    for (const pid of productIds) {
+      copyStatusMap[pid] = {
+        latestDraft: latestDraftByProduct.get(pid) ?? null,
+        latestJob: latestJobByProduct.get(pid) ?? null,
+      };
+    }
+  }
+
+  const aiCapabilities = getAiCapabilities();
+
   return (
     <CatalogClientView
       workspaceId={workspace.id}
@@ -63,6 +116,11 @@ export default async function CatalogPage({
       currentStatus={currentStatus}
       initialSearch={initialSearch}
       billingEnabled={isBillingEnabled()}
+      scenesEnabled={aiCapabilities.scenesEnabled}
+      copywritingMode={
+        (workspace.copywriting_mode as "cli_queue" | "direct_api") || "cli_queue"
+      }
+      copyStatusMap={copyStatusMap}
     />
   );
 }

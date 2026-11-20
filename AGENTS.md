@@ -1,5 +1,9 @@
 # Agent Instructions
 
+## Project Memory
+
+Read [`MEMORY.md`](./MEMORY.md) at the start of a new session for current branch/worktree state, feature flags, local dev commands, and deploy checklist.
+
 ## Agent skills
 
 ### Issue tracker

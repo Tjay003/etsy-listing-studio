@@ -4,6 +4,7 @@ import { ensureWorkspace } from "@/services/workspace-service";
 import { listShopProfiles } from "@/services/shop-profile-service";
 import { ingestAliExpressProduct } from "@/services/ingest-service";
 import { POST as enqueueJobRoute, GET as listJobsRoute } from "@/app/api/workspaces/[workspaceId]/jobs/route";
+import { POST as cancelJobRoute } from "@/app/api/workspaces/[workspaceId]/jobs/[jobId]/cancel/route";
 import { GET as getProductDraftsRoute } from "@/app/api/workspaces/[workspaceId]/products/[productId]/drafts/route";
 import { POST as approveDraftRoute } from "@/app/api/workspaces/[workspaceId]/products/[productId]/drafts/[draftId]/approve/route";
 import { completeJob } from "@/services/copywriting-service";
@@ -130,5 +131,40 @@ describe("Copywriting API routes", () => {
     const approveData = await approveRes.json();
     expect(approveData.ok).toBe(true);
     expect(approveData.draft.review_status).toBe("approved");
+
+    // 6. Enqueue and cancel a job via POST /jobs/[jobId]/cancel
+    const cancelEnqueueReq = new Request(
+      `http://localhost:3000/api/workspaces/${workspaceId}/jobs`,
+      {
+        method: "POST",
+        headers: authHeaders,
+        body: JSON.stringify({
+          productId: ingest.product.id,
+          kind: "copywriting.create",
+          instruction: "Job to cancel",
+        }),
+      }
+    );
+    const cancelEnqueueRes = await enqueueJobRoute(cancelEnqueueReq, {
+      params: { workspaceId },
+    });
+    expect(cancelEnqueueRes.status).toBe(200);
+    const cancelEnqueueData = await cancelEnqueueRes.json();
+
+    const cancelReq = new Request(
+      `http://localhost:3000/api/workspaces/${workspaceId}/jobs/${cancelEnqueueData.job.id}/cancel`,
+      {
+        method: "POST",
+        headers: authHeaders,
+      }
+    );
+    const cancelRes = await cancelJobRoute(cancelReq, {
+      params: { workspaceId, jobId: cancelEnqueueData.job.id },
+    });
+    expect(cancelRes.status).toBe(200);
+    const cancelData = await cancelRes.json();
+    expect(cancelData.ok).toBe(true);
+    expect(cancelData.job.status).toBe("cancelled");
+    expect(cancelData.job.finished_at).toBeTruthy();
   });
 });

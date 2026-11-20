@@ -33,9 +33,11 @@ function readProfile(formData: FormData) {
   return {
     shop_name: text("shop_name"),
     tagline: text("tagline"),
-    voice: text("voice"),
     brand_profile: text("brand_profile"),
+    voice: text("voice"),
     description_structure: text("description_structure"),
+    formatting_rules: text("formatting_rules"),
+    seo_rules: text("seo_rules"),
     banned_language: text("banned_language"),
     policy_footer: text("policy_footer"),
     require_policy_footer: formData.get("require_policy_footer") === "on",

@@ -222,7 +222,26 @@ export default async function CreditsPage() {
             <h2 className="text-lg">Usage ledger</h2>
             <span className="mono-head">Immutable · newest first</span>
           </div>
-          <div className="overflow-x-auto">
+          {/* Mobile Compact List (< sm) */}
+          <div className="divide-y divide-hair sm:hidden">
+            {ledger.map((e) => (
+              <div key={e.id} className="flex items-start justify-between gap-3 p-4">
+                <div className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold">{actionLabel(e)}</span>
+                  <span className="mt-0.5 block font-mono text-[11px] text-muted">
+                    {when.format(new Date(e.created_at))} ·{" "}
+                    {e.operator_id === user.id ? user.email.split("@")[0] : e.operator_id ? "teammate" : "system"}
+                    {e.provider ? ` · ${e.provider}` : ""}
+                  </span>
+                </div>
+                <span className={`shrink-0 font-mono text-sm font-semibold ${e.credits_delta > 0 ? "text-ok-fg" : ""}`}>
+                  {formatDelta(e.credits_delta)}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden sm:block overflow-x-auto">
             <table className="w-full text-left text-sm">
               <thead className="bg-bg-2">
                 <tr className="mono-head">

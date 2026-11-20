@@ -57,9 +57,9 @@ export default async function ShopProfilesPage() {
           <div className="rounded-card border border-dashed p-4"><NewShopForm /></div>
 
           <section className="card p-4" aria-label="Copywriting engine">
-            <div className="mb-3 flex items-center justify-between">
+            <div className="mb-3 flex items-center justify-between gap-2">
               <h2 className="text-base">Copywriting engine</h2>
-              <span className="chip border">WORKSPACE</span>
+              <span className="chip shrink-0 whitespace-nowrap border">WORKSPACE</span>
             </div>
             <div className="space-y-2">
               {modes.map((m) => {
@@ -76,7 +76,7 @@ export default async function ShopProfilesPage() {
                       <span className="flex items-center justify-between gap-2 text-sm font-bold">
                         <span>{m.title}</span>
                         {m.disabled && (
-                          <span className="chip border bg-warn-bg text-warn-fg text-[10px]">NO API KEY</span>
+                          <span className="chip shrink-0 whitespace-nowrap border bg-warn-bg text-warn-fg text-[10px]">NO API KEY</span>
                         )}
                       </span>
                       <span className="text-sm text-muted">{m.body}</span>

@@ -301,7 +301,7 @@ export function SheetsClientView({
           type="button"
           onClick={handleSyncPending}
           disabled={syncingAll || shopProducts.length === 0}
-          className="inline-flex items-center gap-2 h-11 px-5 bg-accent text-accent-on font-display text-sm font-bold rounded-control border-2 border-line shadow-hard-md hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+          className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap h-11 px-5 bg-accent text-accent-on font-display text-sm font-bold rounded-control border-2 border-line shadow-hard-md hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
         >
           <RotateCcw size={16} className={syncingAll ? "animate-spin" : ""} />
           {syncingAll
@@ -359,7 +359,7 @@ export function SheetsClientView({
                     </span>
                   </div>
                   <span
-                    className={`font-mono text-[11px] font-bold px-2.5 py-1 rounded-full border border-line ${
+                    className={`shrink-0 whitespace-nowrap font-mono text-[11px] font-bold px-2.5 py-1 rounded-full border border-line ${
                       hasUrl
                         ? "bg-[#DDF1E4] text-[#14532D]"
                         : "bg-[#FBEFC9] text-[#713F12]"
@@ -378,11 +378,11 @@ export function SheetsClientView({
           aria-label="Connect sheet wizard"
           className="rounded-card border-2 border-line bg-card p-5 shadow-hard-sm flex flex-col gap-3.5"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <h2 className="font-display text-lg font-bold text-ink truncate">
               Connect {activeShop.shop_name} sheet
             </h2>
-            <span className="font-mono text-xs font-bold text-muted">
+            <span className="shrink-0 whitespace-nowrap font-mono text-xs font-bold text-muted">
               {activeShop.google_sheets_webhook_url ? "READY" : "STEP 3 OF 4"}
             </span>
           </div>
@@ -399,7 +399,7 @@ export function SheetsClientView({
               <button
                 type="button"
                 onClick={() => setIsModalOpen(true)}
-                className="h-6 px-2 rounded border border-line bg-bg-2 hover:bg-card font-display text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                className="h-6 shrink-0 whitespace-nowrap px-2 rounded border border-line bg-bg-2 hover:bg-card font-display text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
               >
                 <Code2 size={12} /> View Code
               </button>
@@ -443,7 +443,7 @@ export function SheetsClientView({
           </div>
 
           {/* Step 4 Test Connection Button */}
-          <div className="flex items-center justify-between pt-1 border-t border-line/30">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line/30">
             <span className="font-mono text-[11px] text-muted">
               Step 4: Verify live connection
             </span>
@@ -451,7 +451,7 @@ export function SheetsClientView({
               type="button"
               onClick={handleTestWebhook}
               disabled={testingWebhook}
-              className="h-7 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border border-line hover:bg-bg-2 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shadow-hard-xs"
+              className="h-7 shrink-0 whitespace-nowrap px-3 bg-card text-ink font-display text-xs font-bold rounded-control border border-line hover:bg-bg-2 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shadow-hard-xs"
             >
               <RotateCcw size={12} className={testingWebhook ? "animate-spin" : ""} />
               {testingWebhook ? "Testing..." : "Test connection"}
@@ -519,8 +519,8 @@ export function SheetsClientView({
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-[#14532D]">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-[#14532D] whitespace-nowrap">
               <span className="w-2 h-2 rounded-full bg-[#22A05A]" />
               {pendingRows.length === 0 ? "All rows up to date" : `${pendingRows.length} pending sync`}
             </span>
@@ -528,15 +528,159 @@ export function SheetsClientView({
               href="https://docs.google.com/spreadsheets"
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-control border-2 border-line bg-card text-xs font-bold text-ink hover:bg-bg-2 shadow-hard-xs"
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 h-8 px-2.5 rounded-control border-2 border-line bg-card text-xs font-bold text-ink hover:bg-bg-2 shadow-hard-xs"
             >
               Open Google Sheets <ExternalLink size={12} />
             </a>
           </div>
         </div>
 
-        {/* Scrollable Table */}
-        <div className="overflow-x-auto">
+        {/* Compact Card View (< 2xl, avoids 1550px horizontal scroll) */}
+        <div className="divide-y divide-hair 2xl:hidden">
+          {shopProducts.length === 0 ? (
+            <div className="p-8 text-center text-muted font-display text-sm">
+              No products in this shop profile yet. Import products from Catalog &amp; Ingest to start.
+            </div>
+          ) : (
+            shopProducts.map((p, idx) => {
+              const itemNumFormatted = formatItemNumber(p.item_number);
+              const isSyncingThis = syncingId === p.id;
+              const photosReady = Boolean(
+                p.edited_photos_ready || (p.approvedScenesCount || 0) > 0
+              );
+              const statusLabel =
+                p.status === "published"
+                  ? "Published"
+                  : p.draft?.review_status === "approved" || p.status === "approved"
+                  ? "Approved"
+                  : "Draft";
+
+              return (
+                <div
+                  key={p.id}
+                  className={`flex flex-col gap-3 p-3.5 sm:p-4 ${
+                    idx % 2 === 0 ? "bg-card" : "bg-bg/40"
+                  }`}
+                >
+                  {/* Top Row: ID + Title + Status + Actions */}
+                  <div className="flex flex-wrap items-start justify-between gap-2.5">
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Link
+                          href={`/studio/${p.id}`}
+                          className="font-mono text-xs font-bold text-accent hover:underline"
+                          title="Open in Studio"
+                        >
+                          {itemNumFormatted}
+                        </Link>
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold font-mono ${
+                            statusLabel === "Published"
+                              ? "bg-[#DDF1E4] text-[#14532D] border-line"
+                              : statusLabel === "Approved"
+                              ? "bg-[#E0E8FD] text-[#1E3A8A] border-line"
+                              : "bg-[#FBEFC9] text-[#713F12] border-line"
+                          }`}
+                        >
+                          {statusLabel}
+                        </span>
+                        <span className="inline-flex items-center gap-1 rounded border border-hair bg-bg-2 px-1.5 py-0.5 font-mono text-[10px] text-ink">
+                          {photosReady ? "Photos Ready" : "Photos Pending"}
+                        </span>
+                      </div>
+                      <span className="line-clamp-2 text-sm font-semibold text-ink">
+                        {p.draft?.title || p.title}
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => handleSyncSingle(p.id)}
+                        disabled={isSyncingThis}
+                        className="h-8 px-2.5 bg-card text-ink rounded border border-line font-display text-xs font-bold hover:bg-bg-2 shadow-hard-xs disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
+                        title="Sync this row to Google Sheets"
+                      >
+                        <SheetIcon size={13} />
+                        {isSyncingThis ? "Syncing..." : "Sync"}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleDownloadSinglePack(p.id, p.item_number, p.source_key)
+                        }
+                        className="h-8 px-2.5 bg-card text-ink rounded border border-line font-display text-xs font-bold hover:bg-bg-2 shadow-hard-xs cursor-pointer inline-flex items-center gap-1"
+                        title="Download listing pack (.zip)"
+                      >
+                        <Download size={13} />
+                        ZIP
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Metadata Grid */}
+                  <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3 lg:grid-cols-5">
+                    <div className="min-w-0">
+                      <span className="block font-mono text-[10px] text-muted">CATEGORY</span>
+                      <span className="block truncate text-ink" title={p.draft?.category || ""}>
+                        {p.draft?.category || "—"}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block font-mono text-[10px] text-muted">SUPPLIER / QUOTE</span>
+                      <span className="block font-mono text-ink">
+                        {p.supplier_price ? `$${p.supplier_price.replace(/^\$/, "")}` : "—"} /{" "}
+                        <strong className="font-bold">
+                          {p.quotation_price ? `$${p.quotation_price.replace(/^\$/, "")}` : "—"}
+                        </strong>
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block font-mono text-[10px] text-muted">FOLDER / SLUG</span>
+                      <span className="block truncate font-mono text-[11px] text-muted">
+                        {p.source_key || itemNumFormatted}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block font-mono text-[10px] text-muted">LAST SYNCED</span>
+                      <span className="block font-mono text-[11px] text-muted">
+                        {p.last_synced_at ? (
+                          new Date(p.last_synced_at).toLocaleDateString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })
+                        ) : (
+                          <span className="text-[#B23E05] font-bold">Pending</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <span className="block font-mono text-[10px] text-muted">SOURCE</span>
+                      {p.source_url ? (
+                        <a
+                          href={p.source_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="text-accent hover:underline inline-flex items-center gap-1 font-mono text-[11px]"
+                        >
+                          aliexpress… <ExternalLink size={10} />
+                        </a>
+                      ) : (
+                        <span className="text-muted">—</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Scrollable 13-Column Table (2xl+) */}
+        <div className="hidden 2xl:block overflow-x-auto">
           <table className="border-collapse w-full min-w-[1550px] text-xs">
             <thead>
               <tr className="bg-bg-2 border-b-2 border-line font-mono text-[11px] text-muted text-left">

@@ -22,7 +22,7 @@ export default function ExtensionStatusDot() {
 
   return (
     <div
-      className="hidden sm:inline-flex items-center gap-2 h-9 px-3 rounded-control border-2 border-line bg-card font-mono text-xs font-semibold text-ink shadow-hard-xs"
+      className="hidden sm:inline-flex items-center gap-2 h-9 px-3 rounded-control border-2 border-line bg-card font-mono text-xs font-semibold text-ink shadow-hard-xs whitespace-nowrap shrink-0"
       title="Manifest V3 Chrome Extension connected for bulk harvest & in-page 1-click pill"
       data-testid="extension-status"
     >

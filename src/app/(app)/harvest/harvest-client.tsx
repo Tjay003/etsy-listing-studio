@@ -171,8 +171,8 @@ export function HarvestClientView({
   return (
     <div className="flex flex-col gap-6">
       {/* Page Title */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="min-w-0">
           <h1 className="font-display text-3xl font-bold tracking-tight">
             Add Products
           </h1>
@@ -181,7 +181,7 @@ export function HarvestClientView({
             photos directly to Cloudflare R2
           </p>
         </div>
-        <Link href="/catalog" className="btn-secondary flex items-center gap-1.5">
+        <Link href="/catalog" className="btn-secondary flex shrink-0 items-center gap-1.5 whitespace-nowrap">
           <span>Back to Catalog</span>
           <ArrowRight size={14} />
         </Link>
@@ -272,14 +272,14 @@ export function HarvestClientView({
 
         {/* Right Card: Live Queue Display */}
         <section className="card flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between border-b-2 border-line p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-line p-4">
             <div className="flex items-center gap-2">
               <h2 className="font-display text-lg font-bold">Live queue</h2>
-              <span className="font-mono text-xs text-muted">
+              <span className="font-mono text-xs text-muted whitespace-nowrap">
                 {doneCount} of {queueItems.length}
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() =>
                   sendQueueCommand(
@@ -289,7 +289,7 @@ export function HarvestClientView({
                   )
                 }
                 disabled={queueItems.length === 0}
-                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 disabled:opacity-50"
+                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 {queueRunning ? <Pause size={14} /> : <Play size={14} />}
                 <span>{queueRunning ? "Pause" : "Resume"}</span>
@@ -297,7 +297,7 @@ export function HarvestClientView({
               <button
                 onClick={() => sendQueueCommand(STUDIO_QUEUE_MESSAGE_TYPES.retry)}
                 disabled={failedCount === 0}
-                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 disabled:opacity-50"
+                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 <RotateCcw size={14} />
                 <span>Retry failed</span>
@@ -305,7 +305,7 @@ export function HarvestClientView({
               <button
                 onClick={() => sendQueueCommand(STUDIO_QUEUE_MESSAGE_TYPES.clear)}
                 disabled={queueItems.length === 0}
-                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 disabled:opacity-50"
+                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
               >
                 <Trash2 size={14} />
                 <span>Clear</span>
@@ -383,7 +383,7 @@ export function HarvestClientView({
                     <span className="text-xs text-muted">{q.note}</span>
                   </div>
                   <span
-                    className={`font-mono text-xs font-bold ${
+                    className={`shrink-0 whitespace-nowrap font-mono text-xs font-bold ${
                       isFailed
                         ? "text-danger-fg underline cursor-pointer"
                         : isRunning

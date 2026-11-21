@@ -1,11 +1,17 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildProviderInvocation,
   generateDraftViaCli,
   parseArgs,
   parseCliDraft,
   selectProviders,
   type CommandExecutor,
 } from "@/cli/worker";
+import {
+  formatProgressMessage,
+  formatStreamJsonEvent,
+  parseProgressMessage,
+} from "@/lib/copywriting/cli-logs";
 
 const goodDraft = {
   listing: {
@@ -42,6 +48,92 @@ describe("parseCliDraft", () => {
   it("throws on garbage and on CLI errors", () => {
     expect(() => parseCliDraft("no json here")).toThrow();
     expect(() => parseCliDraft(JSON.stringify({ is_error: true, result: "boom" }))).toThrow(/boom/);
+  });
+  it("parses NDJSON stream-json output with tool events before final result", () => {
+    const ndjson = [
+      JSON.stringify({ type: "system", subtype: "init", model: "claude-3-7" }),
+      JSON.stringify({
+        type: "assistant",
+        message: { content: [{ type: "tool_use", name: "Read", input: { file_path: "/tmp/prompt.md" } }] },
+      }),
+      JSON.stringify({ type: "user", message: { content: [{ type: "tool_result", content: "base64..." }] } }),
+      JSON.stringify({ type: "result", result: "```json\n" + JSON.stringify(goodDraft) + "\n```" }),
+    ].join("\n");
+    expect(parseCliDraft(ndjson).listing.title).toBe(goodDraft.listing.title);
+  });
+  it("parses NDJSON stream-json error result", () => {
+    const ndjson = [
+      JSON.stringify({ type: "system", subtype: "init" }),
+      JSON.stringify({ type: "result", is_error: true, result: "stream boom" }),
+    ].join("\n");
+    expect(() => parseCliDraft(ndjson)).toThrow(/stream boom/);
+  });
+});
+
+describe("buildProviderInvocation", () => {
+  it("uses stream-json for agy and claude (with --verbose)", () => {
+    const agy = buildProviderInvocation("agy", "go", ["/tmp/dir"]);
+    expect(agy.command).toBe("agy");
+    expect(agy.args).toContain("--output-format");
+    expect(agy.args).toContain("stream-json");
+
+    const claude = buildProviderInvocation("claude", "go", ["/tmp/dir"]);
+    expect(claude.command).toBe("claude");
+    expect(claude.args).toContain("--output-format");
+    expect(claude.args).toContain("stream-json");
+    expect(claude.args).toContain("--verbose");
+  });
+});
+
+describe("cli-logs helpers", () => {
+  it("formats and parses progress messages with tail logs", () => {
+    expect(formatProgressMessage("Building sheet", [])).toBe("Building sheet");
+    expect(parseProgressMessage("Building sheet")).toEqual({
+      summary: "Building sheet",
+      logs: [],
+    });
+    expect(parseProgressMessage(null)).toEqual({ summary: "", logs: [] });
+
+    const lines = Array.from({ length: 20 }, (_, i) => `[00:00:${String(i).padStart(2, "0")}] Line ${i + 1}`);
+    const encoded = formatProgressMessage("Local CLI is writing the listing.", lines);
+    const parsed = parseProgressMessage(encoded);
+    expect(parsed.summary).toBe("Local CLI is writing the listing.");
+    expect(parsed.logs).toHaveLength(15);
+    expect(parsed.logs[0]).toContain("Line 6");
+    expect(parsed.logs[14]).toContain("Line 20");
+  });
+
+  it("formats stream-json events concisely and ignores noisy deltas", () => {
+    expect(
+      formatStreamJsonEvent(JSON.stringify({ type: "system", subtype: "init", model: "sonnet" }))
+    ).toBe("Session started (sonnet)");
+
+    expect(
+      formatStreamJsonEvent(
+        JSON.stringify({
+          type: "assistant",
+          message: {
+            content: [
+              { type: "tool_use", name: "Read", input: { file_path: "C:\\evidence\\contact-sheet.jpg" } },
+            ],
+          },
+        })
+      )
+    ).toBe("Tool -> Read(contact-sheet.jpg)");
+
+    expect(
+      formatStreamJsonEvent(JSON.stringify({ type: "content_block_delta", delta: { text: "partial" } }))
+    ).toBeNull();
+    expect(
+      formatStreamJsonEvent(JSON.stringify({ type: "user", message: { content: "huge base64" } }))
+    ).toBeNull();
+    expect(
+      formatStreamJsonEvent(JSON.stringify({ type: "result", is_error: false, duration_ms: 4200 }))
+    ).toBe("CLI finished (4.2s)");
+    expect(
+      formatStreamJsonEvent(JSON.stringify({ type: "result", is_error: true, result: "rate limit" }))
+    ).toBe("Error: rate limit");
+    expect(formatStreamJsonEvent("not json")).toBeNull();
   });
 });
 

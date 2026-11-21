@@ -163,63 +163,76 @@ export function ForensicsAuditModal({
             </div>
           </div>
 
-          {/* Chunk breakdown table */}
-          <div className="mt-4 overflow-hidden rounded-xl border-2 border-line">
-            <div className="grid grid-cols-[1.6fr_1fr_1fr] gap-2.5 border-b-2 border-line bg-bg-2 px-3.5 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
-              <span>CHUNK / SEGMENT</span>
-              <span>BEFORE</span>
-              <span>AFTER</span>
-            </div>
-            <div className="divide-y divide-hair">
-              {rows.map((r, i) => (
-                <div key={i} className="grid grid-cols-[1.6fr_1fr_1fr] items-center gap-2.5 px-3.5 py-2.5 text-xs">
-                  <div className="flex flex-col gap-0.5">
-                    <span className="font-semibold text-ink">{r.name}</span>
-                    <span className="font-mono text-[11px] text-muted">{r.detail}</span>
-                  </div>
-                  <div className="justify-self-start">
-                    <span className={`inline-flex items-center rounded-full border border-line px-2 py-1 font-mono text-[11px] font-semibold ${beforeBadgeStyle(r.status)}`}>
-                      {r.before}
-                    </span>
-                  </div>
-                  <div className="justify-self-start">
-                    <span className="inline-flex items-center gap-1 rounded-full border border-line bg-ok-bg px-2 py-1 font-mono text-[11px] font-semibold text-ok-fg">
-                      <Check size={11} strokeWidth={3} />
-                      {r.after}
-                    </span>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+          {/* Collapsible Chunk breakdown & raw JSON */}
+          <details className="group mt-4 overflow-hidden rounded-xl border-2 border-line bg-card">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 bg-bg-2 px-4 py-3 text-xs font-bold select-none [&::-webkit-details-marker]:hidden">
+              <span className="flex items-center gap-2">
+                <span aria-hidden="true" className="inline-block font-mono text-xs transition-transform group-open:rotate-90">▸</span>
+                Chunk breakdown &amp; raw JSON
+              </span>
+              <span className="font-mono text-[11px] text-muted">
+                {rows.length} checks
+              </span>
+            </summary>
 
-          {/* Method note */}
-          <div className="mt-3.5 rounded-[10px] border-[1.5px] border-dashed border-line bg-bg-2 p-3 font-mono text-xs leading-relaxed text-muted">
-            {audit.method || "Decoded to raw sRGB pixels, then encoded into a brand-new container with no metadata carried over. Output re-inspected before storage."}
-          </div>
+            <div className="border-t-2 border-line">
+              <div className="grid grid-cols-[1.6fr_1fr_1fr] gap-2.5 border-b-2 border-line bg-bg-2 px-3.5 py-2.5 font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-muted">
+                <span>CHUNK / SEGMENT</span>
+                <span>BEFORE</span>
+                <span>AFTER</span>
+              </div>
+              <div className="divide-y divide-hair">
+                {rows.map((r, i) => (
+                  <div key={i} className="grid grid-cols-[1.6fr_1fr_1fr] items-center gap-2.5 px-3.5 py-2.5 text-xs">
+                    <div className="flex flex-col gap-0.5">
+                      <span className="font-semibold text-ink">{r.name}</span>
+                      <span className="font-mono text-[11px] text-muted">{r.detail}</span>
+                    </div>
+                    <div className="justify-self-start">
+                      <span className={`inline-flex items-center rounded-full border border-line px-2 py-1 font-mono text-[11px] font-semibold ${beforeBadgeStyle(r.status)}`}>
+                        {r.before}
+                      </span>
+                    </div>
+                    <div className="justify-self-start">
+                      <span className="inline-flex items-center gap-1 rounded-full border border-line bg-ok-bg px-2 py-1 font-mono text-[11px] font-semibold text-ok-fg">
+                        <Check size={11} strokeWidth={3} />
+                        {r.after}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Method note & Copy JSON */}
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t-2 border-line bg-bg-2 p-3">
+                <span className="flex-1 font-mono text-xs leading-relaxed text-muted">
+                  {audit.method || "Decoded to raw sRGB pixels, then encoded into a brand-new container with no metadata carried over. Output re-inspected before storage."}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyJson}
+                  className="inline-flex h-[36px] shrink-0 items-center gap-1.5 rounded-[10px] border-2 border-line bg-card px-3 text-xs font-semibold text-ink shadow-hard-sm transition-transform active:translate-x-[1px] active:translate-y-[1px]"
+                >
+                  {copied ? (
+                    <>
+                      <Check size={14} className="text-ok-fg" />
+                      Copied!
+                    </>
+                  ) : (
+                    <>
+                      <Copy size={14} />
+                      Copy audit JSON
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </details>
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 border-t-2 border-line bg-bg-2 px-5 py-4">
-          <button
-            type="button"
-            onClick={handleCopyJson}
-            className="inline-flex h-[42px] items-center gap-1.5 rounded-[10px] border-2 border-line bg-card px-3.5 text-xs font-semibold text-ink shadow-hard-sm transition-transform active:translate-x-[1px] active:translate-y-[1px]"
-          >
-            {copied ? (
-              <>
-                <Check size={14} className="text-ok-fg" />
-                Copied!
-              </>
-            ) : (
-              <>
-                <Copy size={14} />
-                Copy audit JSON
-              </>
-            )}
-          </button>
-
-          {sanitizedDataUrl && (
+        {sanitizedDataUrl && (
+          <div className="flex items-center justify-end gap-2.5 border-t-2 border-line bg-bg-2 px-5 py-4">
             <button
               type="button"
               onClick={handleDownload}
@@ -228,8 +241,8 @@ export function ForensicsAuditModal({
               <Download size={16} />
               Download clean {audit.output_format.toUpperCase()}
             </button>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );

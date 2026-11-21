@@ -3,6 +3,7 @@ import { NotFoundError } from "./errors";
 import {
   type CopywritingResultDraftV1,
   type ImageRole,
+  type JobKind,
   type JobStatus,
   type ReviewStatus,
   validateCopywritingDraft,
@@ -17,7 +18,7 @@ export interface JobRecord {
   id: string;
   workspace_id: string;
   product_id: string;
-  kind: "copywriting.create" | "copywriting.tweak" | "scene.generate";
+  kind: JobKind;
   status: JobStatus;
   instruction: string | null;
   target_fields: string[];
@@ -179,7 +180,7 @@ export async function claimNextJob(
     .from("jobs")
     .select("*")
     .eq("status", "queued")
-    .in("kind", ["copywriting.create", "copywriting.tweak"])
+    .in("kind", ["copywriting.create", "copywriting.tweak", "scene.prompts"])
     .order("created_at", { ascending: true })
     .limit(1);
 
@@ -845,4 +846,100 @@ export async function approveDraft(
     .eq("id", draft.product_id);
 
   return updated as ListingDraftRecord;
+}
+
+export interface ResetBuiltRecordsParams {
+  productIds?: string[];
+  shopProfileId?: string;
+}
+
+export interface ResetBuiltRecordsResult {
+  resetProductCount: number;
+  deletedDrafts: number;
+  deletedJobs: number;
+  deletedScenes: number;
+}
+
+export async function resetBuiltRecords(
+  db: Db,
+  workspaceId: string,
+  params?: ResetBuiltRecordsParams
+): Promise<ResetBuiltRecordsResult> {
+  let prodQuery = db
+    .from("source_products")
+    .select("id")
+    .eq("workspace_id", workspaceId);
+
+  if (params?.productIds && params.productIds.length > 0) {
+    prodQuery = prodQuery.in("id", params.productIds);
+  } else if (params?.shopProfileId) {
+    prodQuery = prodQuery.eq("shop_profile_id", params.shopProfileId);
+  }
+
+  const { data: products, error: prodErr } = await prodQuery;
+  if (prodErr) {
+    throw new Error(`Failed to resolve target products: ${prodErr.message}`);
+  }
+
+  const targetIds = (products || []).map((p: { id: string }) => p.id);
+  if (targetIds.length === 0) {
+    return {
+      resetProductCount: 0,
+      deletedDrafts: 0,
+      deletedJobs: 0,
+      deletedScenes: 0,
+    };
+  }
+
+  const { count: deletedDrafts, error: draftsErr } = await db
+    .from("listing_drafts")
+    .delete({ count: "exact" })
+    .eq("workspace_id", workspaceId)
+    .in("product_id", targetIds);
+
+  if (draftsErr) {
+    throw new Error(`Failed to delete listing drafts: ${draftsErr.message}`);
+  }
+
+  const { count: deletedJobs, error: jobsErr } = await db
+    .from("jobs")
+    .delete({ count: "exact" })
+    .eq("workspace_id", workspaceId)
+    .in("product_id", targetIds);
+
+  if (jobsErr) {
+    throw new Error(`Failed to delete jobs: ${jobsErr.message}`);
+  }
+
+  const { count: deletedScenes, error: scenesErr } = await db
+    .from("scene_variants")
+    .delete({ count: "exact" })
+    .eq("workspace_id", workspaceId)
+    .in("product_id", targetIds);
+
+  if (scenesErr) {
+    throw new Error(`Failed to delete scene variants: ${scenesErr.message}`);
+  }
+
+  const { error: updateErr } = await db
+    .from("source_products")
+    .update({
+      edited_photos_ready: false,
+      last_synced_at: null,
+      status: "draft",
+    })
+    .eq("workspace_id", workspaceId)
+    .in("id", targetIds)
+    .is("trashed_at", null);
+
+  if (updateErr) {
+    throw new Error(`Failed to reset source products: ${updateErr.message}`);
+  }
+
+  return {
+    resetProductCount: targetIds.length,
+    deletedDrafts: deletedDrafts ?? 0,
+    deletedJobs: deletedJobs ?? 0,
+    deletedScenes: deletedScenes ?? 0,
+  };
 }

@@ -15,6 +15,7 @@ import {
   getListingDrafts,
   approveDraft,
   executeDirectApiJob,
+  resetBuiltRecords,
 } from "@/services/copywriting-service";
 import type { CopywritingResultDraftV1 } from "@/lib/domain/contracts";
 
@@ -291,5 +292,105 @@ describe("CopywritingService (Seam 1)", () => {
     const walletAfter = await getWallet(op.client, workspaceId);
     expect(walletAfter.monthly_credits_remaining).toBe(0);
     expect(walletAfter.topup_credits_balance).toBe(0);
+  });
+
+  it("resets built records (drafts, jobs, scenes) while preserving source_products and photos", async () => {
+    const op = await createOperator();
+    const { workspaceId } = await ensureWorkspace(op.client);
+    const [shop] = await listShopProfiles(op.client, workspaceId);
+
+    const ingest = await ingestAliExpressProduct(op.client, {
+      workspaceId,
+      shopProfileId: shop.id,
+      sourceUrl: "https://www.aliexpress.us/item/1005009911223344.html",
+      sourceProductId: "1005009911223344",
+      title: "Handcrafted Brass Candle Holder",
+      mainImages: ["https://ae01.alicdn.com/kf/Sbrass1.jpg"],
+    });
+    const product = ingest.product;
+
+    // Create a job & complete it to create a listing_draft
+    const job = await enqueueCopywritingJob(op.client, workspaceId, {
+      productId: product.id,
+      kind: "copywriting.create",
+    });
+    await claimNextJob(op.client, workspaceId);
+    const { draft } = await completeJob(op.client, job.id, {
+      listing: {
+        title: "Handcrafted Brass Candle Holder, Vintage Taper Stand",
+        description: "Warm vintage brass candle holder for dining tables.\n\n- Material: Solid brass",
+        tags: ["brass candle holder", "taper candle stand", "vintage home decor"],
+        category: "Home & Living > Home Decor > Candles & Holders",
+        price: null,
+      },
+      evidence: [],
+      inspected_images: [],
+      conflicts: [],
+      omitted_fields: [],
+      warnings: [],
+    });
+    await approveDraft(op.client, workspaceId, draft.id, "Approved");
+
+    // Seed a scene_variant and mark edited_photos_ready / last_synced_at
+    await adminClient().from("scene_variants").insert({
+      product_id: product.id,
+      workspace_id: workspaceId,
+      provider: "openai-gpt-image",
+      model_id: "gpt-image-1",
+      r2_key: "test/scene.png",
+      public_url: "https://example.com/scene.png",
+    });
+    await adminClient()
+      .from("source_products")
+      .update({
+        edited_photos_ready: true,
+        last_synced_at: new Date().toISOString(),
+      })
+      .eq("id", product.id);
+
+    // Reset built records
+    const result = await resetBuiltRecords(op.client, workspaceId, {
+      productIds: [product.id],
+    });
+
+    expect(result).toEqual({
+      resetProductCount: 1,
+      deletedDrafts: 1,
+      deletedJobs: 1,
+      deletedScenes: 1,
+    });
+
+    // Verify drafts, jobs, and scenes are removed
+    const draftsAfter = await getListingDrafts(op.client, workspaceId, product.id);
+    expect(draftsAfter).toHaveLength(0);
+
+    const { data: jobsAfter } = await adminClient()
+      .from("jobs")
+      .select("id")
+      .eq("product_id", product.id);
+    expect(jobsAfter).toHaveLength(0);
+
+    const { data: scenesAfter } = await adminClient()
+      .from("scene_variants")
+      .select("id")
+      .eq("product_id", product.id);
+    expect(scenesAfter).toHaveLength(0);
+
+    // Verify source_products row & product_images are preserved and reset
+    const { data: productAfter } = await adminClient()
+      .from("source_products")
+      .select("id, status, edited_photos_ready, last_synced_at")
+      .eq("id", product.id)
+      .single();
+    expect(productAfter).not.toBeNull();
+    expect(productAfter?.status).toBe("draft");
+    expect(productAfter?.edited_photos_ready).toBe(false);
+    expect(productAfter?.last_synced_at).toBeNull();
+
+    const { data: imagesAfter } = await adminClient()
+      .from("product_images")
+      .select("id")
+      .eq("product_id", product.id);
+    expect(imagesAfter).toHaveLength(1);
   });
 });

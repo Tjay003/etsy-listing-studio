@@ -4,8 +4,6 @@
 
 document.addEventListener("DOMContentLoaded", async () => {
   // Elements
-  const syncedBadge = document.getElementById("synced-badge");
-  const syncedText = document.getElementById("synced-text");
   const userInitials = document.getElementById("user-initials");
   const workspaceName = document.getElementById("workspace-name");
   const accountHint = document.getElementById("account-hint");
@@ -39,7 +37,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   const emptyQueueMsg = document.getElementById("empty-queue-msg");
 
   const linkOpenStudio = document.getElementById("link-open-studio");
-  const footerCreditCnt = document.getElementById("footer-credit-cnt");
 
   // 1. Tab Navigation
   tabBtnThis.addEventListener("click", () => {
@@ -63,9 +60,6 @@ document.addEventListener("DOMContentLoaded", async () => {
     currentSession = data.studioSession;
 
     if (currentSession && currentSession.accessToken && currentSession.workspace) {
-      syncedBadge.classList.remove("offline");
-      syncedText.textContent = "Synced";
-
       const ws = currentSession.workspace;
       workspaceName.textContent = ws.name || "My Workspace";
       accountHint.textContent = `Signed in as ${currentSession.user?.email || "Operator"}`;
@@ -92,8 +86,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         linkOpenStudio.href = `${currentSession.studioUrl}/catalog`;
       }
     } else {
-      syncedBadge.classList.add("offline");
-      syncedText.textContent = "Not Synced";
       workspaceName.textContent = "Listing Studio";
       accountHint.textContent = "Open Studio tab to sync session";
     }

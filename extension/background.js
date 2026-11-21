@@ -132,6 +132,50 @@ chrome.tabs.onRemoved.addListener((tabId) => {
   chrome.storage.session.remove(`desc_${tabId}`);
 });
 
+async function getInterceptedDescImages(tabId, tabUrl) {
+  if (!tabId) return [];
+  try {
+    const cleanRequestUrl = getCleanUrlPath(tabUrl);
+    const cacheKey = `desc_${tabId}`;
+    const result = await chrome.storage.session.get([cacheKey]);
+    const cacheData = result[cacheKey] || {};
+    if (Array.isArray(cacheData.images) && cacheData.images.length > 0) {
+      if (!cleanRequestUrl || cacheData.tabUrl === cleanRequestUrl) {
+        return cacheData.images;
+      }
+    }
+  } catch (e) {}
+  return [];
+}
+
+function sendTabMessage(tabId, message) {
+  return new Promise((resolve, reject) => {
+    chrome.tabs.sendMessage(tabId, message, (res) => {
+      if (chrome.runtime.lastError) {
+        reject(new Error(chrome.runtime.lastError.message));
+      } else if (!res || !res.success) {
+        reject(new Error(res?.error || `Failed to execute ${message.action}`));
+      } else {
+        resolve(res.data);
+      }
+    });
+  });
+}
+
+async function harvestTabProduct(tabId, tabUrl) {
+  let scrapedData = await sendTabMessage(tabId, { action: "scrapeProduct" });
+  const interceptedDescImages = await getInterceptedDescImages(tabId, tabUrl);
+
+  if (
+    (!scrapedData.description_images || scrapedData.description_images.length === 0) &&
+    interceptedDescImages.length === 0
+  ) {
+    scrapedData = await sendTabMessage(tabId, { action: "loadDescriptionImages" });
+  }
+
+  return scrapedData;
+}
+
 // ------------------------------------------
 // 2. HELPER: UPLOAD SCRAPED PRODUCT
 // ------------------------------------------
@@ -148,16 +192,7 @@ async function uploadScrapedProduct(scrapedData, tabUrl, tabId) {
   const shopProfileId = session.activeShop?.id;
 
   // Retrieve any intercepted description images from session storage
-  let interceptedDescImages = [];
-  if (tabId) {
-    try {
-      const cacheKey = `desc_${tabId}`;
-      const cacheResult = await chrome.storage.session.get([cacheKey]);
-      if (cacheResult[cacheKey]?.images) {
-        interceptedDescImages = cacheResult[cacheKey].images;
-      }
-    } catch (e) {}
-  }
+  const interceptedDescImages = await getInterceptedDescImages(tabId, tabUrl);
 
   // Merge and deduplicate images
   const mainSet = new Set(scrapedData.main_images || []);
@@ -303,17 +338,7 @@ async function processQueueItemOnce() {
     await setQueueState(queue);
 
     // Send harvest message to tab
-    const harvestResponse = await new Promise((resolve, reject) => {
-      chrome.tabs.sendMessage(tab.id, { action: "harvestFullProduct" }, (res) => {
-        if (chrome.runtime.lastError) {
-          reject(new Error(chrome.runtime.lastError.message));
-        } else if (!res || !res.success) {
-          reject(new Error(res?.error || "Failed to harvest page DOM"));
-        } else {
-          resolve(res.data);
-        }
-      });
-    });
+    const harvestResponse = await harvestTabProduct(tab.id, item.cleanUrl);
 
     item.status = "uploading";
     await setQueueState(queue);
@@ -367,18 +392,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
 
   if (request.action === "get_desc_images") {
-    const tabId = request.tabId;
-    const cleanRequestUrl = getCleanUrlPath(request.tabUrl);
-    const cacheKey = `desc_${tabId}`;
-    chrome.storage.session.get([cacheKey], (result) => {
-      const cacheData = result[cacheKey] || {};
-      if (cacheData.images && cacheData.images.length > 0) {
-        if (!cleanRequestUrl || cacheData.tabUrl === cleanRequestUrl) {
-          sendResponse({ images: cacheData.images });
-          return;
-        }
-      }
-      sendResponse({ images: [] });
+    const tabId = request.tabId ?? sender.tab?.id;
+    getInterceptedDescImages(tabId, request.tabUrl).then((images) => {
+      sendResponse({ images });
     });
     return true;
   }
@@ -392,13 +408,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
           throw new Error("No active tab found");
         }
 
-        const harvestRes = await new Promise((resolve, reject) => {
-          chrome.tabs.sendMessage(activeTab.id, { action: "harvestFullProduct" }, (res) => {
-            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
-            else if (!res || !res.success) reject(new Error(res?.error || "Harvest failed"));
-            else resolve(res.data);
-          });
-        });
+        const harvestRes = await harvestTabProduct(activeTab.id, activeTab.url);
 
         const uploadResult = await uploadScrapedProduct(harvestRes, activeTab.url, activeTab.id);
         sendResponse({ success: true, ...uploadResult });

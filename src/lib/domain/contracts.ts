@@ -1,6 +1,13 @@
+import { z } from "zod";
+
 export const STUDIO_SCHEMA_VERSION = 1 as const;
 
 export type ImageRole = "main" | "description" | "variation";
+export type JobKind =
+  | "copywriting.create"
+  | "copywriting.tweak"
+  | "scene.generate"
+  | "scene.prompts";
 export type JobStatus =
   | "queued"
   | "processing"
@@ -335,3 +342,39 @@ export function validateCopywritingDraft(
 
   return issues;
 }
+
+export const ScenePromptItemSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  prompt: z.string().min(1),
+  tileNumber: z.number().int().min(1),
+});
+
+export const ScenePromptOutputSchema = z.object({
+  flowPrompt: z.string().min(1),
+  flowTileNumber: z.number().int().min(1),
+  prompts: z.array(ScenePromptItemSchema).min(3).max(4),
+});
+
+export type ScenePromptOutput = z.infer<typeof ScenePromptOutputSchema>;
+
+export interface ScenePromptPackItem {
+  id: string;
+  label: string;
+  prompt: string;
+  tileNumber: number;
+  referenceImageId: string | null;
+}
+
+export interface ScenePromptPackPayload {
+  id: string;
+  workspace_id: string;
+  product_id: string;
+  job_id: string | null;
+  flow_prompt: string;
+  flow_reference_image_id: string | null;
+  prompts: ScenePromptPackItem[];
+  created_at: string;
+  updated_at: string;
+}
+

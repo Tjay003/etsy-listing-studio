@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import {
   Sparkles,
   Check,
@@ -14,7 +15,6 @@ import {
   Terminal,
   Download,
   Sheet,
-  Send,
   Activity,
 } from "lucide-react";
 import type {
@@ -24,6 +24,7 @@ import type {
 } from "@/lib/domain/contracts";
 import { validateCopywritingDraft } from "@/lib/domain/contracts";
 import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
+import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
 
 export interface CopywriterPaneProps {
@@ -56,12 +57,14 @@ export function CopywriterPane({
   product,
   onDraftApproved,
 }: CopywriterPaneProps) {
+  const router = useRouter();
   const [drafts, setDrafts] = useState<ListingDraftRecord[]>(initialDrafts);
   const [selectedVersionIndex, setSelectedVersionIndex] = useState<number>(0);
   const [activeJob, setActiveJob] = useState<JobRecord | null>(
     initialActiveJob || null
   );
   const [isFlowModalOpen, setIsFlowModalOpen] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   // Active tweak form state
@@ -183,6 +186,47 @@ export function CopywriterPane({
   );
 
   const hasBlockingIssues = liveIssues.some((i) => i.severity === "blocking");
+
+  // Handler: Reset all built versions, jobs, and scenes for this product
+  const handleResetVersions = async () => {
+    const confirmed = window.confirm(
+      "Reset all generated draft versions, jobs, and scenes for this product? Scraped product details and supplier photos will be preserved."
+    );
+    if (!confirmed) return;
+
+    setIsResetting(true);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/reset`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productIds: [productId] }),
+        }
+      );
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(`Error: ${data.error || "Failed to reset versions"}`);
+        return;
+      }
+
+      setDrafts([]);
+      setActiveJob(null);
+      setSelectedVersionIndex(0);
+      setTitle("");
+      setDescription("");
+      setTags([]);
+      showToast("Reset versions, jobs, and scenes.");
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (e: any) {
+      showToast(`Error: ${e.message}`);
+    } finally {
+      setIsResetting(false);
+    }
+  };
 
   // Handler: Enqueue initial or regenerate copywriting job
   const handleRegenerate = async () => {
@@ -470,29 +514,15 @@ export function CopywriterPane({
           </span>
         )}
 
-        {/* Engine Mode Pill */}
-        <span
-          className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border-1.5 border-line font-mono text-[11px] font-bold ${
-            copywritingMode === "cli_queue"
-              ? "bg-[#DDF1E4] text-[#14532D]"
-              : "bg-[#E0E8FD] text-[#1E3A8A]"
-          }`}
-          title={
-            copywritingMode === "cli_queue"
-              ? "CLI worker mode at $0 API cost. Run `pnpm jobs:worker` in a terminal to process queued jobs."
-              : "Running in-process against multimodal cloud LLM"
-          }
-        >
-          {copywritingMode === "cli_queue" ? (
-            <>
-              <Terminal size={12} /> CLI Queue · $0
-            </>
-          ) : (
-            <>
-              <Sparkles size={12} /> {billingEnabled ? "Direct API · 1 cr" : "Direct API"}
-            </>
-          )}
-        </span>
+        {/* Engine Mode Pill (shown only when a job is actively queued in cli_queue mode) */}
+        {copywritingMode === "cli_queue" && activeJob?.status === "queued" && (
+          <span
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border-1.5 border-line font-mono text-[11px] font-bold bg-[#DDF1E4] text-[#14532D]"
+            title="CLI worker mode at $0 API cost. Run `pnpm jobs:worker` in a terminal to process queued jobs."
+          >
+            <Terminal size={12} /> CLI Queue · $0
+          </span>
+        )}
 
         {/* Right-side Header Actions */}
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -530,6 +560,19 @@ export function CopywriterPane({
             )}
           </button>
 
+          {(drafts.length > 0 || Boolean(activeJob)) && (
+            <button
+              type="button"
+              onClick={handleResetVersions}
+              disabled={isPending || isResetting}
+              className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 h-9 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg disabled:opacity-50 transition-all cursor-pointer"
+              title="Reset draft versions, jobs, and scenes for this product"
+            >
+              <RotateCcw size={13} className={isResetting ? "animate-spin" : ""} />
+              <span>Reset versions</span>
+            </button>
+          )}
+
           {/* Regenerate Button */}
           <button
             onClick={handleRegenerate}
@@ -563,50 +606,59 @@ export function CopywriterPane({
         <div className="bg-[#FEF3C7] text-[#92400E] border-b-2 border-line px-4 py-2 flex items-center justify-between text-xs font-mono font-bold animate-pulse">
           <span className="flex items-center gap-2">
             <RotateCcw size={13} className="animate-spin" />
-            {activeJob.progress_message || "Working on copywriting..."}
+            {parseProgressMessage(activeJob.progress_message).summary || "Working on copywriting..."}
           </span>
           <span>{activeJob.progress_percent}%</span>
         </div>
       )}
 
       {/* Deterministic Validation Summary Bar */}
-      <div
-        className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 border-b-2 border-line font-mono text-xs font-bold ${
-          hasBlockingIssues
-            ? "bg-[#FDE3E1] text-[#7F1D1D]"
-            : "bg-[#DDF1E4] text-[#14532D]"
-        }`}
-      >
-        <span className="inline-flex items-center gap-1.5">
-          {title.length > 0 && title.length <= 140 ? (
+      {liveIssues.length === 0 ? (
+        <div className="flex items-center justify-between px-4 py-2 border-b-2 border-line bg-[#DDF1E4] text-[#14532D] font-mono text-xs font-bold">
+          <span className="inline-flex items-center gap-1.5">
             <Check size={14} className="stroke-[3]" />
-          ) : (
-            <AlertTriangle size={14} className="stroke-[3]" />
-          )}
-          Title {title.length}/140
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          {tags.length >= 1 && tags.length <= 13 ? (
+            Etsy Ready ✓
+          </span>
+        </div>
+      ) : (
+        <div
+          className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 border-b-2 border-line font-mono text-xs font-bold ${
+            hasBlockingIssues
+              ? "bg-[#FDE3E1] text-[#7F1D1D]"
+              : "bg-[#FEF3C7] text-[#92400E]"
+          }`}
+        >
+          <span className="inline-flex items-center gap-1.5">
+            {title.length > 0 && title.length <= 140 ? (
+              <Check size={14} className="stroke-[3]" />
+            ) : (
+              <AlertTriangle size={14} className="stroke-[3]" />
+            )}
+            Title {title.length}/140
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            {tags.length >= 1 && tags.length <= 13 ? (
+              <Check size={14} className="stroke-[3]" />
+            ) : (
+              <AlertTriangle size={14} className="stroke-[3]" />
+            )}
+            {tags.length}/13 unique tags ≤ 20
+          </span>
+          <span className="inline-flex items-center gap-1.5">
             <Check size={14} className="stroke-[3]" />
-          ) : (
-            <AlertTriangle size={14} className="stroke-[3]" />
-          )}
-          {tags.length}/13 unique tags ≤ 20
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <Check size={14} className="stroke-[3]" />
-          0 banned phrases
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <Check size={14} className="stroke-[3]" />
-          Category set
-        </span>
-      </div>
+            0 banned phrases
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <Check size={14} className="stroke-[3]" />
+            Category set
+          </span>
+        </div>
+      )}
 
       {/* Form Fields Area */}
       <div className="flex flex-col gap-4 p-4">
         {/* Title Section */}
-        <div className="flex flex-col gap-1.5">
+        <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
               Etsy SEO Title
@@ -624,10 +676,10 @@ export function CopywriterPane({
                 onClick={() =>
                   setActiveTweakField((prev) => (prev === "title" ? null : "title"))
                 }
-                className="inline-flex items-center gap-1 h-7 px-2 bg-card text-ink font-display text-[11px] font-bold rounded border-1.5 border-line hover:bg-bg-2 cursor-pointer shadow-hard-xs"
+                className="inline-flex items-center gap-1 h-6 px-2 bg-transparent text-muted font-display text-[11px] font-bold rounded border border-transparent opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-bg-2 hover:text-ink hover:border-line transition-all cursor-pointer"
               >
                 <Sparkles size={11} />
-                Tweak title
+                Tweak
               </button>
             </div>
           </div>
@@ -663,7 +715,7 @@ export function CopywriterPane({
         </div>
 
         {/* Category Section */}
-        <div className="flex flex-col gap-1.5">
+        <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
               Category
@@ -675,7 +727,7 @@ export function CopywriterPane({
                   prev === "category" ? null : "category"
                 )
               }
-              className="inline-flex items-center gap-1 h-7 px-2 bg-card text-ink font-display text-[11px] font-bold rounded border-1.5 border-line hover:bg-bg-2 cursor-pointer shadow-hard-xs"
+              className="inline-flex items-center gap-1 h-6 px-2 bg-transparent text-muted font-display text-[11px] font-bold rounded border border-transparent opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-bg-2 hover:text-ink hover:border-line transition-all cursor-pointer"
             >
               Tweak
             </button>
@@ -710,7 +762,7 @@ export function CopywriterPane({
         </div>
 
         {/* Buyer-facing Description Section */}
-        <div className="flex flex-col gap-1.5">
+        <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
               Buyer-Facing Description
@@ -726,7 +778,7 @@ export function CopywriterPane({
                     prev === "description" ? null : "description"
                   )
                 }
-                className="inline-flex items-center gap-1 h-7 px-2 bg-card text-ink font-display text-[11px] font-bold rounded border-1.5 border-line hover:bg-bg-2 cursor-pointer shadow-hard-xs"
+                className="inline-flex items-center gap-1 h-6 px-2 bg-transparent text-muted font-display text-[11px] font-bold rounded border border-transparent opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-bg-2 hover:text-ink hover:border-line transition-all cursor-pointer"
               >
                 Tweak
               </button>
@@ -763,7 +815,7 @@ export function CopywriterPane({
         </div>
 
         {/* 13 SEO Tags Section */}
-        <div className="flex flex-col gap-1.5">
+        <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
             <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
               13 SEO Tags
@@ -777,7 +829,7 @@ export function CopywriterPane({
                 onClick={() =>
                   setActiveTweakField((prev) => (prev === "tags" ? null : "tags"))
                 }
-                className="inline-flex items-center gap-1 h-7 px-2 bg-card text-ink font-display text-[11px] font-bold rounded border-1.5 border-line hover:bg-bg-2 cursor-pointer shadow-hard-xs"
+                className="inline-flex items-center gap-1 h-6 px-2 bg-transparent text-muted font-display text-[11px] font-bold rounded border border-transparent opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-bg-2 hover:text-ink hover:border-line transition-all cursor-pointer"
               >
                 Tweak
               </button>
@@ -840,10 +892,7 @@ export function CopywriterPane({
         </div>
 
         {/* Collapsible Evidence Ledger */}
-        <details
-          open
-          className="rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs"
-        >
+        <details className="rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs">
           <summary className="flex items-center justify-between p-3 bg-bg-2 cursor-pointer font-display text-xs font-bold uppercase tracking-wider select-none border-b-2 border-line">
             <span className="flex items-center gap-2">
               <FileText size={15} />

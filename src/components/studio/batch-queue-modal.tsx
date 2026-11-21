@@ -1,0 +1,481 @@
+"use client";
+
+import { useEffect, useMemo, useState } from "react";
+import {
+  X,
+  Check,
+  AlertTriangle,
+  Ban,
+  Clock,
+  Loader2,
+  ArrowRight,
+  Layers,
+} from "lucide-react";
+import type { JobRecord } from "@/services/copywriting-service";
+import type { ProductWithDetails } from "@/services/ingest-service";
+import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
+
+export interface BatchQueueModalProps {
+  open: boolean;
+  onClose: () => void;
+  jobs: JobRecord[];
+  products: ProductWithDetails[];
+  onInspectProduct: (productId: string) => void;
+  onCancelJob?: (jobId: string) => void | Promise<void>;
+}
+
+type BatchFilter = "all" | "active" | "completed" | "failed";
+
+interface BatchItem {
+  job: JobRecord;
+  product: ProductWithDetails | null;
+}
+
+function getStatusSortRank(status: JobRecord["status"]): number {
+  switch (status) {
+    case "processing":
+      return 0;
+    case "queued":
+      return 1;
+    case "failed":
+      return 2;
+    case "cancelled":
+      return 3;
+    case "completed":
+      return 4;
+    default:
+      return 5;
+  }
+}
+
+function formatStageLabel(stage: string | null): string {
+  switch (stage) {
+    case "queued":
+      return "Queued";
+    case "claimed":
+      return "Claimed";
+    case "context":
+      return "Context & Specs";
+    case "evidence":
+      return "48-Tile Sharp Sheet";
+    case "synthesis":
+      return "AI Vision & Fact-Check";
+    case "validation":
+      return "Etsy Validator";
+    case "completed":
+      return "Draft Saved";
+    default:
+      return stage ? stage : "Waiting";
+  }
+}
+
+export function BatchQueueModal({
+  open,
+  onClose,
+  jobs,
+  products,
+  onInspectProduct,
+  onCancelJob,
+}: BatchQueueModalProps) {
+  const [filter, setFilter] = useState<BatchFilter>("all");
+  const [cancellingJobId, setCancellingJobId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [open, onClose]);
+
+  const productMap = useMemo(() => {
+    const map = new Map<string, ProductWithDetails>();
+    for (const product of products) {
+      map.set(product.id, product);
+    }
+    return map;
+  }, [products]);
+
+  const batchItems = useMemo<BatchItem[]>(() => {
+    const latestByProduct = new Map<string, JobRecord>();
+    for (const job of jobs) {
+      if (
+        job.kind !== "copywriting.create" &&
+        job.kind !== "copywriting.tweak"
+      ) {
+        continue;
+      }
+      const existing = latestByProduct.get(job.product_id);
+      if (
+        !existing ||
+        new Date(job.created_at).getTime() >
+          new Date(existing.created_at).getTime()
+      ) {
+        latestByProduct.set(job.product_id, job);
+      }
+    }
+
+    const items: BatchItem[] = Array.from(latestByProduct.values()).map(
+      (job) => ({
+        job,
+        product: productMap.get(job.product_id) ?? null,
+      })
+    );
+
+    items.sort((a, b) => {
+      const rankDiff =
+        getStatusSortRank(a.job.status) - getStatusSortRank(b.job.status);
+      if (rankDiff !== 0) return rankDiff;
+      return (
+        new Date(b.job.created_at).getTime() -
+        new Date(a.job.created_at).getTime()
+      );
+    });
+
+    return items;
+  }, [jobs, productMap]);
+
+  const counts = useMemo(() => {
+    let queued = 0;
+    let running = 0;
+    let completed = 0;
+    let failed = 0;
+    let cancelled = 0;
+    let progressSum = 0;
+
+    for (const { job } of batchItems) {
+      if (job.status === "queued") queued++;
+      else if (job.status === "processing") running++;
+      else if (job.status === "completed") completed++;
+      else if (job.status === "failed") failed++;
+      else if (job.status === "cancelled") cancelled++;
+
+      const pct =
+        job.status === "completed"
+          ? 100
+          : Math.max(0, Math.min(100, job.progress_percent ?? 0));
+      progressSum += pct;
+    }
+
+    const overallPercent =
+      batchItems.length > 0 ? Math.round(progressSum / batchItems.length) : 0;
+
+    return {
+      total: batchItems.length,
+      queued,
+      running,
+      active: queued + running,
+      completed,
+      failed,
+      cancelled,
+      overallPercent,
+    };
+  }, [batchItems]);
+
+  const filteredItems = useMemo(() => {
+    return batchItems.filter(({ job }) => {
+      if (filter === "active") {
+        return job.status === "queued" || job.status === "processing";
+      }
+      if (filter === "completed") {
+        return job.status === "completed";
+      }
+      if (filter === "failed") {
+        return job.status === "failed";
+      }
+      return true;
+    });
+  }, [batchItems, filter]);
+
+  if (!open) return null;
+
+  async function handleCancel(jobId: string) {
+    if (!onCancelJob || cancellingJobId) return;
+    setCancellingJobId(jobId);
+    try {
+      await onCancelJob(jobId);
+    } finally {
+      setCancellingJobId(null);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="batch-queue-modal-title"
+    >
+      <div
+        className="w-full max-w-4xl max-h-[90vh] border-2 border-line bg-card rounded-card shadow-hard-lg flex flex-col overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Header */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-line bg-bg-2 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="flex h-8 w-8 items-center justify-center rounded-control border-2 border-line bg-accent text-white shadow-hard-xs">
+              <Layers size={16} />
+            </span>
+            <div>
+              <h2
+                id="batch-queue-modal-title"
+                className="font-display text-base font-extrabold text-ink leading-tight"
+              >
+                Batch Queue Overview
+              </h2>
+              <p className="font-mono text-[11px] text-muted">
+                {counts.total} {counts.total === 1 ? "listing" : "listings"} in
+                copywriting queue · click any item to inspect its 6-stage flow
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close batch queue modal"
+            className="inline-flex items-center justify-center h-8 w-8 rounded-control border-2 border-line bg-card text-ink hover:bg-bg-2 shadow-hard-xs cursor-pointer"
+          >
+            <X size={15} />
+          </button>
+        </div>
+
+        {/* Summary Bar & Filters */}
+        <div className="border-b-2 border-line bg-bg p-5 space-y-4">
+          {/* Overall Progress */}
+          <div className="rounded-control border-2 border-line bg-card p-4 space-y-3 shadow-hard-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-mono text-xs font-bold uppercase tracking-wider text-muted">
+                Overall Batch Progress
+              </span>
+              <span className="font-display text-lg font-extrabold text-ink">
+                {counts.overallPercent}%
+              </span>
+            </div>
+
+            <div className="h-3 w-full rounded-full border-2 border-line bg-bg-2 overflow-hidden">
+              <div
+                className="h-full bg-accent transition-all duration-300"
+                style={{ width: `${counts.overallPercent}%` }}
+              />
+            </div>
+          </div>
+
+          {/* Filter Pills */}
+          <div className="flex flex-wrap items-center gap-2">
+            {(
+              [
+                { key: "all", label: "All", count: counts.total },
+                {
+                  key: "active",
+                  label: "Pending / Running",
+                  count: counts.active,
+                },
+                {
+                  key: "completed",
+                  label: "Completed",
+                  count: counts.completed,
+                },
+                { key: "failed", label: "Failed", count: counts.failed },
+              ] as const
+            ).map((pill) => {
+              const isActive = filter === pill.key;
+              return (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setFilter(pill.key)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border-2 border-line px-3 py-1 font-mono text-xs font-bold transition cursor-pointer ${
+                    isActive
+                      ? "bg-ink text-bg shadow-hard-xs"
+                      : "bg-card text-ink hover:bg-bg-2"
+                  }`}
+                >
+                  <span>{pill.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                      isActive ? "bg-accent text-white" : "bg-bg-2 text-muted"
+                    }`}
+                  >
+                    {pill.count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Scrollable Job List */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-2.5 bg-card">
+          {filteredItems.length === 0 ? (
+            <div className="rounded-control border-2 border-dashed border-line bg-bg-2 p-10 text-center">
+              <p className="font-display text-sm font-bold text-ink">
+                {counts.total === 0
+                  ? "No copywriting jobs in queue yet"
+                  : "No jobs match this filter"}
+              </p>
+              <p className="mt-1 font-mono text-xs text-muted">
+                {counts.total === 0
+                  ? "Select products in the catalog and click Batch Generate Copy to start."
+                  : "Try switching filter pills above to inspect other jobs."}
+              </p>
+            </div>
+          ) : (
+            filteredItems.map(({ job, product }) => {
+              const pct =
+                job.status === "completed"
+                  ? 100
+                  : Math.max(0, Math.min(100, job.progress_percent ?? 0));
+              const isQueued = job.status === "queued";
+              const isRunning = job.status === "processing";
+              const isCompleted = job.status === "completed";
+              const isFailed = job.status === "failed";
+              const isCancelled = job.status === "cancelled";
+              const canCancel = Boolean(onCancelJob) && (isQueued || isRunning);
+
+              const badgeClass = isCompleted
+                ? "bg-ok-bg text-ok-fg border-line"
+                : isRunning || isQueued
+                ? "bg-warn-bg text-warn-fg border-line"
+                : isFailed
+                ? "bg-danger-bg text-danger-fg border-line"
+                : "bg-bg-2 text-muted border-line";
+
+              const statusText = isCompleted
+                ? "Completed"
+                : isRunning
+                ? "Running"
+                : isQueued
+                ? "Queued"
+                : isFailed
+                ? "Failed"
+                : "Cancelled";
+
+              return (
+                <div
+                  key={job.id}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-control border-2 border-line bg-bg-2 p-3.5 shadow-hard-xs transition hover:bg-bg"
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-3">
+                    {product?.thumbnailUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={product.thumbnailUrl}
+                        alt=""
+                        className="h-12 w-12 shrink-0 rounded-lg border-2 border-line object-cover bg-card"
+                      />
+                    ) : (
+                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border-2 border-line bg-card font-mono text-[11px] font-bold text-muted">
+                        IMG
+                      </div>
+                    )}
+
+                    <div className="flex min-w-0 flex-1 flex-col gap-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-xs font-extrabold text-ink">
+                          {product?.itemNumberFormatted ?? "#---"}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${badgeClass}`}
+                        >
+                          {isCompleted ? (
+                            <Check size={10} className="stroke-[3]" />
+                          ) : isRunning ? (
+                            <Loader2 size={10} className="animate-spin" />
+                          ) : isQueued ? (
+                            <Clock size={10} />
+                          ) : isFailed ? (
+                            <AlertTriangle size={10} />
+                          ) : (
+                            <Ban size={10} />
+                          )}
+                          <span>{statusText}</span>
+                        </span>
+                        <span className="font-mono text-[11px] font-bold text-ink">
+                          {pct}%
+                        </span>
+                      </div>
+
+                      <span className="truncate font-display text-sm font-bold text-ink">
+                        {product?.title || "Untitled Product"}
+                      </span>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-[11px] text-muted truncate">
+                          {job.error
+                            ? `Error: ${job.error}`
+                            : parseProgressMessage(job.progress_message).summary ||
+                              formatStageLabel(job.progress_stage)}
+                        </span>
+                      </div>
+
+                      <div className="mt-0.5 h-1.5 w-full max-w-md rounded-full border border-line bg-card overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            isFailed
+                              ? "bg-danger-fg"
+                              : isCancelled
+                              ? "bg-muted"
+                              : isCompleted
+                              ? "bg-ok-fg"
+                              : "bg-accent"
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
+                    {canCancel && (
+                      <button
+                        type="button"
+                        onClick={() => handleCancel(job.id)}
+                        disabled={cancellingJobId === job.id}
+                        className="inline-flex items-center gap-1 h-9 px-3 rounded-control border-2 border-line bg-danger-bg text-danger-fg font-display text-xs font-bold shadow-hard-xs hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                      >
+                        <Ban size={12} />
+                        <span>
+                          {cancellingJobId === job.id
+                            ? "Cancelling..."
+                            : "Cancel"}
+                        </span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => onInspectProduct(job.product_id)}
+                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-accent hover:text-white transition whitespace-nowrap cursor-pointer"
+                    >
+                      <span>Inspect flow</span>
+                      <ArrowRight size={13} />
+                    </button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-between gap-3 border-t-2 border-line bg-bg-2 px-5 py-3.5">
+          <span className="font-mono text-[11px] text-muted">
+            {counts.active > 0
+              ? `${counts.active} active job(s) · auto-refreshing`
+              : "Queue idle"}
+          </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center h-9 px-4 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-bg whitespace-nowrap cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

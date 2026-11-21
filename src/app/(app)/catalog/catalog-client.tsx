@@ -4,14 +4,12 @@ import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
-  Link as LinkIcon,
-  Upload,
+  Plus,
   Zap,
   Trash2,
   RotateCcw,
   Search,
   ExternalLink,
-  Pause,
   CheckSquare,
   Square,
   Loader2,
@@ -19,11 +17,13 @@ import {
   AlertTriangle,
   Ban,
   X,
+  Layers,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
 import type { JobRecord } from "@/services/copywriting-service";
 import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
 import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
+import { BatchQueueModal } from "@/components/studio/batch-queue-modal";
 
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
@@ -74,6 +74,13 @@ export function CatalogClientView({
   const [copyStatusMap, setCopyStatusMap] = useState<
     Record<string, ProductCopyStatus>
   >(initialCopyStatusMap);
+  const [jobs, setJobs] = useState<JobRecord[]>(() =>
+    Object.values(initialCopyStatusMap)
+      .map((s) => s.latestJob)
+      .filter((j): j is JobRecord => Boolean(j))
+  );
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [openedFromBatch, setOpenedFromBatch] = useState(false);
   const [flowModalProductId, setFlowModalProductId] = useState<string | null>(
     null
   );
@@ -81,6 +88,12 @@ export function CatalogClientView({
 
   useEffect(() => {
     setCopyStatusMap(initialCopyStatusMap);
+    const initialJobs = Object.values(initialCopyStatusMap)
+      .map((s) => s.latestJob)
+      .filter((j): j is JobRecord => Boolean(j));
+    if (initialJobs.length > 0) {
+      setJobs((prev) => (prev.length === 0 ? initialJobs : prev));
+    }
   }, [initialCopyStatusMap]);
 
   const hasActiveJobs = Object.values(copyStatusMap).some(
@@ -95,10 +108,11 @@ export function CatalogClientView({
       });
       if (!res.ok) return;
       const data = await res.json();
-      const jobs: JobRecord[] = Array.isArray(data.jobs) ? data.jobs : [];
+      const fetchedJobs: JobRecord[] = Array.isArray(data.jobs) ? data.jobs : [];
+      setJobs(fetchedJobs);
 
       const latestByProduct = new Map<string, JobRecord>();
-      for (const job of jobs) {
+      for (const job of fetchedJobs) {
         if (
           job.kind !== "copywriting.create" &&
           job.kind !== "copywriting.tweak"
@@ -291,7 +305,78 @@ export function CatalogClientView({
   }
 
   const [isBatchGenerating, setIsBatchGenerating] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
   const [batchMessage, setBatchMessage] = useState<string | null>(null);
+
+  const hasBuiltRecords =
+    jobs.length > 0 ||
+    Object.values(copyStatusMap).some(
+      (s) => Boolean(s.latestDraft) || Boolean(s.latestJob)
+    );
+
+  async function handleResetBuilt() {
+    const scopeLabel =
+      selectedIds.length > 0
+        ? `${selectedIds.length} selected product(s)`
+        : "all products in the active shop";
+
+    const confirmed = window.confirm(
+      `Reset built drafts/versions, jobs, and scenes for ${scopeLabel}? Scraped products and supplier photos will be preserved.`
+    );
+    if (!confirmed) return;
+
+    setIsResetting(true);
+    setBatchMessage(null);
+
+    try {
+      const targetIds = selectedIds.length > 0 ? selectedIds : undefined;
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/reset`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productIds: targetIds,
+            shopProfileId,
+          }),
+        }
+      );
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBatchMessage(data.error || "Failed to reset built records.");
+        return;
+      }
+
+      if (targetIds && targetIds.length > 0) {
+        const targetSet = new Set(targetIds);
+        setJobs((prev) => prev.filter((j) => !targetSet.has(j.product_id)));
+        setCopyStatusMap((prev) => {
+          const next = { ...prev };
+          for (const id of targetIds) {
+            delete next[id];
+          }
+          return next;
+        });
+      } else {
+        setJobs([]);
+        setCopyStatusMap({});
+      }
+
+      setSelectedIds([]);
+      setBatchMessage(
+        `Reset ${data.resetProductCount ?? 0} product(s): removed ${data.deletedDrafts ?? 0} draft(s), ${data.deletedJobs ?? 0} job(s), ${data.deletedScenes ?? 0} scene(s).`
+      );
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Reset built failed:", err);
+      setBatchMessage("Failed to reset built records.");
+    } finally {
+      setIsResetting(false);
+    }
+  }
 
   const ungeneratedProducts = initialProducts.filter((p) => {
     const status = copyStatusMap[p.id];
@@ -334,6 +419,9 @@ export function CatalogClientView({
       setBatchMessage(`Enqueued copywriting jobs for ${successful} product(s).`);
       setSelectedIds([]);
       await pollJobs();
+      if (successful > 0) {
+        setBatchModalOpen(true);
+      }
       startTransition(() => {
         router.refresh();
       });
@@ -419,6 +507,63 @@ export function CatalogClientView({
   const creditsPerProduct = scenesEnabled ? 17 : 1;
   const estimatedCredits = selectedCount * creditsPerProduct;
 
+  const copyJobsByProduct = new Map<string, JobRecord>();
+  for (const job of jobs) {
+    if (
+      job.kind !== "copywriting.create" &&
+      job.kind !== "copywriting.tweak"
+    ) {
+      continue;
+    }
+    const existing = copyJobsByProduct.get(job.product_id);
+    if (
+      !existing ||
+      new Date(job.created_at).getTime() >
+        new Date(existing.created_at).getTime()
+    ) {
+      copyJobsByProduct.set(job.product_id, job);
+    }
+  }
+  const batchTotalCount = copyJobsByProduct.size;
+  const batchActiveCount = Array.from(copyJobsByProduct.values()).filter(
+    (j) => j.status === "queued" || j.status === "processing"
+  ).length;
+
+  async function handleCancelJob(jobId: string) {
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/jobs/${jobId}/cancel`,
+        { method: "POST" }
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.job) {
+        const updatedJob: JobRecord = data.job;
+        setJobs((prev) =>
+          prev.map((j) => (j.id === updatedJob.id ? updatedJob : j))
+        );
+        setCopyStatusMap((prev) => {
+          const existing = prev[updatedJob.product_id] || {
+            latestDraft: null,
+            latestJob: null,
+          };
+          return {
+            ...prev,
+            [updatedJob.product_id]: {
+              ...existing,
+              latestJob: updatedJob,
+            },
+          };
+        });
+        startTransition(() => {
+          router.refresh();
+        });
+      }
+    } catch (err) {
+      console.error("Failed to cancel job:", err);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       {/* Top Banner & Quick Actions */}
@@ -438,19 +583,32 @@ export function CatalogClientView({
         <div className="flex flex-wrap items-center gap-2.5">
           <Link
             href="/harvest"
-            className="btn-secondary flex items-center gap-2 whitespace-nowrap"
+            className="btn-primary flex items-center gap-2 whitespace-nowrap"
           >
-            <LinkIcon size={16} />
-            <span>Paste AliExpress URLs</span>
+            <Plus size={16} />
+            <span>Add Products</span>
           </Link>
 
-          <Link
-            href="/harvest#dropzone"
+          <button
+            type="button"
+            onClick={() => setBatchModalOpen(true)}
             className="btn-secondary flex items-center gap-2 whitespace-nowrap"
+            title="Inspect overall batch copywriting queue progress"
           >
-            <Upload size={16} />
-            <span>Upload raw photos</span>
-          </Link>
+            <Layers size={16} />
+            <span>Queue Overview</span>
+            {batchTotalCount > 0 && (
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold whitespace-nowrap ${
+                  batchActiveCount > 0
+                    ? "bg-accent text-white"
+                    : "bg-bg-2 text-ink border border-line"
+                }`}
+              >
+                {batchActiveCount}/{batchTotalCount}
+              </span>
+            )}
+          </button>
 
           <button
             onClick={handleBatchGenerate}
@@ -458,7 +616,7 @@ export function CatalogClientView({
               isBatchGenerating ||
               (selectedCount === 0 && ungeneratedProducts.length === 0)
             }
-            className="btn-primary flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+            className="btn-secondary flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
             title="Batch generate copywriting jobs for selected or ungenerated products"
           >
             {isBatchGenerating ? (
@@ -479,6 +637,21 @@ export function CatalogClientView({
                 : `${ungeneratedProducts.length} needing copy`}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={handleResetBuilt}
+            disabled={isResetting || (!hasBuiltRecords && selectedCount === 0)}
+            className="btn-secondary flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+            title="Reset built drafts, jobs, and scenes while keeping scraped products and supplier photos"
+          >
+            {isResetting ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <RotateCcw size={16} />
+            )}
+            <span>Reset Built</span>
+          </button>
         </div>
       </div>
 
@@ -494,115 +667,35 @@ export function CatalogClientView({
         </div>
       )}
 
-      {/* Pipeline Summary Bar & Bulk Harvest Card */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {/* Pipeline Bar (Span 2) */}
-        <section className="card flex flex-col gap-4 p-5 lg:col-span-2">
-          <div className="flex items-start justify-between">
-            <div className="flex flex-col gap-1">
-              <h2 className="font-display text-lg font-bold">Pipeline</h2>
-              <span className="text-xs text-muted">
-                Where each product sits right now
+      {/* Status Filter Strip */}
+      <div
+        className="flex flex-wrap items-center gap-2"
+        role="tablist"
+        aria-label="Filter products by status"
+      >
+        {pipelineStages.map((stage) => {
+          const isActive = currentStatus === stage.statusKey;
+          return (
+            <button
+              key={stage.statusKey}
+              type="button"
+              onClick={() => handleFilter(stage.statusKey)}
+              className={`inline-flex min-h-[36px] cursor-pointer items-center gap-2 rounded-control border-2 px-3 py-1.5 text-xs font-semibold transition ${
+                isActive
+                  ? "border-line bg-accent text-accent-on shadow-hard-xs"
+                  : "border-hair bg-card text-ink hover:border-line hover:bg-bg-2"
+              }`}
+            >
+              <span
+                className="h-2 w-2 rounded-full border border-line"
+                style={{ background: stage.bg }}
+              />
+              <span>
+                {stage.label} ({stage.count})
               </span>
-            </div>
-            <span className="font-display text-2xl font-bold">
-              {totalProducts}
-            </span>
-          </div>
-
-          {/* Stacked bar */}
-          <div className="flex h-7 overflow-hidden rounded-md border-2 border-line">
-            {pipelineStages.slice(1).map((stage) => {
-              const pct =
-                totalProducts > 0
-                  ? Math.max(0, Math.round((stage.count / totalProducts) * 100))
-                  : 0;
-              if (pct === 0) return null;
-              return (
-                <div
-                  key={stage.statusKey}
-                  style={{ width: `${pct}%`, background: stage.bg }}
-                  className="border-r-2 border-line last:border-r-0"
-                  title={`${stage.label}: ${stage.count}`}
-                />
-              );
-            })}
-          </div>
-
-          {/* Filter Pills */}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
-            {pipelineStages.map((stage) => (
-              <button
-                key={stage.statusKey}
-                onClick={() => handleFilter(stage.statusKey)}
-                style={{
-                  background: stage.btnBg,
-                  borderColor: stage.btnBorder,
-                }}
-                className="flex flex-col items-start gap-1 rounded-lg border-2 p-2.5 text-left transition hover:bg-bg-2"
-              >
-                <span className="flex items-center gap-1.5 text-xs font-semibold">
-                  <span
-                    className="h-2.5 w-2.5 rounded-sm border border-line"
-                    style={{ background: stage.bg }}
-                  />
-                  {stage.label}
-                </span>
-                <span className="font-display text-lg font-bold">
-                  {stage.count}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-
-        {/* Bulk Harvest Active Card */}
-        <section className="card flex flex-col gap-3.5 p-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="h-2.5 w-2.5 shrink-0 rounded-full border border-line bg-ok" />
-              <h2 className="font-display text-lg font-bold whitespace-nowrap">Bulk Harvest Queue</h2>
-            </div>
-            <Link
-              href="/harvest"
-              className="shrink-0 whitespace-nowrap font-mono text-xs font-semibold text-accent hover:underline"
-            >
-              Open queue →
-            </Link>
-          </div>
-          <div className="h-3 overflow-hidden rounded-full border-2 border-line bg-bg-2">
-            <div
-              className="h-full border-r-2 border-line bg-accent"
-              style={{ width: "40%" }}
-            />
-          </div>
-          <div className="flex flex-col gap-1 rounded-lg border border-hair bg-bg-2 p-2.5">
-            <span className="font-mono text-[11px] font-semibold text-muted">
-              CHROME EXTENSION LINKED
-            </span>
-            <span className="truncate font-mono text-xs font-medium">
-              Harvest AliExpress products directly via MV3 Extension
-            </span>
-            <span className="text-xs text-muted">
-              Stores remote CDN images with 0 MB bucket cost
-            </span>
-          </div>
-          <div className="mt-auto flex flex-wrap gap-2">
-            <Link
-              href="/harvest"
-              className="btn-secondary flex min-h-[40px] flex-1 basis-[120px] items-center justify-center gap-1.5 whitespace-nowrap px-3 py-2 text-xs"
-            >
-              <Pause size={14} className="shrink-0" />
-              <span>Queue settings</span>
-            </Link>
-            <Link
-              href="/harvest"
-              className="btn-dark flex min-h-[40px] flex-1 basis-[120px] items-center justify-center whitespace-nowrap px-3 py-2 text-xs"
-            >
-              Harvest links
-            </Link>
-          </div>
-        </section>
+            </button>
+          );
+        })}
       </div>
 
       {/* Filter and Search Bar */}
@@ -630,15 +723,6 @@ export function CatalogClientView({
         </form>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSelectedIds(ungeneratedProducts.map((p) => p.id))}
-            disabled={ungeneratedProducts.length === 0}
-            className="btn-secondary min-h-[36px] whitespace-nowrap px-3 py-1.5 text-xs disabled:opacity-50"
-          >
-            Select ungenerated ({ungeneratedProducts.length})
-          </button>
-
           {selectedCount > 0 && (
             <button
               type="button"
@@ -734,24 +818,15 @@ export function CatalogClientView({
                             <span className="font-mono text-xs font-bold text-ink">
                               {p.itemNumberFormatted}
                             </span>
-                            {p.source_domain === "manual" ? (
-                              <span className="whitespace-nowrap rounded bg-bg-2 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">
-                                raw upload · R2
-                              </span>
-                            ) : (
-                              <span className="whitespace-nowrap rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ok-fg">
-                                aliexpress.com · CDN linked
-                              </span>
-                            )}
                             {p.source_url && (
                               <a
                                 href={p.source_url}
                                 target="_blank"
                                 rel="noopener noreferrer"
                                 className="inline-flex items-center gap-0.5 whitespace-nowrap text-[11px] text-muted hover:underline"
+                                title="Open supplier link"
                               >
-                                <span>link</span>
-                                <ExternalLink size={10} />
+                                <ExternalLink size={11} />
                               </a>
                             )}
                           </div>
@@ -800,8 +875,13 @@ export function CatalogClientView({
                     {/* Bottom Metadata Row */}
                     <div className="flex flex-wrap items-center gap-2 pl-6 text-xs">
                       <span className="chip border bg-bg-2 font-mono text-[11px] whitespace-nowrap">
-                        M {p.imageCounts.main} · V {p.imageCounts.variation} · D{" "}
-                        {p.imageCounts.description}
+                        {(() => {
+                          const totalPhotos =
+                            p.imageCounts.main +
+                            p.imageCounts.variation +
+                            p.imageCounts.description;
+                          return `${totalPhotos} ${totalPhotos === 1 ? "photo" : "photos"}`;
+                        })()}
                       </span>
                       {renderCopyStatusBadge(p.id)}
                       <span className="chip border bg-bg-2 text-[11px] whitespace-nowrap">
@@ -876,7 +956,7 @@ export function CatalogClientView({
                 </th>
                 <th className="px-2 py-2.5 font-mono whitespace-nowrap">#ITEM</th>
                 <th className="px-2 py-2.5 min-w-0">PRODUCT / SOURCE</th>
-                <th className="px-2 py-2.5 font-mono whitespace-nowrap">IMAGES</th>
+                <th className="px-2 py-2.5 font-mono whitespace-nowrap">PHOTOS</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">COPY</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">SCENES</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">QUOTATION</th>
@@ -938,28 +1018,19 @@ export function CatalogClientView({
                             </div>
                           )}
                           <div className="flex min-w-0 flex-col gap-0.5">
-                            <span className="truncate font-semibold text-ink max-w-[200px] 2xl:max-w-[360px]">
-                              {p.title || "Untitled Product"}
-                            </span>
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted">
-                              {p.source_domain === "manual" ? (
-                                <span className="whitespace-nowrap rounded bg-bg-2 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">
-                                  raw upload · R2
-                                </span>
-                              ) : (
-                                <span className="whitespace-nowrap rounded bg-ok-bg px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ok-fg">
-                                  aliexpress.com · CDN linked
-                                </span>
-                              )}
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate font-semibold text-ink max-w-[200px] 2xl:max-w-[360px]">
+                                {p.title || "Untitled Product"}
+                              </span>
                               {p.source_url && (
                                 <a
                                   href={p.source_url}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="flex items-center gap-0.5 whitespace-nowrap hover:underline"
+                                  className="shrink-0 text-muted hover:text-ink"
+                                  title="Open supplier link"
                                 >
-                                  <span>link</span>
-                                  <ExternalLink size={10} />
+                                  <ExternalLink size={12} />
                                 </a>
                               )}
                             </div>
@@ -967,19 +1038,15 @@ export function CatalogClientView({
                         </div>
                       </td>
 
-                      {/* Image Counts M/V/D */}
-                      <td className="px-2 py-2.5 font-mono text-xs whitespace-nowrap">
-                        <span className="font-semibold text-ink">
-                          M {p.imageCounts.main}
-                        </span>{" "}
-                        ·{" "}
-                        <span className="text-muted">
-                          V {p.imageCounts.variation}
-                        </span>{" "}
-                        ·{" "}
-                        <span className="text-muted">
-                          D {p.imageCounts.description}
-                        </span>
+                      {/* Total Photo Count */}
+                      <td className="px-2 py-2.5 font-mono text-xs text-muted whitespace-nowrap">
+                        {(() => {
+                          const totalPhotos =
+                            p.imageCounts.main +
+                            p.imageCounts.variation +
+                            p.imageCounts.description;
+                          return `${totalPhotos} ${totalPhotos === 1 ? "photo" : "photos"}`;
+                        })()}
                       </td>
 
                       {/* Copy Status */}
@@ -1090,11 +1157,26 @@ export function CatalogClientView({
       {flowModalProductId && (
         <CopywriterFlowModal
           isOpen={Boolean(flowModalProductId)}
-          onClose={() => setFlowModalProductId(null)}
+          onClose={() => {
+            setFlowModalProductId(null);
+            setOpenedFromBatch(false);
+          }}
+          onBackToBatch={
+            openedFromBatch
+              ? () => {
+                  setFlowModalProductId(null);
+                  setOpenedFromBatch(false);
+                  setBatchModalOpen(true);
+                }
+              : undefined
+          }
           workspaceId={workspaceId}
           job={copyStatusMap[flowModalProductId]?.latestJob ?? null}
           copywritingMode={copywritingMode}
           onJobUpdated={(updatedJob) => {
+            setJobs((prev) =>
+              prev.map((j) => (j.id === updatedJob.id ? updatedJob : j))
+            );
             setCopyStatusMap((prev) => {
               const existing = prev[updatedJob.product_id] || {
                 latestDraft: null,
@@ -1114,6 +1196,19 @@ export function CatalogClientView({
           }}
         />
       )}
+
+      <BatchQueueModal
+        open={batchModalOpen}
+        onClose={() => setBatchModalOpen(false)}
+        jobs={jobs}
+        products={initialProducts}
+        onInspectProduct={(productId) => {
+          setBatchModalOpen(false);
+          setOpenedFromBatch(true);
+          setFlowModalProductId(productId);
+        }}
+        onCancelJob={handleCancelJob}
+      />
     </div>
   );
 }

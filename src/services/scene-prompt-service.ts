@@ -1,0 +1,520 @@
+import crypto from "node:crypto";
+import JSZip from "jszip";
+import type { Db } from "./errors";
+import { NotFoundError } from "./errors";
+import type { JobRecord } from "./copywriting-service";
+import type { EvidenceSheetResult } from "./evidence-sheet";
+import { sanitizeImageBuffer } from "./image-metadata-scrubber";
+import type { SceneVariantRecord } from "./scene-generation-service";
+import { getStorageService } from "./storage-service";
+import { fetchImageBuffer } from "@/lib/image-fetch";
+import {
+  ScenePromptOutputSchema,
+  type ScenePromptOutput,
+  type ScenePromptPackItem,
+  type ScenePromptPackPayload,
+} from "@/lib/domain/contracts";
+
+export interface PromptPackImageSource {
+  id: string;
+  storage_kind?: "remote_cdn" | "r2" | string;
+  remote_url?: string | null;
+  r2_key?: string | null;
+}
+
+export interface BatchSceneUploadFile {
+  buffer: Buffer;
+  filename?: string;
+  sourceImageId?: string | null;
+}
+
+export async function enqueueScenePromptsJob(
+  db: Db,
+  workspaceId: string,
+  productId: string
+): Promise<JobRecord> {
+  const { data: product, error: prodErr } = await db
+    .from("source_products")
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .maybeSingle();
+
+  if (prodErr || !product) {
+    throw new NotFoundError("Product");
+  }
+
+  const now = new Date().toISOString();
+  const { data: job, error: jobErr } = await db
+    .from("jobs")
+    .insert({
+      workspace_id: workspaceId,
+      product_id: productId,
+      kind: "scene.prompts",
+      status: "queued",
+      instruction: null,
+      target_fields: [],
+      parent_draft_id: null,
+      progress_stage: "queued",
+      progress_percent: 0,
+      progress_message: "Waiting for I2I prompt analysis.",
+      created_at: now,
+      updated_at: now,
+    })
+    .select()
+    .single();
+
+  if (jobErr || !job) {
+    throw new Error(`Failed to enqueue scene.prompts job: ${jobErr?.message}`);
+  }
+
+  return job as JobRecord;
+}
+
+export async function getLatestScenePromptPack(
+  db: Db,
+  workspaceId: string,
+  productId: string
+): Promise<ScenePromptPackPayload | null> {
+  const { data, error } = await db
+    .from("scene_prompt_packs")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(`Failed to load scene prompt pack: ${error.message}`);
+  }
+
+  return (data as ScenePromptPackPayload | null) ?? null;
+}
+
+export async function saveScenePromptPack(
+  db: Db,
+  params: {
+    workspaceId: string;
+    productId: string;
+    jobId?: string | null;
+    flowPrompt: string;
+    flowReferenceImageId: string | null;
+    prompts: ScenePromptPackItem[];
+  }
+): Promise<ScenePromptPackPayload> {
+  const now = new Date().toISOString();
+  const { data, error } = await db
+    .from("scene_prompt_packs")
+    .insert({
+      workspace_id: params.workspaceId,
+      product_id: params.productId,
+      job_id: params.jobId ?? null,
+      flow_prompt: params.flowPrompt,
+      flow_reference_image_id: params.flowReferenceImageId,
+      prompts: params.prompts,
+      created_at: now,
+      updated_at: now,
+    })
+    .select()
+    .single();
+
+  if (error || !data) {
+    throw new Error(`Failed to save scene prompt pack: ${error?.message}`);
+  }
+
+  return data as ScenePromptPackPayload;
+}
+
+export async function updateScenePromptPackSelections(
+  db: Db,
+  workspaceId: string,
+  productId: string,
+  packId: string,
+  updates: {
+    flowReferenceImageId?: string | null;
+    promptSelections?: Array<{ id: string; referenceImageId: string | null }>;
+  }
+): Promise<ScenePromptPackPayload> {
+  const { data: existing, error: loadErr } = await db
+    .from("scene_prompt_packs")
+    .select("*")
+    .eq("id", packId)
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .maybeSingle();
+
+  if (loadErr || !existing) {
+    throw new NotFoundError("Scene prompt pack");
+  }
+
+  const currentPack = existing as ScenePromptPackPayload;
+  const nextFlowRefId =
+    updates.flowReferenceImageId !== undefined
+      ? updates.flowReferenceImageId
+      : currentPack.flow_reference_image_id;
+
+  let nextPrompts = Array.isArray(currentPack.prompts) ? [...currentPack.prompts] : [];
+  if (updates.promptSelections && updates.promptSelections.length > 0) {
+    const selectionMap = new Map(
+      updates.promptSelections.map((s) => [s.id, s.referenceImageId])
+    );
+    nextPrompts = nextPrompts.map((item) =>
+      selectionMap.has(item.id)
+        ? { ...item, referenceImageId: selectionMap.get(item.id) ?? null }
+        : item
+    );
+  }
+
+  const { data: updated, error: updateErr } = await db
+    .from("scene_prompt_packs")
+    .update({
+      flow_reference_image_id: nextFlowRefId,
+      prompts: nextPrompts,
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", packId)
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .select()
+    .single();
+
+  if (updateErr || !updated) {
+    throw new Error(`Failed to update scene prompt pack: ${updateErr?.message}`);
+  }
+
+  return updated as ScenePromptPackPayload;
+}
+
+export function resolveTileToImageId(
+  manifest: Pick<EvidenceSheetResult["manifest"], "images">,
+  tileNumber: number
+): string | null {
+  const images = manifest?.images ?? [];
+  if (images.length === 0) return null;
+  const match = images.find((img) => img.position === tileNumber);
+  return match ? match.id : images[0].id;
+}
+
+export function buildScenePromptPackInstruction(params: {
+  productTitle: string;
+  specs?: Record<string, unknown>;
+  supplierDescription?: string | null;
+  sheetPath: string;
+}): string {
+  const specsText =
+    params.specs && Object.keys(params.specs).length > 0
+      ? JSON.stringify(params.specs, null, 2)
+      : "{}";
+
+  return [
+    "You are an Etsy product photography director preparing Image-to-Image (I2I) prompts for external free AI generators (Google Flow, Gemini, ChatGPT).",
+    `Inspect the 48-tile product contact sheet image at: ${params.sheetPath}`,
+    "Each tile is labeled with a 1-based badge (#1, #2, etc.).",
+    "",
+    `Product Title: ${params.productTitle}`,
+    `Specs: ${specsText}`,
+    params.supplierDescription
+      ? `Supplier Description: ${params.supplierDescription.slice(0, 1200)}`
+      : "",
+    "",
+    "Requirements:",
+    "1. Select the single cleanest, unobstructed product tile number for `flowTileNumber`.",
+    "2. Write `flowPrompt`: 1-2 crisp sentences instructing an I2I model to preserve the exact product geometry, text, labels, colors, and proportions, followed by 4 numbered distinct Etsy scene variations (e.g., 1. Hero studio lifestyle, 2. Warm natural tabletop, 3. Scale/in-use context, 4. Minimalist gift/flatlay).",
+    "3. Write `prompts`: an array of 4 objects (`id`, `label`, `prompt`, `tileNumber`), each a short, crisp natural-language I2I instruction paired with the best 1-based `tileNumber` from the contact sheet. Every prompt must explicitly preserve the product's exact geometry, printed text, labels, and finish.",
+    "4. Respond with ONLY a strict raw JSON object matching this exact schema (no markdown fences, no commentary):",
+    '{"flowPrompt":"...","flowTileNumber":1,"prompts":[{"id":"scene-1","label":"Hero Studio","prompt":"...","tileNumber":1},{"id":"scene-2","label":"...","prompt":"...","tileNumber":2},{"id":"scene-3","label":"...","prompt":"...","tileNumber":3},{"id":"scene-4","label":"...","prompt":"...","tileNumber":4}]}',
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function extractJsonObject(text: string): unknown {
+  const trimmed = text.trim();
+  const candidates: string[] = [trimmed];
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  if (fenced) candidates.push(fenced[1].trim());
+  const first = trimmed.indexOf("{");
+  const last = trimmed.lastIndexOf("}");
+  if (first >= 0 && last > first) candidates.push(trimmed.slice(first, last + 1));
+  for (const c of candidates) {
+    try {
+      const parsed = JSON.parse(c);
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch {
+      // try next candidate
+    }
+  }
+  return undefined;
+}
+
+function unwrapScenePromptCandidate(initialValue: unknown): ScenePromptOutput | null {
+  let value: unknown = initialValue;
+  for (let depth = 0; depth < 4 && value && typeof value === "object"; depth++) {
+    const obj = value as Record<string, unknown>;
+    if (obj.is_error === true) {
+      throw new Error(`CLI reported an error: ${String(obj.result ?? "unknown")}`);
+    }
+    const parsed = ScenePromptOutputSchema.safeParse(obj);
+    if (parsed.success) {
+      return parsed.data;
+    }
+    const next =
+      obj.structured_output ?? obj.result ?? obj.response ?? obj.output ?? obj.text ?? obj.content;
+    if (typeof next === "string") value = extractJsonObject(next);
+    else if (next && typeof next === "object") value = next;
+    else break;
+  }
+  return null;
+}
+
+export function parseScenePromptOutput(stdout: string): ScenePromptOutput {
+  const direct = unwrapScenePromptCandidate(extractJsonObject(stdout));
+  if (direct) return direct;
+
+  const lines = stdout.split(/\r?\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const parsed = extractJsonObject(line);
+    if (!parsed || typeof parsed !== "object") continue;
+
+    const candidate = unwrapScenePromptCandidate(parsed);
+    if (candidate) return candidate;
+
+    const obj = parsed as Record<string, unknown>;
+    if (obj.type === "assistant" && obj.message && typeof obj.message === "object") {
+      const content = (obj.message as Record<string, unknown>).content;
+      if (Array.isArray(content)) {
+        for (let j = content.length - 1; j >= 0; j--) {
+          const block = content[j];
+          if (block && typeof block === "object") {
+            const text = (block as Record<string, unknown>).text;
+            if (typeof text === "string") {
+              const nested = unwrapScenePromptCandidate(extractJsonObject(text));
+              if (nested) return nested;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  throw new Error("CLI output did not contain a valid ScenePromptOutput JSON object.");
+}
+
+export async function uploadScrubbedScenesBatch(
+  db: Db,
+  workspaceId: string,
+  productId: string,
+  files: BatchSceneUploadFile[]
+): Promise<SceneVariantRecord[]> {
+  if (!files || files.length === 0) {
+    throw new Error("At least one image file is required for batch upload");
+  }
+
+  const { data: product, error: prodErr } = await db
+    .from("source_products")
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .maybeSingle();
+
+  if (prodErr || !product) {
+    throw new NotFoundError("Product");
+  }
+
+  const storage = getStorageService();
+  const savedVariants: SceneVariantRecord[] = [];
+
+  for (const file of files) {
+    const variantId = crypto.randomUUID();
+    const sanitized = await sanitizeImageBuffer(file.buffer, {
+      format: "jpeg",
+      quality: 95,
+    });
+
+    const r2Key = `workspaces/${workspaceId}/products/${productId}/scenes/${variantId}.jpg`;
+    const uploadRes = await storage.upload({
+      key: r2Key,
+      body: sanitized.sanitized_buffer,
+      contentType: "image/jpeg",
+    });
+
+    const record = {
+      id: variantId,
+      product_id: productId,
+      workspace_id: workspaceId,
+      source_image_id: file.sourceImageId ?? null,
+      provider: "google-nanobanana" as const,
+      model_id: "external-i2i",
+      preset_key: "external_i2i_upload",
+      prompt: "External I2I batch upload",
+      strict_product_lock: false,
+      r2_key: r2Key,
+      public_url: uploadRes.publicUrl,
+      width: sanitized.audit.width || 1024,
+      height: sanitized.audit.height || 1024,
+      format: "jpeg" as const,
+      scrub_audit: sanitized.audit,
+      approved: true,
+    };
+
+    const { data: inserted, error: insertErr } = await db
+      .from("scene_variants")
+      .insert(record)
+      .select("*")
+      .single();
+
+    if (insertErr || !inserted) {
+      throw new Error(`Failed to persist uploaded scene variant: ${insertErr?.message}`);
+    }
+
+    savedVariants.push(inserted as SceneVariantRecord);
+  }
+
+  const { error: prodUpdateErr } = await db
+    .from("source_products")
+    .update({ edited_photos_ready: true, updated_at: new Date().toISOString() })
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId);
+
+  if (prodUpdateErr) {
+    throw new Error(`Failed to mark edited_photos_ready: ${prodUpdateErr.message}`);
+  }
+
+  return savedVariants;
+}
+
+function extFromContentType(contentType?: string | null): string {
+  const lower = (contentType || "").toLowerCase();
+  if (lower.includes("png")) return "png";
+  if (lower.includes("webp")) return "webp";
+  return "jpg";
+}
+
+function slugifyLabel(value: string): string {
+  const slug = value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return slug || "scene";
+}
+
+export async function buildPromptPackZip(
+  pack: ScenePromptPackPayload,
+  imagesById: Map<string, PromptPackImageSource>,
+  mode: "flow" | "separate",
+  fetchImage: typeof fetchImageBuffer = fetchImageBuffer
+): Promise<{ zipBuffer: Buffer; filename: string }> {
+  const zip = new JSZip();
+
+  if (mode === "flow") {
+    zip.file("prompt.txt", pack.flow_prompt);
+    const refId = pack.flow_reference_image_id;
+    const refSource = refId ? imagesById.get(refId) : undefined;
+    if (refSource) {
+      const fetched = await fetchImage({
+        storageKind: refSource.storage_kind || "remote_cdn",
+        remoteUrl: refSource.remote_url,
+        r2Key: refSource.r2_key,
+      });
+      const ext = extFromContentType(fetched.contentType);
+      zip.file(`reference.${ext}`, fetched.buffer);
+    }
+
+    const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
+    return {
+      zipBuffer,
+      filename: "scene-prompts-flow.zip",
+    };
+  }
+
+  // Separate mode: deduplicate shared reference images
+  const imageFileById = new Map<string, string>();
+  let imageCounter = 0;
+
+  for (const item of pack.prompts) {
+    const refId = item.referenceImageId;
+    if (!refId || imageFileById.has(refId)) continue;
+    const refSource = imagesById.get(refId);
+    if (!refSource) continue;
+
+    imageCounter += 1;
+    const fetched = await fetchImage({
+      storageKind: refSource.storage_kind || "remote_cdn",
+      remoteUrl: refSource.remote_url,
+      r2Key: refSource.r2_key,
+    });
+    const ext = extFromContentType(fetched.contentType);
+    const relPath = `images/${String(imageCounter).padStart(2, "0")}-${refId}.${ext}`;
+    imageFileById.set(refId, relPath);
+    zip.file(relPath, fetched.buffer);
+  }
+
+  const combinedLines: string[] = [];
+  pack.prompts.forEach((item, idx) => {
+    const num = String(idx + 1).padStart(2, "0");
+    const refPath = item.referenceImageId ? imageFileById.get(item.referenceImageId) : undefined;
+    const folderName = `${num}-${slugifyLabel(item.label)}`;
+    const folderContent = [
+      `Scene ${idx + 1}: ${item.label}`,
+      refPath ? `Reference Image: ${refPath}` : "Reference Image: (none)",
+      "",
+      item.prompt,
+      "",
+    ].join("\n");
+
+    zip.file(`${folderName}/prompt.txt`, folderContent);
+    combinedLines.push(folderContent);
+  });
+
+  zip.file("prompts.txt", combinedLines.join("\n---\n\n"));
+
+  const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
+  return {
+    zipBuffer,
+    filename: "scene-prompts-separate.zip",
+  };
+}
+
+export async function buildCleanScenesZip(
+  db: Db,
+  workspaceId: string,
+  productId: string,
+  fetchImage: typeof fetchImageBuffer = fetchImageBuffer
+): Promise<{ zipBuffer: Buffer; filename: string }> {
+  const { data: variants, error } = await db
+    .from("scene_variants")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .order("created_at", { ascending: true });
+
+  if (error) {
+    throw new Error(`Failed to list scene variants: ${error.message}`);
+  }
+
+  if (!variants || variants.length === 0) {
+    throw new NotFoundError("Scene variants");
+  }
+
+  const zip = new JSZip();
+  for (let i = 0; i < variants.length; i += 1) {
+    const variant = variants[i] as SceneVariantRecord;
+    const fetched = await fetchImage({
+      storageKind: variant.r2_key ? "r2" : "remote_cdn",
+      r2Key: variant.r2_key,
+      remoteUrl: variant.public_url,
+    });
+    const ext = variant.format === "png" || variant.format === "webp" ? variant.format : "jpg";
+    const fileName = `scene-${String(i + 1).padStart(2, "0")}-${variant.id.slice(0, 8)}.${ext}`;
+    zip.file(fileName, fetched.buffer);
+  }
+
+  const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
+  return {
+    zipBuffer,
+    filename: `clean-scenes-${productId.slice(0, 8)}.zip`,
+  };
+}

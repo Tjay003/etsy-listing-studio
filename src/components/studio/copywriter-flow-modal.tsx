@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   X,
@@ -17,9 +17,14 @@ import {
   Image as ImageIcon,
   BookOpen,
   CheckCircle2,
+  ArrowLeft,
+  ChevronDown,
+  ChevronRight,
+  GitBranch,
 } from "lucide-react";
 import type { JobRecord } from "@/services/copywriting-service";
 import { JOB_PROGRESS_MILESTONES } from "@/lib/domain/contracts";
+import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 
 export interface CopywriterFlowTelemetry {
   imageCount?: number;
@@ -36,6 +41,7 @@ export interface CopywriterFlowModalProps {
   job: JobRecord | null;
   copywritingMode: "cli_queue" | "direct_api";
   onJobUpdated?: (job: JobRecord) => void;
+  onBackToBatch?: () => void;
   telemetry?: CopywriterFlowTelemetry;
 }
 
@@ -384,7 +390,7 @@ function NodeCard({
 
       <p className="font-mono text-[11px] leading-snug break-words">
         {state === "active" && job?.progress_message
-          ? job.progress_message
+          ? parseProgressMessage(job.progress_message).summary || step.description
           : step.description}
       </p>
 
@@ -411,10 +417,18 @@ export function CopywriterFlowModal({
   job,
   copywritingMode,
   onJobUpdated,
+  onBackToBatch,
   telemetry,
 }: CopywriterFlowModalProps) {
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
+  const [consoleOpen, setConsoleOpen] = useState(true);
+  const [showGraph, setShowGraph] = useState(false);
+  const consoleScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const { summary: progressSummary, logs: progressLogs } = parseProgressMessage(
+    job?.progress_message
+  );
 
   useEffect(() => {
     if (!isOpen) return;
@@ -426,7 +440,17 @@ export function CopywriterFlowModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, onClose]);
 
+  useEffect(() => {
+    if (!consoleOpen || !consoleScrollRef.current) return;
+    consoleScrollRef.current.scrollTop = consoleScrollRef.current.scrollHeight;
+  }, [progressLogs, consoleOpen]);
+
   if (!isOpen) return null;
+
+  const isWaitingForCli =
+    copywritingMode === "cli_queue" &&
+    (job?.status === "queued" || job?.status === "processing");
+  const showCliConsole = progressLogs.length > 0 || isWaitingForCli;
 
   const canCancel =
     Boolean(job) && (job?.status === "queued" || job?.status === "processing");
@@ -492,6 +516,16 @@ export function CopywriterFlowModal({
         {/* Modal Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-line bg-bg-2 px-5 py-4">
           <div className="flex flex-wrap items-center gap-2.5">
+            {onBackToBatch && (
+              <button
+                type="button"
+                onClick={onBackToBatch}
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-bg whitespace-nowrap cursor-pointer"
+              >
+                <ArrowLeft size={13} />
+                <span>Back to Batch</span>
+              </button>
+            )}
             <h2
               id="copywriter-flow-modal-title"
               className="font-display text-base font-extrabold text-ink"
@@ -580,23 +614,160 @@ export function CopywriterFlowModal({
             </div>
 
             <p className="font-mono text-xs text-ink">
-              {job?.progress_message ||
+              {progressSummary ||
                 "No active copywriting run. Trigger Regenerate or a field tweak to start."}
             </p>
           </div>
 
-          {/* n8n-Style Connected Node Workflow */}
+          {/* Collapsible Live CLI Console */}
+          {showCliConsole && (
+            <div className="rounded-control border-2 border-line bg-[#18181B] text-[#F7F3EC] overflow-hidden shadow-hard-xs">
+              <button
+                type="button"
+                onClick={() => setConsoleOpen((prev) => !prev)}
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2 border-b border-white/10 bg-[#18181B] hover:bg-white/5 font-mono text-xs font-bold cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-2 text-emerald-400">
+                  {consoleOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                  <span>&gt;_ Live CLI</span>
+                  {job?.status === "processing" && (
+                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                  )}
+                </span>
+                <span className="text-[11px] font-normal text-[#F7F3EC]/60">
+                  {progressLogs.length > 0
+                    ? `${progressLogs.length} ${progressLogs.length === 1 ? "line" : "lines"}`
+                    : "waiting"}
+                </span>
+              </button>
+
+              {consoleOpen && (
+                <div
+                  ref={consoleScrollRef}
+                  className="max-h-44 overflow-y-auto px-3.5 py-2.5 font-mono text-[11px] leading-relaxed space-y-1"
+                >
+                  {progressLogs.length > 0 ? (
+                    progressLogs.map((line, idx) => (
+                      <div
+                        key={`${idx}-${line}`}
+                        className={
+                          line.includes("Error:") || line.includes("failed:")
+                            ? "text-rose-400 break-words"
+                            : line.includes("Tool ->")
+                            ? "text-emerald-300 break-words"
+                            : "text-[#F7F3EC] break-words"
+                        }
+                      >
+                        {line}
+                      </div>
+                    ))
+                  ) : (
+                    <div className="text-emerald-300/80 animate-pulse">
+                      {job?.status === "queued"
+                        ? "Queued for local CLI worker (waiting for worker to claim)..."
+                        : "Waiting for CLI stream output..."}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6-Step Progress Checklist (Default) / Architecture Graph Toggle */}
           <div className="rounded-card border-2 border-line bg-bg p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-[11px] font-bold uppercase tracking-wider text-muted">
-                n8n-Style Node Graph · 2 Inputs → 6 Stages
+                {showGraph
+                  ? "n8n-Style Node Graph · 2 Inputs → 6 Stages"
+                  : "Pipeline Progress · 6 Stages"}
               </span>
-              <span className="font-mono text-[10px] text-muted">
-                Live telemetry &amp; edge state
-              </span>
+              <button
+                type="button"
+                aria-expanded={showGraph}
+                onClick={() => setShowGraph((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-control border-1.5 border-line font-mono text-[11px] font-bold shadow-hard-xs transition-colors cursor-pointer ${
+                  showGraph
+                    ? "bg-ink text-bg"
+                    : "bg-card text-ink hover:bg-bg-2"
+                }`}
+              >
+                <GitBranch size={12} />
+                <span>Architecture / Graph</span>
+              </button>
             </div>
 
-            {/* Tier 1: Dual Input Branches -> Stage 1 (Queued / Claimed) */}
+            {!showGraph ? (
+              <ol className="space-y-2">
+                {PIPELINE_STEPS.map((step, idx) => {
+                  const state = getStepState(job, idx);
+                  const StepIcon = step.icon;
+                  const toneClass =
+                    state === "completed"
+                      ? "bg-ok-bg text-ok-fg border-line"
+                      : state === "active"
+                      ? "bg-warn-bg text-warn-fg border-line ring-2 ring-accent"
+                      : state === "failed"
+                      ? "bg-danger-bg text-danger-fg border-line"
+                      : state === "cancelled"
+                      ? "bg-warn-bg text-warn-fg border-line opacity-85"
+                      : "bg-card text-muted border-line/60";
+                  const statusLabel =
+                    state === "completed"
+                      ? "Done"
+                      : state === "active"
+                      ? job?.progress_stage === "claimed"
+                        ? "Claimed"
+                        : "Running"
+                      : state === "failed"
+                      ? "Failed"
+                      : state === "cancelled"
+                      ? "Cancelled"
+                      : "Pending";
+
+                  return (
+                    <li
+                      key={step.id}
+                      className={`flex items-start gap-3 rounded-control border-2 p-3 transition-all ${toneClass}`}
+                    >
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border-1.5 border-line bg-card text-ink">
+                        {state === "completed" ? (
+                          <Check size={14} className="stroke-[3]" />
+                        ) : state === "active" ? (
+                          <StepIcon size={14} className="animate-pulse" />
+                        ) : state === "failed" ? (
+                          <AlertTriangle size={14} />
+                        ) : state === "cancelled" ? (
+                          <Ban size={14} />
+                        ) : (
+                          <StepIcon size={14} />
+                        )}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-display text-xs font-bold">
+                            {step.number}. {step.label}
+                          </span>
+                          <span className="inline-flex items-center gap-1 rounded-full border border-line bg-card px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-ink">
+                            {state === "active" && (
+                              <span className="h-1.5 w-1.5 rounded-full bg-accent animate-pulse" />
+                            )}
+                            {statusLabel}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 font-mono text-[11px] leading-snug break-words">
+                          {state === "active" && job?.progress_message
+                            ? parseProgressMessage(job.progress_message).summary ||
+                              step.description
+                            : step.description}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            ) : (
+              <>
+                {/* Tier 1: Dual Input Branches -> Stage 1 (Queued / Claimed) */}
             <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-0">
               <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-1 gap-2.5 md:w-[44%] shrink-0">
                 {/* Input Branch 1: Supplier Photos */}
@@ -743,6 +914,8 @@ export function CopywriterFlowModal({
                 />
               </div>
             </div>
+              </>
+            )}
           </div>
 
           {/* Job Timestamps & Error Details */}

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Wand2,
   Sparkles,
@@ -10,11 +10,11 @@ import {
   Download,
   Trash2,
   Columns,
-  Image as ImageIcon,
-  Grid,
   Loader2,
   AlertCircle,
-  ExternalLink,
+  SlidersHorizontal,
+  Copy,
+  Upload,
 } from "lucide-react";
 import {
   ForensicsAuditModal,
@@ -42,6 +42,30 @@ export interface StudioProduct {
   reference_image_id: string | null;
   edited_photos_ready: boolean;
   images?: StudioProductImage[];
+}
+
+export interface ScenePromptItem {
+  id: string;
+  label: string;
+  prompt: string;
+  referenceImageId: string;
+  tileNumber?: number;
+}
+
+export interface ScenePromptPack {
+  id: string;
+  flow_prompt: string;
+  flow_reference_image_id: string;
+  prompts: ScenePromptItem[];
+}
+
+export interface ScenePromptsJob {
+  id?: string;
+  status: string;
+  progress_stage: string | null;
+  progress_percent: number;
+  progress_message: string | null;
+  error: string | null;
 }
 
 export interface SceneStudioPaneProps {
@@ -93,10 +117,8 @@ export function SceneStudioPane({
   const scenesEnabled = aiCapabilities ? aiCapabilities.scenesEnabled : true;
   const images = product.images || [];
 
-  // Active Tab
-  const [activeTab, setActiveTab] = useState<"studio" | "photos" | "sheet">("studio");
-
   // Generator Controls
+  const [optionsOpen, setOptionsOpen] = useState<boolean>(false);
   const [selectedReferenceId, setSelectedReferenceId] = useState<string>(
     product.reference_image_id || images[0]?.id || ""
   );
@@ -119,6 +141,218 @@ export function SceneStudioPane({
 
   // Action loading states
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+
+  // Free I2I Prompt Pack State
+  const [promptPack, setPromptPack] = useState<ScenePromptPack | null>(null);
+  const [promptJob, setPromptJob] = useState<ScenePromptsJob | null>(null);
+  const [isLoadingPrompts, setIsLoadingPrompts] = useState<boolean>(false);
+  const [isSuggestingPrompts, setIsSuggestingPrompts] = useState<boolean>(false);
+  const [promptError, setPromptError] = useState<string | null>(null);
+  const [promptMode, setPromptMode] = useState<"flow" | "separate">("flow");
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Batch Drop Generated Scenes State
+  const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
+  const [isUploadingBatch, setIsUploadingBatch] = useState<boolean>(false);
+  const [batchUploadError, setBatchUploadError] = useState<string | null>(null);
+  const [batchUploadSuccess, setBatchUploadSuccess] = useState<string | null>(null);
+  const batchFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isPromptJobActive = Boolean(
+    promptJob &&
+      (promptJob.status === "queued" || promptJob.status === "processing")
+  );
+
+  const fetchScenePrompts = useCallback(async () => {
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts`
+      );
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data.ok) {
+        setPromptPack(data.pack ?? null);
+        setPromptJob(data.activeJob ?? null);
+        if (data.activeJob?.status === "failed" && data.activeJob.error) {
+          setPromptError(data.activeJob.error);
+        }
+      }
+    } catch {
+      // Non-fatal initial/poll fetch error
+    }
+  }, [workspaceId, product.id]);
+
+  useEffect(() => {
+    let mounted = true;
+    setIsLoadingPrompts(true);
+    fetchScenePrompts().finally(() => {
+      if (mounted) setIsLoadingPrompts(false);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [fetchScenePrompts]);
+
+  useEffect(() => {
+    if (!isPromptJobActive) return;
+    const interval = setInterval(() => {
+      void fetchScenePrompts();
+    }, 2000);
+    return () => clearInterval(interval);
+  }, [isPromptJobActive, fetchScenePrompts]);
+
+  const handleSuggestPrompts = async () => {
+    setIsSuggestingPrompts(true);
+    setPromptError(null);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts`,
+        { method: "POST" }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to queue I2I prompt generation");
+      }
+      if (data.job) {
+        setPromptJob(data.job);
+      } else {
+        await fetchScenePrompts();
+      }
+    } catch (err: unknown) {
+      setPromptError(
+        err instanceof Error ? err.message : "Failed to suggest I2I prompts"
+      );
+    } finally {
+      setIsSuggestingPrompts(false);
+    }
+  };
+
+  const handleSwapFlowImage = async (imageId: string) => {
+    if (!promptPack) return;
+    const previous = promptPack;
+    setPromptPack({ ...promptPack, flow_reference_image_id: imageId });
+    setPromptError(null);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            packId: promptPack.id,
+            flowReferenceImageId: imageId,
+          }),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Failed to save reference image swap");
+      }
+    } catch (err: unknown) {
+      setPromptPack(previous);
+      setPromptError(
+        err instanceof Error ? err.message : "Failed to save reference image swap"
+      );
+    }
+  };
+
+  const handleSwapSeparateImage = async (promptId: string, imageId: string) => {
+    if (!promptPack) return;
+    const previous = promptPack;
+    const updatedPrompts = promptPack.prompts.map((item) =>
+      item.id === promptId ? { ...item, referenceImageId: imageId } : item
+    );
+    setPromptPack({ ...promptPack, prompts: updatedPrompts });
+    setPromptError(null);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            packId: promptPack.id,
+            prompts: updatedPrompts,
+          }),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Failed to save reference image swap");
+      }
+    } catch (err: unknown) {
+      setPromptPack(previous);
+      setPromptError(
+        err instanceof Error ? err.message : "Failed to save reference image swap"
+      );
+    }
+  };
+
+  const handleCopyPrompt = async (key: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => {
+        setCopiedKey((current) => (current === key ? null : current));
+      }, 2000);
+    } catch {
+      setPromptError("Could not copy to clipboard");
+    }
+  };
+
+  const handleBatchFiles = async (fileList: FileList | File[]) => {
+    const files = Array.from(fileList).filter(
+      (f) => f.type.startsWith("image/") || /\.(png|jpe?g|webp|avif)$/i.test(f.name)
+    );
+    if (files.length === 0) {
+      setBatchUploadError("Please select or drop image files (PNG, JPG, WebP).");
+      return;
+    }
+
+    setIsUploadingBatch(true);
+    setBatchUploadError(null);
+    setBatchUploadSuccess(null);
+
+    try {
+      const formData = new FormData();
+      for (const file of files) {
+        formData.append("files", file);
+      }
+
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scenes/batch-upload`,
+        {
+          method: "POST",
+          body: formData,
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to upload and scrub scenes");
+      }
+
+      const uploaded: SceneVariantRecord[] = data.variants || [];
+      const existingIds = new Set(uploaded.map((v) => v.id));
+      const merged = [
+        ...uploaded,
+        ...variants.filter((v) => !existingIds.has(v.id)),
+      ];
+      setVariants(merged);
+      onVariantsUpdated?.(merged);
+      setBatchUploadSuccess(
+        `Scrubbed & saved ${uploaded.length} clean ${uploaded.length === 1 ? "scene" : "scenes"}`
+      );
+    } catch (err: unknown) {
+      setBatchUploadError(
+        err instanceof Error ? err.message : "Batch upload failed"
+      );
+    } finally {
+      setIsUploadingBatch(false);
+      if (batchFileInputRef.current) {
+        batchFileInputRef.current.value = "";
+      }
+    }
+  };
 
   // Counts of images
   const mainCount = images.filter((i) => i.role === "main").length;
@@ -261,65 +495,367 @@ export function SceneStudioPane({
 
   const approvedCount = variants.filter((v) => v.approved).length;
 
+  const getImageOptionLabel = (img: StudioProductImage, idx: number) => {
+    const base = `${img.role.toUpperCase().slice(0, 4)} ${idx + 1}`;
+    return img.variation_name ? `${base} · ${img.variation_name}` : base;
+  };
+
+  const flowRefImage =
+    images.find((i) => i.id === promptPack?.flow_reference_image_id) || images[0];
+
   return (
-    <section
-      aria-label="Visual assets"
-      className="flex flex-col gap-4 min-w-0"
-      style={{ flex: "55 1 600px" }}
-    >
-      {/* Visual Asset Tabs */}
-      <div
-        role="tablist"
-        className="flex max-w-full items-center self-start overflow-x-auto rounded-control border bg-card shadow-hard-sm"
-      >
-        <button
-          role="tab"
-          aria-selected={activeTab === "studio"}
-          onClick={() => setActiveTab("studio")}
-          className={`flex h-10 shrink-0 whitespace-nowrap items-center gap-2 px-3.5 text-sm font-bold ${
-            activeTab === "studio"
-              ? "bg-ink text-bg"
-              : "text-ink hover:bg-bg-2"
-          }`}
-        >
-          <Wand2 size={16} />
-          Scene Studio
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === "photos"}
-          onClick={() => setActiveTab("photos")}
-          className={`flex h-10 shrink-0 whitespace-nowrap items-center gap-2 border-l px-3.5 text-sm font-semibold ${
-            activeTab === "photos"
-              ? "bg-ink text-bg"
-              : "text-ink hover:bg-bg-2"
-          }`}
-        >
-          <ImageIcon size={16} />
-          Supplier photos
-          <span className="font-mono text-xs text-muted">
-            {images.length}
-          </span>
-        </button>
-        <button
-          role="tab"
-          aria-selected={activeTab === "sheet"}
-          onClick={() => setActiveTab("sheet")}
-          className={`flex h-10 shrink-0 whitespace-nowrap items-center gap-2 border-l px-3.5 text-sm font-semibold ${
-            activeTab === "sheet"
-              ? "bg-ink text-bg"
-              : "text-ink hover:bg-bg-2"
-          }`}
-        >
-          <Grid size={16} />
-          48-tile contact sheet
-        </button>
+    <div className="flex flex-col gap-4 min-w-0">
+      {/* Free I2I Prompt Pack ($0) Card */}
+      <div className="card flex flex-col gap-4 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-base font-bold text-ink sm:text-lg">
+              Free I2I Prompt Pack ($0)
+            </h2>
+            <span className="chip bg-accent/20 text-ink">$0 CLI</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSuggestPrompts}
+            disabled={isSuggestingPrompts || isPromptJobActive || images.length === 0}
+            className="btn-primary min-h-[38px] px-3.5 text-xs sm:text-sm"
+          >
+            {isSuggestingPrompts || isPromptJobActive ? (
+              <>
+                <Loader2 size={15} className="animate-spin" />
+                <span>
+                  {isPromptJobActive && promptJob?.progress_percent
+                    ? `Scanning ${promptJob.progress_percent}%`
+                    : "Scanning..."}
+                </span>
+              </>
+            ) : (
+              <>
+                <Sparkles size={15} />
+                <span>Suggest I2I Prompts</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {isPromptJobActive && promptJob && (
+          <div className="flex flex-col gap-1.5 rounded-control border bg-bg-2 p-3 text-xs">
+            <div className="flex items-center justify-between gap-2 font-mono font-bold text-ink">
+              <span>
+                {promptJob.progress_stage || promptJob.status.toUpperCase()}
+              </span>
+              <span>{promptJob.progress_percent ?? 0}%</span>
+            </div>
+            {promptJob.progress_message && (
+              <p className="text-muted">{promptJob.progress_message}</p>
+            )}
+          </div>
+        )}
+
+        {promptError && (
+          <div className="flex items-center gap-2 rounded-control border border-danger-fg bg-danger-bg p-3 text-xs font-semibold text-danger-fg">
+            <AlertCircle size={16} className="shrink-0" />
+            <span>{promptError}</span>
+          </div>
+        )}
+
+        {isLoadingPrompts && !promptPack ? (
+          <div className="flex items-center gap-2 py-4 text-xs text-muted">
+            <Loader2 size={14} className="animate-spin" />
+            <span>Loading prompt pack...</span>
+          </div>
+        ) : !promptPack ? (
+          <div className="rounded-control border border-dashed bg-bg p-4 text-xs text-muted">
+            Click <strong className="text-ink">Suggest I2I Prompts</strong> to scan the
+            48-tile contact sheet and generate ready-to-use prompts &amp; reference
+            image picks for Google Flow, Gemini, or ChatGPT.
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3.5">
+            {/* Mode Toggle */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div
+                role="tablist"
+                aria-label="I2I prompt mode"
+                className="inline-flex max-w-full flex-wrap rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={promptMode === "flow"}
+                  onClick={() => setPromptMode("flow")}
+                  className={`h-9 px-3 font-display text-xs font-bold transition-colors cursor-pointer ${
+                    promptMode === "flow"
+                      ? "bg-ink text-bg"
+                      : "bg-card text-ink hover:bg-bg-2"
+                  }`}
+                >
+                  Google Flow (1 Image → 4 Scenes)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={promptMode === "separate"}
+                  onClick={() => setPromptMode("separate")}
+                  className={`h-9 px-3 font-display text-xs font-bold border-l-2 border-line transition-colors cursor-pointer ${
+                    promptMode === "separate"
+                      ? "bg-ink text-bg"
+                      : "bg-card text-ink hover:bg-bg-2"
+                  }`}
+                >
+                  4 Separate Prompts
+                </button>
+              </div>
+
+              <a
+                href={`/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts/download?mode=${promptMode}`}
+                className="btn-secondary min-h-[36px] px-3 text-xs"
+              >
+                <Download size={14} />
+                <span>
+                  {promptMode === "flow"
+                    ? "Download Pack (.zip)"
+                    : "Download All (.zip)"}
+                </span>
+              </a>
+            </div>
+
+            {promptMode === "flow" ? (
+              <div className="flex flex-col gap-3 rounded-control border-2 border-line bg-bg p-3.5 sm:flex-row">
+                <div className="flex shrink-0 flex-col gap-2 sm:w-36">
+                  <div className="aspect-square w-28 overflow-hidden rounded-control border-2 border-line bg-card shadow-hard-xs sm:w-full">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={getImageUrl(flowRefImage)}
+                      alt="Google Flow reference"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <select
+                    aria-label="Swap Image for Google Flow"
+                    value={promptPack.flow_reference_image_id || flowRefImage?.id || ""}
+                    onChange={(e) => handleSwapFlowImage(e.target.value)}
+                    disabled={images.length === 0}
+                    className="h-8 w-full rounded-control border border-line bg-card px-2 font-mono text-[11px] font-bold text-ink outline-none"
+                  >
+                    {images.map((img, idx) => (
+                      <option key={img.id} value={img.id}>
+                        Swap Image: {getImageOptionLabel(img, idx)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-1 flex-col gap-2 min-w-0">
+                  <textarea
+                    readOnly
+                    value={promptPack.flow_prompt}
+                    aria-label="Google Flow combined prompt"
+                    className="min-h-[140px] w-full flex-1 rounded-control border-2 border-line bg-card p-3 font-mono text-xs leading-relaxed text-ink outline-none"
+                  />
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyPrompt("flow", promptPack.flow_prompt)}
+                      className="btn-secondary min-h-[34px] px-3 text-xs"
+                    >
+                      {copiedKey === "flow" ? (
+                        <>
+                          <Check size={14} className="text-accent" />
+                          <span>Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={14} />
+                          <span>Copy Prompt</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {promptPack.prompts.map((item) => {
+                  const itemRefImg =
+                    images.find((i) => i.id === item.referenceImageId) || images[0];
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex flex-col gap-2.5 rounded-control border-2 border-line bg-bg p-3 shadow-hard-xs"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <div className="h-16 w-16 shrink-0 overflow-hidden rounded-control border border-line bg-card">
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={getImageUrl(itemRefImg)}
+                            alt={item.label}
+                            className="h-full w-full object-cover"
+                          />
+                        </div>
+                        <div className="flex flex-1 flex-col gap-1 min-w-0">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="truncate text-xs font-bold text-ink">
+                              {item.label}
+                            </span>
+                            {item.tileNumber !== undefined && (
+                              <span className="font-mono text-[10px] text-muted">
+                                #{item.tileNumber}
+                              </span>
+                            )}
+                          </div>
+                          <select
+                            aria-label={`Swap Image for ${item.label}`}
+                            value={item.referenceImageId || itemRefImg?.id || ""}
+                            onChange={(e) =>
+                              handleSwapSeparateImage(item.id, e.target.value)
+                            }
+                            disabled={images.length === 0}
+                            className="h-7 w-full rounded-control border border-line bg-card px-1.5 font-mono text-[10px] font-bold text-ink outline-none"
+                          >
+                            {images.map((img, idx) => (
+                              <option key={img.id} value={img.id}>
+                                Swap Image: {getImageOptionLabel(img, idx)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <p className="flex-1 rounded-control border border-line/50 bg-card p-2.5 font-mono text-[11px] leading-relaxed text-ink">
+                        {item.prompt}
+                      </p>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyPrompt(item.id, item.prompt)}
+                          className="btn-secondary min-h-[32px] px-2.5 text-xs"
+                        >
+                          {copiedKey === item.id ? (
+                            <>
+                              <Check size={13} className="text-accent" />
+                              <span>Copied!</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={13} />
+                              <span>Copy Prompt</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {activeTab === "studio" && (
-        <>
-          {/* Generator Workbench Card */}
-          <div className="card flex flex-col gap-4 p-4 sm:p-5">
+      {/* Batch Drop Generated Scenes Card */}
+      <div className="card flex flex-col gap-3 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col">
+            <h2 className="text-base font-bold text-ink">
+              Batch Drop Generated Scenes
+            </h2>
+            <p className="text-xs text-muted">
+              Drop images from Google Flow, Gemini, or ChatGPT to auto-strip EXIF/C2PA
+              metadata and save to gallery.
+            </p>
+          </div>
+
+          {variants.length > 0 && (
+            <a
+              href={`/api/workspaces/${workspaceId}/products/${product.id}/scenes/download`}
+              className="btn-secondary min-h-[36px] px-3 text-xs"
+            >
+              <Download size={14} />
+              <span>Download Clean Scenes (.zip)</span>
+            </a>
+          )}
+        </div>
+
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDraggingFiles(true);
+          }}
+          onDragLeave={() => setIsDraggingFiles(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDraggingFiles(false);
+            if (e.dataTransfer.files?.length) {
+              void handleBatchFiles(e.dataTransfer.files);
+            }
+          }}
+          onClick={() => batchFileInputRef.current?.click()}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              batchFileInputRef.current?.click();
+            }
+          }}
+          className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-control border-2 border-dashed p-5 text-center transition-colors ${
+            isDraggingFiles
+              ? "border-accent bg-accent/10"
+              : "border-line/60 bg-bg hover:border-line hover:bg-bg-2"
+          }`}
+        >
+          <input
+            ref={batchFileInputRef}
+            type="file"
+            multiple
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files?.length) {
+                void handleBatchFiles(e.target.files);
+              }
+            }}
+          />
+          {isUploadingBatch ? (
+            <>
+              <Loader2 size={22} className="animate-spin text-accent" />
+              <span className="text-xs font-bold text-ink">
+                Scrubbing metadata &amp; saving scenes...
+              </span>
+            </>
+          ) : (
+            <>
+              <Upload size={20} className="text-ink/70" />
+              <span className="text-xs font-bold text-ink">
+                Drag &amp; drop generated scenes here, or click to select files
+              </span>
+              <span className="font-mono text-[10px] text-muted">
+                AUTO-SCRUBS EXIF &amp; C2PA · APPROVES INTO GALLERY
+              </span>
+            </>
+          )}
+        </div>
+
+        {batchUploadError && (
+          <div className="flex items-center gap-2 rounded-control border border-danger-fg bg-danger-bg p-2.5 text-xs font-semibold text-danger-fg">
+            <AlertCircle size={15} className="shrink-0" />
+            <span>{batchUploadError}</span>
+          </div>
+        )}
+
+        {batchUploadSuccess && (
+          <div className="flex items-center gap-2 rounded-control border border-line bg-accent/20 p-2.5 text-xs font-bold text-ink">
+            <Check size={15} className="shrink-0 text-accent" />
+            <span>{batchUploadSuccess}</span>
+          </div>
+        )}
+      </div>
+
+      {/* Generator Workbench Card */}
+      <div className="card flex flex-col gap-4 p-4 sm:p-5">
             {/* Step 1: Reference Photo Carousel */}
             <div className="flex flex-col gap-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -371,68 +907,93 @@ export function SceneStudioPane({
               )}
             </div>
 
-            {/* Step 2: Provider & Strict Lock Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-control border bg-bg-2 p-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-3">
-                <span className="text-sm font-bold text-ink">2. Provider</span>
-                <div
-                  role="radiogroup"
-                  aria-label="Image provider"
-                  className="inline-flex max-w-full overflow-x-auto rounded-control border bg-card shadow-hard-sm"
-                >
+            {/* Step 2: Scene Preset + Compact Options Toggle */}
+            <div className="flex flex-col gap-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-bold text-ink">2. Scene Preset</span>
+                <div className="relative">
                   <button
                     type="button"
-                    role="radio"
-                    aria-checked={provider === "openai-gpt-image"}
-                    onClick={() => setProvider("openai-gpt-image")}
-                    className={`flex h-9 shrink-0 whitespace-nowrap items-center gap-2 px-3 text-xs font-bold transition-colors ${
-                      provider === "openai-gpt-image"
+                    aria-expanded={optionsOpen}
+                    onClick={() => setOptionsOpen((prev) => !prev)}
+                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border-2 border-line font-display text-xs font-bold shadow-hard-xs transition-colors cursor-pointer ${
+                      optionsOpen
                         ? "bg-ink text-bg"
-                        : "text-ink hover:bg-bg-2"
+                        : "bg-card text-ink hover:bg-bg-2"
                     }`}
                   >
-                    GPT Image 1.5
-                    <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[9px] font-bold text-accent-on">
-                      HIGH FIDELITY
+                    <SlidersHorizontal size={13} />
+                    <span>Options</span>
+                    <span className="font-mono text-[10px] opacity-75">
+                      · {provider === "openai-gpt-image" ? "GPT 1.5" : "NanoBanana"}
+                      {strictLock ? " · Lock" : ""}
                     </span>
                   </button>
-                  <button
-                    type="button"
-                    role="radio"
-                    aria-checked={provider === "google-nanobanana"}
-                    onClick={() => setProvider("google-nanobanana")}
-                    className={`flex h-9 shrink-0 whitespace-nowrap items-center border-l px-3 text-xs font-bold transition-colors ${
-                      provider === "google-nanobanana"
-                        ? "bg-ink text-bg"
-                        : "text-ink hover:bg-bg-2"
-                    }`}
-                  >
-                    NanoBanana 2.5
-                  </button>
+
+                  {optionsOpen && (
+                    <div className="mt-2 sm:mt-0 sm:absolute sm:right-0 sm:top-full sm:z-20 sm:w-[340px] rounded-control border-2 border-line bg-card p-3 shadow-hard-md flex flex-col gap-3">
+                      <div className="flex flex-col gap-1.5">
+                        <span className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+                          Image Provider
+                        </span>
+                        <div
+                          role="radiogroup"
+                          aria-label="Image provider"
+                          className="inline-flex w-full overflow-x-auto rounded-control border bg-card shadow-hard-sm"
+                        >
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={provider === "openai-gpt-image"}
+                            onClick={() => setProvider("openai-gpt-image")}
+                            className={`flex flex-1 h-9 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 px-2.5 text-xs font-bold transition-colors cursor-pointer ${
+                              provider === "openai-gpt-image"
+                                ? "bg-ink text-bg"
+                                : "text-ink hover:bg-bg-2"
+                            }`}
+                          >
+                            GPT Image 1.5
+                            <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[9px] font-bold text-accent-on">
+                              HI-FI
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            role="radio"
+                            aria-checked={provider === "google-nanobanana"}
+                            onClick={() => setProvider("google-nanobanana")}
+                            className={`flex flex-1 h-9 shrink-0 whitespace-nowrap items-center justify-center border-l px-2.5 text-xs font-bold transition-colors cursor-pointer ${
+                              provider === "google-nanobanana"
+                                ? "bg-ink text-bg"
+                                : "text-ink hover:bg-bg-2"
+                            }`}
+                          >
+                            NanoBanana 2.5
+                          </button>
+                        </div>
+                      </div>
+
+                      <label className="flex cursor-pointer select-none items-center justify-between gap-2 text-xs font-bold text-ink pt-1 border-t border-line/30">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Lock size={14} className="text-ink" />
+                          Strict 1:1 Product Lock
+                        </span>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={strictLock}
+                          onClick={() => setStrictLock(!strictLock)}
+                          className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-line p-0.5 transition-colors cursor-pointer ${
+                            strictLock ? "bg-accent justify-end" : "bg-card justify-start"
+                          }`}
+                        >
+                          <span className="h-4 w-4 rounded-full bg-ink" />
+                        </button>
+                      </label>
+                    </div>
+                  )}
                 </div>
               </div>
-
-              {/* Strict Product Lock Switch */}
-              <label className="flex cursor-pointer select-none items-center gap-2 text-xs font-bold text-ink sm:text-sm">
-                <Lock size={15} className="text-ink" />
-                Strict 1:1 Product Lock
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={strictLock}
-                  onClick={() => setStrictLock(!strictLock)}
-                  className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-line p-0.5 transition-colors ${
-                    strictLock ? "bg-accent justify-end" : "bg-card justify-start"
-                  }`}
-                >
-                  <span className="h-4 w-4 rounded-full bg-ink" />
-                </button>
-              </label>
-            </div>
-
-            {/* Step 3: Presets & Custom Scene Prompt */}
-            <div className="flex flex-col gap-2.5">
-              <span className="text-sm font-bold text-ink">3. Scene Preset</span>
               <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
                 {PRESET_OPTIONS.map((opt) => {
                   const isSelected = selectedPreset === opt.key;
@@ -552,7 +1113,7 @@ export function SceneStudioPane({
               <div className="flex items-center gap-2">
                 <h2 className="text-base font-bold text-ink sm:text-lg">Scene variants</h2>
                 <span className="font-mono text-xs text-muted">
-                  {variants.length} GENERATED · 1024² · SCRUBBED
+                  {variants.length} GENERATED
                 </span>
               </div>
               <span className="rounded-full bg-accent/20 px-2.5 py-0.5 text-xs font-bold text-ink">
@@ -582,15 +1143,15 @@ export function SceneStudioPane({
                         className="h-full w-full object-cover"
                       />
 
-                      {/* Clean 0 EXIF / 0 C2PA Forensic Badge */}
+                      {/* Subtle Forensic Audit Icon Button */}
                       <button
                         type="button"
                         aria-label="Inspect 0 EXIF / 0 C2PA forensic audit"
+                        title="Forensic audit: 0 EXIF / 0 C2PA"
                         onClick={() => setAuditVariant(v)}
-                        className="absolute left-2.5 top-2.5 inline-flex items-center gap-1.5 rounded-full border border-ink bg-[#DDF1E4] px-2.5 py-1 font-mono text-[11px] font-bold text-[#14532D] shadow-hard-sm transition-transform hover:scale-105"
+                        className="absolute left-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full border border-line/70 bg-card/85 text-[#14532D] shadow-hard-xs backdrop-blur-xs transition-all hover:scale-105 hover:bg-card cursor-pointer"
                       >
-                        <ShieldCheck size={13} className="text-[#14532D]" />
-                        🛡️ Clean: 0 EXIF / 0 C2PA
+                        <ShieldCheck size={14} />
                       </button>
 
                       {/* Approved in Gallery Pill */}
@@ -659,74 +1220,6 @@ export function SceneStudioPane({
               </div>
             )}
           </div>
-        </>
-      )}
-
-      {/* Supplier Photos Tab */}
-      {activeTab === "photos" && (
-        <div className="card flex flex-col gap-4 p-4 sm:p-5">
-          <div className="flex items-center justify-between border-b pb-3">
-            <h2 className="text-base font-bold text-ink">Supplier Photos Catalog</h2>
-            <span className="font-mono text-xs text-muted">
-              {images.length} TOTAL ASSETS
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {images.map((img, idx) => {
-              const isRef = img.id === selectedReferenceId;
-              return (
-                <div
-                  key={img.id}
-                  className={`flex flex-col overflow-hidden rounded-control border-2 bg-card ${
-                    isRef ? "border-accent ring-2 ring-accent" : "border-line"
-                  }`}
-                >
-                  <div className="relative aspect-square bg-bg-2">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={getImageUrl(img)}
-                      alt={`Photo ${idx + 1}`}
-                      className="h-full w-full object-cover"
-                    />
-                    <span className="absolute bottom-2 left-2 rounded border border-ink bg-white/95 px-1.5 py-0.5 font-mono text-[10px] font-bold text-ink">
-                      {img.role.toUpperCase()}
-                    </span>
-                  </div>
-                  <div className="p-2">
-                    <button
-                      type="button"
-                      onClick={() => handleSelectReference(img.id)}
-                      className={`btn w-full min-h-[32px] text-xs font-bold ${
-                        isRef ? "btn-primary" : "btn-secondary"
-                      }`}
-                    >
-                      {isRef ? "Active Reference" : "Use as reference"}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* 48-Tile Contact Sheet Tab */}
-      {activeTab === "sheet" && (
-        <div className="card flex flex-col gap-4 p-4 sm:p-5">
-          <div className="flex items-center justify-between border-b pb-3">
-            <h2 className="text-base font-bold text-ink">48-Tile Sharp Contact Sheet</h2>
-            <span className="font-mono text-xs text-muted">IN-MEMORY COMPOSITOR</span>
-          </div>
-          <div className="rounded-control border bg-bg-2 p-8 text-center text-muted">
-            <Grid size={36} className="mx-auto mb-2 opacity-40" />
-            <p className="text-sm font-semibold">Evidence Sheet Compositor</p>
-            <p className="text-xs">
-              Combines up to 48 supplier images into a numbered 6-column matrix for AI vision inspection.
-            </p>
-          </div>
-        </div>
-      )}
 
       {/* Forensics Audit Modal */}
       {auditVariant && (
@@ -793,6 +1286,6 @@ export function SceneStudioPane({
           </div>
         </div>
       )}
-    </section>
+    </div>
   );
 }

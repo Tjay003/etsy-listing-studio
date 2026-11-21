@@ -252,32 +252,42 @@ export function ScrapedDetailsModal({
 
           {!loading && !error && product && (
             <div className="flex flex-col gap-5">
-              {/* AI Input Summary Badges */}
-              <div className="flex flex-col gap-2.5 rounded-control border-2 border-line bg-bg-2 p-3.5">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold uppercase tracking-wider text-ink">
+              {/* Pipeline details (collapsed AI Input Summary) */}
+              <details className="rounded-control border-2 border-line bg-bg-2">
+                <summary className="flex cursor-pointer select-none items-center justify-between gap-2 px-3.5 py-2.5 font-display text-xs font-bold uppercase tracking-wider text-ink">
+                  <span className="inline-flex items-center gap-1.5">
                     <Layers size={14} />
-                    AI Input Summary
+                    Pipeline details
                   </span>
-                  <span className="font-mono text-[11px] font-medium text-muted">
-                    Up to 48 images fed to Sharp Contact Sheet
+                  <span className="font-mono text-[11px] font-medium normal-case tracking-normal text-muted">
+                    {totalCount} images
                   </span>
+                </summary>
+                <div className="flex flex-col gap-2.5 border-t border-hair p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-display text-xs font-bold uppercase tracking-wider text-ink">
+                      AI Input Summary
+                    </span>
+                    <span className="font-mono text-[11px] font-medium text-muted">
+                      Up to 48 images fed to Sharp Contact Sheet
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center rounded-full border-chip border-line bg-card px-2.5 py-1 font-mono text-xs font-bold text-ink">
+                      Main: {mainCount}
+                    </span>
+                    <span className="inline-flex items-center rounded-full border-chip border-line bg-card px-2.5 py-1 font-mono text-xs font-bold text-ink">
+                      Variations: {varCount}
+                    </span>
+                    <span className="inline-flex items-center rounded-full border-chip border-line bg-card px-2.5 py-1 font-mono text-xs font-bold text-ink">
+                      Description: {descCount}
+                    </span>
+                    <span className="inline-flex items-center rounded-full border-chip border-line bg-info-bg px-2.5 py-1 font-mono text-xs font-bold text-info-fg">
+                      Total: {totalCount}
+                    </span>
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex items-center rounded-full border-chip border-line bg-card px-2.5 py-1 font-mono text-xs font-bold text-ink">
-                    Main: {mainCount}
-                  </span>
-                  <span className="inline-flex items-center rounded-full border-chip border-line bg-card px-2.5 py-1 font-mono text-xs font-bold text-ink">
-                    Variations: {varCount}
-                  </span>
-                  <span className="inline-flex items-center rounded-full border-chip border-line bg-card px-2.5 py-1 font-mono text-xs font-bold text-ink">
-                    Description: {descCount}
-                  </span>
-                  <span className="inline-flex items-center rounded-full border-chip border-line bg-info-bg px-2.5 py-1 font-mono text-xs font-bold text-info-fg">
-                    Total: {totalCount}
-                  </span>
-                </div>
-              </div>
+              </details>
 
               {/* Scraped Description Text */}
               <section className="flex flex-col gap-2">

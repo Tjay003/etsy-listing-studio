@@ -267,35 +267,79 @@ async function scrapePage() {
 // ------------------------------------------
 // PROGRAMMATIC SCROLL FOR DESCRIPTION IMAGES
 // ------------------------------------------
+function hasInterceptedDescImages() {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage(
+        { action: "get_desc_images", tabUrl: window.location.href },
+        (res) => {
+          if (chrome.runtime.lastError) {
+            resolve(false);
+            return;
+          }
+          resolve(Array.isArray(res?.images) && res.images.length > 0);
+        }
+      );
+    } catch (e) {
+      resolve(false);
+    }
+  });
+}
+
+async function hasDescriptionImages(scrapedData) {
+  if (scrapedData?.description_images?.length > 0) {
+    return true;
+  }
+  return hasInterceptedDescImages();
+}
+
 async function loadDescriptionImages() {
+  let latestData = await scrapePage();
+  let found = await hasDescriptionImages(latestData);
+  if (found) {
+    return latestData;
+  }
+
   const originalX = window.scrollX;
   const originalY = window.scrollY;
-  const scroller = document.scrollingElement || document.documentElement;
-  const pageHeight = Math.max(scroller.scrollHeight || 0, document.body.scrollHeight || 0);
+  let didScroll = false;
 
   const anchor = getDescriptionAnchor();
   if (anchor) {
     anchor.scrollIntoView({ block: "start", behavior: "instant" });
+    didScroll = true;
     window.dispatchEvent(new Event("scroll"));
     document.dispatchEvent(new Event("scroll"));
     await waitFor(800);
-  }
-
-  const scrollTargets = [0.35, 0.55, 0.75, 0.9, 1.0].map((ratio) =>
-    Math.max(0, Math.floor(pageHeight * ratio) - window.innerHeight)
-  );
-
-  let latestData = await scrapePage();
-  for (const targetY of scrollTargets) {
-    window.scrollTo({ left: originalX, top: targetY, behavior: "instant" });
-    window.dispatchEvent(new Event("scroll"));
-    document.dispatchEvent(new Event("scroll"));
-    await waitFor(600);
     latestData = await scrapePage();
+    found = await hasDescriptionImages(latestData);
   }
 
-  window.scrollTo({ left: originalX, top: originalY, behavior: "instant" });
-  await waitFor(100);
+  if (!found) {
+    const scroller = document.scrollingElement || document.documentElement;
+    const pageHeight = Math.max(scroller.scrollHeight || 0, document.body.scrollHeight || 0);
+    const scrollTargets = [0.35, 0.55, 0.75, 0.9, 1.0].map((ratio) =>
+      Math.max(0, Math.floor(pageHeight * ratio) - window.innerHeight)
+    );
+
+    for (const targetY of scrollTargets) {
+      window.scrollTo({ left: originalX, top: targetY, behavior: "instant" });
+      didScroll = true;
+      window.dispatchEvent(new Event("scroll"));
+      document.dispatchEvent(new Event("scroll"));
+      await waitFor(600);
+
+      latestData = await scrapePage();
+      if (await hasDescriptionImages(latestData)) {
+        break;
+      }
+    }
+  }
+
+  if (didScroll) {
+    window.scrollTo({ left: originalX, top: originalY, behavior: "instant" });
+    await waitFor(100);
+  }
   return latestData;
 }
 
@@ -446,34 +490,12 @@ function mountInPageFloatingPill() {
         cursor: pointer;
         font-weight: bold;
       }
-      .counts-grid {
-        display: grid;
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 8px;
-        padding: 14px;
-      }
-      .count-card {
-        padding: 10px;
-        border: 2px solid #18181B;
-        border-radius: 10px;
-        display: flex;
-        flex-direction: column;
-        gap: 6px;
-        background: #FFFFFF;
-      }
-      .count-card.highlight {
-        background: #FDE6D8;
-      }
-      .count-label {
+      .counts-summary {
+        padding: 12px 14px;
         font-family: monospace;
-        font-weight: 600;
-        font-size: 10px;
-        color: #5B5750;
-      }
-      .count-num {
+        font-size: 13px;
         font-weight: 700;
-        font-size: 22px;
-        line-height: 1;
+        color: #18181B;
       }
       .hint-text {
         padding: 0 14px 12px;
@@ -587,22 +609,9 @@ function mountInPageFloatingPill() {
         <button class="btn-minimize" id="btn-minimize" title="Minimize">−</button>
       </div>
 
-      <div class="counts-grid">
-        <div class="count-card">
-          <span class="count-label">MAIN</span>
-          <span class="count-num" id="cnt-main">0</span>
-        </div>
-        <div class="count-card">
-          <span class="count-label">VARIATION</span>
-          <span class="count-num" id="cnt-var">0</span>
-        </div>
-        <div class="count-card highlight">
-          <span class="count-label">DESC</span>
-          <span class="count-num" id="cnt-desc">0</span>
-        </div>
-      </div>
+      <div class="counts-summary" id="counts-summary">0 photos (0M · 0V · 0D)</div>
 
-      <div class="hint-text">Scroll down once to catch the rest of the description images.</div>
+      <div class="hint-text" id="pill-hint-text">Scroll down once to catch the rest of the description images.</div>
 
       <div class="actions-row">
         <button class="btn-send" id="btn-send-studio">⚡ Send to Studio</button>
@@ -620,9 +629,9 @@ function mountInPageFloatingPill() {
   const toastOpenBtn = shadow.getElementById("toast-open-btn");
   const syncedShopLabel = shadow.getElementById("synced-shop-label");
 
-  const cntMain = shadow.getElementById("cnt-main");
-  const cntVar = shadow.getElementById("cnt-var");
-  const cntDesc = shadow.getElementById("cnt-desc");
+  const countsSummary = shadow.getElementById("counts-summary");
+  const hintText = shadow.getElementById("pill-hint-text");
+  let lastDescCount = 0;
 
   // Read synced session
   chrome.storage.local.get(["studioSession"], (res) => {
@@ -635,9 +644,14 @@ function mountInPageFloatingPill() {
   // Update live counts
   async function refreshCounts() {
     const data = await scrapePage();
-    cntMain.textContent = data.main_images.length;
-    cntVar.textContent = data.variation_images.length;
-    cntDesc.textContent = data.description_images.length;
+    const m = data.main_images.length;
+    const v = data.variation_images.length;
+    const d = data.description_images.length;
+    lastDescCount = d;
+    countsSummary.textContent = `${m + v + d} photos (${m}M · ${v}V · ${d}D)`;
+    if (!minimized) {
+      hintText.style.display = d > 0 ? "none" : "block";
+    }
   }
 
   refreshCounts();
@@ -658,7 +672,7 @@ function mountInPageFloatingPill() {
           pillToast.classList.add("visible");
           chrome.storage.local.get(["studioSession"], (s) => {
             const url = s.studioSession?.studioUrl || "http://localhost:3000";
-            toastOpenBtn.href = `${url}/catalog`;
+            toastOpenBtn.href = res.product?.id ? `${url}/studio/${res.product.id}` : `${url}/catalog`;
           });
           setTimeout(() => {
             pillToast.classList.remove("visible");
@@ -691,13 +705,13 @@ function mountInPageFloatingPill() {
   btnMin.addEventListener("click", () => {
     minimized = !minimized;
     if (minimized) {
-      shadow.querySelector(".counts-grid").style.display = "none";
-      shadow.querySelector(".hint-text").style.display = "none";
+      countsSummary.style.display = "none";
+      hintText.style.display = "none";
       shadow.querySelector(".actions-row").style.display = "none";
       btnMin.textContent = "+";
     } else {
-      shadow.querySelector(".counts-grid").style.display = "grid";
-      shadow.querySelector(".hint-text").style.display = "block";
+      countsSummary.style.display = "block";
+      hintText.style.display = lastDescCount > 0 ? "none" : "block";
       shadow.querySelector(".actions-row").style.display = "flex";
       btnMin.textContent = "−";
     }

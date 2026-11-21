@@ -10,7 +10,6 @@ import {
   Archive,
   Loader2,
   FileSearch,
-  Sparkles,
 } from "lucide-react";
 import { ScrubAudit, formatBytes } from "@/services/image-metadata-types";
 import { ForensicsAuditModal } from "@/components/forensics-audit-modal";
@@ -136,32 +135,8 @@ export default function ScrubberPage() {
     URL.revokeObjectURL(url);
   };
 
-  // Preset demo generator for quick testing
-  const handleLoadDemoFiles = async () => {
-    setIsProcessing(true);
-    setError(null);
-    try {
-      // Create a 1x1 base pixel blob to send
-      const canvas = document.createElement("canvas");
-      canvas.width = 64;
-      canvas.height = 64;
-      const ctx = canvas.getContext("2d");
-      if (ctx) {
-        ctx.fillStyle = "#F1641E";
-        ctx.fillRect(0, 0, 64, 64);
-      }
-      const blob = await new Promise<Blob>((resolve) => canvas.toBlob((b) => resolve(b!), "image/jpeg", 0.9));
-      const demoFile1 = new File([blob], "hero-lifestyle-final.jpg", { type: "image/jpeg" });
-      const demoFile2 = new File([blob], "mug-scene-edit.png", { type: "image/png" });
-      await handleFiles([demoFile1, demoFile2]);
-    } catch {
-      setError("Unable to generate demo preview");
-      setIsProcessing(false);
-    }
-  };
-
   return (
-    <main className="flex w-full max-w-[1240px] flex-1 flex-col gap-5 p-4 sm:p-7">
+    <div className="flex w-full max-w-[1240px] flex-1 flex-col gap-5">
       {/* Page Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
@@ -172,9 +147,6 @@ export default function ScrubberPage() {
             Strip C2PA, XMP, EXIF, IPTC and color-profile chunks from any image, including ones made outside the studio. Free, no credits used.
           </span>
         </div>
-        <span className="inline-flex h-[30px] shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full border-[1.5px] border-line bg-card px-3 font-mono text-xs font-semibold">
-          PNG · JPEG · WEBP
-        </span>
       </div>
 
       {error && (
@@ -241,18 +213,6 @@ export default function ScrubberPage() {
                 <option value="webp">WEBP</option>
               </select>
             </label>
-
-            {scrubbedFiles.length === 0 && (
-              <button
-                type="button"
-                onClick={handleLoadDemoFiles}
-                disabled={isProcessing}
-                className="inline-flex h-[44px] items-center gap-1.5 rounded-control border-2 border-line bg-card px-3.5 text-xs font-semibold text-muted shadow-hard-sm hover:text-ink active:translate-x-[1px] active:translate-y-[1px]"
-              >
-                <Sparkles size={14} className="text-accent" />
-                Test with sample
-              </button>
-            )}
           </div>
         </div>
       </div>
@@ -499,6 +459,6 @@ export default function ScrubberPage() {
           cleanFileName={selectedAuditItem.clean_name}
         />
       )}
-    </main>
+    </div>
   );
 }

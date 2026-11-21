@@ -56,7 +56,6 @@ export function HarvestClientView({
 
   // Live queue hydrated from the Chrome extension via studio-bridge.js
   const [queueItems, setQueueItems] = useState<QueueItemView[]>([]);
-  const [queueStatus, setQueueStatus] = useState<string>("idle");
   const [extensionError, setExtensionError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -65,7 +64,6 @@ export function HarvestClientView({
       const state = parseQueueStateMessage(event.data);
       if (state) {
         setQueueItems(toQueueItemViews(state.items));
-        setQueueStatus(state.status);
         setQueueRunning(state.status === "running");
         return;
       }
@@ -89,11 +87,15 @@ export function HarvestClientView({
   // Raw photo dropzone state
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [droppedFiles, setDroppedFiles] = useState<File[]>([]);
+  const [showOptionalFields, setShowOptionalFields] = useState(false);
   const [workingTitle, setWorkingTitle] = useState("");
   const [notes, setNotes] = useState("");
   const [referenceIndex, setReferenceIndex] = useState(0);
   const [isUploading, setIsUploading] = useState(false);
-  const [uploadSuccess, setUploadSuccess] = useState<string | null>(null);
+  const [uploadSuccess, setUploadSuccess] = useState<{
+    message: string;
+    productId?: string;
+  } | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
 
   function handleFilesSelected(newFiles: FileList | null) {
@@ -101,6 +103,9 @@ export function HarvestClientView({
     const array = Array.from(newFiles).filter((f) =>
       f.type.startsWith("image/")
     );
+    if (array.length > 0) {
+      setShowOptionalFields(true);
+    }
     setDroppedFiles((prev) => [...prev, ...array].slice(0, 48));
   }
 
@@ -142,7 +147,10 @@ export function HarvestClientView({
       }
 
       const data = await res.json();
-      setUploadSuccess(`Product created as ${data.itemNumber}! Stored in R2.`);
+      setUploadSuccess({
+        message: `Product created as ${data.itemNumber}! Ready in Catalog.`,
+        productId: data.product?.id,
+      });
       setDroppedFiles([]);
       setWorkingTitle("");
       setNotes("");
@@ -178,7 +186,7 @@ export function HarvestClientView({
           </h1>
           <p className="text-sm text-muted">
             Bulk Harvest AliExpress URLs via extension or upload raw supplier
-            photos directly to Cloudflare R2
+            photos — Ready in Catalog
           </p>
         </div>
         <Link href="/catalog" className="btn-secondary flex shrink-0 items-center gap-1.5 whitespace-nowrap">
@@ -188,7 +196,11 @@ export function HarvestClientView({
       </div>
 
       {/* TOP SECTION: BULK HARVEST QUEUE (SPLIT PANE) */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <div
+        className={`grid grid-cols-1 gap-6 ${
+          queueItems.length > 0 ? "lg:grid-cols-2" : ""
+        }`}
+      >
         {/* Left Card: Paste Box */}
         <section className="card flex flex-col gap-4 p-5">
           <div className="flex items-center gap-2.5">
@@ -223,34 +235,32 @@ export function HarvestClientView({
               />
               <span>Queue vision copy for each product when it lands</span>
             </label>
-            <label
-              className={`flex flex-wrap items-center gap-2 font-semibold ${
-                scenesEnabled ? "cursor-pointer" : "cursor-not-allowed opacity-60"
-              }`}
-              title={
-                !scenesEnabled
-                  ? "Paused until OPENAI_API_KEY or GEMINI_API_KEY is added"
-                  : undefined
-              }
-            >
-              <input
-                type="checkbox"
-                checked={scenesEnabled && queueScenes}
-                disabled={!scenesEnabled}
-                onChange={(e) => setQueueScenes(e.target.checked)}
-                className="h-4 w-4 accent-accent"
-              />
-              <span>
-                Also generate 4 scenes each
-                {billingEnabled ? " (16 credits per product)" : ""}
-              </span>
-              {!scenesEnabled && (
-                <span className="chip border bg-card font-mono text-[10px] font-bold text-muted">
-                  Paused · Add OPENAI_API_KEY or GEMINI_API_KEY
+            {scenesEnabled ? (
+              <label className="flex flex-wrap items-center gap-2 cursor-pointer font-semibold">
+                <input
+                  type="checkbox"
+                  checked={queueScenes}
+                  onChange={(e) => setQueueScenes(e.target.checked)}
+                  className="h-4 w-4 accent-accent"
+                />
+                <span>
+                  Also generate 4 scenes each
+                  {billingEnabled ? " (16 credits per product)" : ""}
                 </span>
-              )}
-            </label>
+              </label>
+            ) : (
+              <p className="m-0 text-[11px] text-muted">
+                Scene generation is paused until an image API key is configured.
+              </p>
+            )}
           </div>
+
+          {queueItems.length === 0 && extensionError && (
+            <div className="flex items-center gap-2 rounded-lg border-2 border-line bg-danger-bg p-2 text-xs font-semibold text-danger-fg">
+              <AlertCircle size={14} />
+              <span>{extensionError}</span>
+            </div>
+          )}
 
           <div className="mt-auto flex flex-wrap items-center gap-3">
             <button
@@ -270,137 +280,141 @@ export function HarvestClientView({
           </div>
         </section>
 
-        {/* Right Card: Live Queue Display */}
-        <section className="card flex flex-col overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-line p-4">
-            <div className="flex items-center gap-2">
-              <h2 className="font-display text-lg font-bold">Live queue</h2>
-              <span className="font-mono text-xs text-muted whitespace-nowrap">
-                {doneCount} of {queueItems.length}
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                onClick={() =>
-                  sendQueueCommand(
-                    queueRunning
-                      ? STUDIO_QUEUE_MESSAGE_TYPES.pause
-                      : STUDIO_QUEUE_MESSAGE_TYPES.resume
-                  )
-                }
-                disabled={queueItems.length === 0}
-                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
-              >
-                {queueRunning ? <Pause size={14} /> : <Play size={14} />}
-                <span>{queueRunning ? "Pause" : "Resume"}</span>
-              </button>
-              <button
-                onClick={() => sendQueueCommand(STUDIO_QUEUE_MESSAGE_TYPES.retry)}
-                disabled={failedCount === 0}
-                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
-              >
-                <RotateCcw size={14} />
-                <span>Retry failed</span>
-              </button>
-              <button
-                onClick={() => sendQueueCommand(STUDIO_QUEUE_MESSAGE_TYPES.clear)}
-                disabled={queueItems.length === 0}
-                className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
-              >
-                <Trash2 size={14} />
-                <span>Clear</span>
-              </button>
-            </div>
-          </div>
-
-          <div className="p-4 pb-2">
-            <div className="h-2.5 overflow-hidden rounded-full border-2 border-line bg-bg-2">
-              <div
-                className="h-full border-r-2 border-line bg-accent transition-all duration-300"
-                style={{
-                  width: `${Math.round(
-                    queueItems.length === 0
-                      ? 0
-                      : (doneCount / queueItems.length) * 100
-                  )}%`,
-                }}
-              />
-            </div>
-          </div>
-
-          {extensionError && (
-            <div className="mx-4 mb-2 flex items-center gap-2 rounded-lg border-2 border-line bg-danger-bg p-2 text-xs font-semibold text-danger-fg">
-              <AlertCircle size={14} />
-              <span>{extensionError}</span>
-            </div>
-          )}
-
-          <div className="flex flex-1 flex-col divide-y divide-hair overflow-y-auto max-h-80">
-            {queueItems.length === 0 && (
-              <p className="p-4 text-xs text-muted">
-                {queueStatus === "idle"
-                  ? "No harvests yet. Paste URLs and start; the queue appears here once your extension picks them up."
-                  : "Queue is empty."}
-              </p>
-            )}
-            {queueItems.map((q) => {
-              const isDone = q.status === "done";
-              const isRunning = q.status === "running";
-              const isFailed = q.status === "failed";
-
-              return (
-                <div
-                  key={q.id}
-                  className={`flex items-center gap-3 p-3 transition ${
-                    isRunning ? "bg-accent-soft" : ""
-                  }`}
+        {/* Right Card: Live Queue Display (only shown when queue has items) */}
+        {queueItems.length > 0 && (
+          <section className="card flex flex-col overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-line p-4">
+              <div className="flex items-center gap-2">
+                <h2 className="font-display text-lg font-bold">Live queue</h2>
+                <span className="font-mono text-xs text-muted whitespace-nowrap">
+                  {doneCount} of {queueItems.length}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() =>
+                    sendQueueCommand(
+                      queueRunning
+                        ? STUDIO_QUEUE_MESSAGE_TYPES.pause
+                        : STUDIO_QUEUE_MESSAGE_TYPES.resume
+                    )
+                  }
+                  disabled={queueItems.length === 0}
+                  className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
                 >
-                  <span
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line text-xs font-bold ${
-                      isDone
-                        ? "bg-ok-bg text-ok-fg"
-                        : isRunning
-                        ? "bg-accent text-ink"
-                        : isFailed
-                        ? "bg-danger-bg text-danger-fg"
-                        : "bg-bg-2 text-muted"
+                  {queueRunning ? <Pause size={14} /> : <Play size={14} />}
+                  <span>{queueRunning ? "Pause" : "Resume"}</span>
+                </button>
+                <button
+                  onClick={() => sendQueueCommand(STUDIO_QUEUE_MESSAGE_TYPES.retry)}
+                  disabled={failedCount === 0}
+                  className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                >
+                  <RotateCcw size={14} />
+                  <span>Retry failed</span>
+                </button>
+                <button
+                  onClick={() => sendQueueCommand(STUDIO_QUEUE_MESSAGE_TYPES.clear)}
+                  disabled={queueItems.length === 0}
+                  className="btn-secondary min-h-[34px] px-3 text-xs flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50"
+                >
+                  <Trash2 size={14} />
+                  <span>Clear</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="p-4 pb-2">
+              <div className="h-2.5 overflow-hidden rounded-full border-2 border-line bg-bg-2">
+                <div
+                  className="h-full border-r-2 border-line bg-accent transition-all duration-300"
+                  style={{
+                    width: `${Math.round(
+                      queueItems.length === 0
+                        ? 0
+                        : (doneCount / queueItems.length) * 100
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+
+            {extensionError && (
+              <div className="mx-4 mb-2 flex items-center gap-2 rounded-lg border-2 border-line bg-danger-bg p-2 text-xs font-semibold text-danger-fg">
+                <AlertCircle size={14} />
+                <span>{extensionError}</span>
+              </div>
+            )}
+
+            <div className="flex flex-1 flex-col divide-y divide-hair overflow-y-auto max-h-80">
+              {queueItems.map((q) => {
+                const isDone = q.status === "done";
+                const isRunning = q.status === "running";
+                const isFailed = q.status === "failed";
+                const queueProductId = (q as QueueItemView & { productId?: string }).productId;
+
+                return (
+                  <div
+                    key={q.id}
+                    className={`flex items-center gap-3 p-3 transition ${
+                      isRunning ? "bg-accent-soft" : ""
                     }`}
                   >
-                    {isDone ? (
-                      <Check size={12} />
-                    ) : isRunning ? (
-                      <Loader2 size={12} className="animate-spin" />
-                    ) : isFailed ? (
-                      <AlertCircle size={12} />
-                    ) : (
-                      "·"
-                    )}
-                  </span>
-                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <span className="truncate font-mono text-xs font-medium text-ink">
-                      {q.url}
+                    <span
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line text-xs font-bold ${
+                        isDone
+                          ? "bg-ok-bg text-ok-fg"
+                          : isRunning
+                          ? "bg-accent text-ink"
+                          : isFailed
+                          ? "bg-danger-bg text-danger-fg"
+                          : "bg-bg-2 text-muted"
+                      }`}
+                    >
+                      {isDone ? (
+                        <Check size={12} />
+                      ) : isRunning ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : isFailed ? (
+                        <AlertCircle size={12} />
+                      ) : (
+                        "·"
+                      )}
                     </span>
-                    <span className="text-xs text-muted">{q.note}</span>
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="truncate font-mono text-xs font-medium text-ink">
+                        {q.url}
+                      </span>
+                      <span className="text-xs text-muted">{q.note}</span>
+                    </div>
+                    {isDone && queueProductId && (
+                      <Link
+                        href={`/studio/${queueProductId}`}
+                        className="shrink-0 whitespace-nowrap font-mono text-xs font-bold text-accent-text hover:underline"
+                      >
+                        Open in Studio →
+                      </Link>
+                    )}
+                    <span
+                      className={`shrink-0 whitespace-nowrap font-mono text-xs font-bold ${
+                        isFailed
+                          ? "text-danger-fg underline cursor-pointer"
+                          : isRunning
+                          ? "text-accent-text"
+                          : "text-muted"
+                      }`}
+                    >
+                      {q.tag}
+                    </span>
                   </div>
-                  <span
-                    className={`shrink-0 whitespace-nowrap font-mono text-xs font-bold ${
-                      isFailed
-                        ? "text-danger-fg underline cursor-pointer"
-                        : isRunning
-                        ? "text-accent-text"
-                        : "text-muted"
-                    }`}
-                  >
-                    {q.tag}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+                );
+              })}
+            </div>
+          </section>
+        )}
       </div>
 
-      {/* BOTTOM SECTION: RAW PHOTO DROPZONE (Cloudflare R2) */}
+      {/* BOTTOM SECTION: RAW PHOTO DROPZONE */}
       <section id="dropzone" className="card flex flex-col gap-5 p-6">
         <div className="flex items-center gap-3">
           <span className="flex h-9 w-9 items-center justify-center rounded-lg border-2 border-line bg-bg-2">
@@ -411,16 +425,24 @@ export function HarvestClientView({
               Supplier sent photos instead?
             </h2>
             <span className="text-xs text-muted">
-              Drop raw photos here to create a new product. Stored in Cloudflare R2
-              with 0 MB cloud bucket egress.
+              Drop raw photos here to create a new product. Ready in Catalog as
+              soon as upload finishes.
             </span>
           </div>
         </div>
 
         {uploadSuccess && (
-          <div className="flex items-center gap-2 rounded-lg border-2 border-line bg-ok-bg p-3 text-sm font-semibold text-ok-fg">
+          <div className="flex flex-wrap items-center gap-2 rounded-lg border-2 border-line bg-ok-bg p-3 text-sm font-semibold text-ok-fg">
             <Check size={18} />
-            <span>{uploadSuccess}</span>
+            <span>{uploadSuccess.message}</span>
+            {uploadSuccess.productId && (
+              <Link
+                href={`/studio/${uploadSuccess.productId}`}
+                className="ml-auto inline-flex items-center whitespace-nowrap font-mono text-xs font-bold underline"
+              >
+                Open in Studio →
+              </Link>
+            )}
           </div>
         )}
 
@@ -479,46 +501,63 @@ export function HarvestClientView({
 
           {/* Form Fields & Submit Button */}
           <div className="flex flex-col gap-4">
-            <label className="flex flex-col gap-1.5 text-xs font-bold text-ink">
-              <span>Working title (optional)</span>
-              <input
-                type="text"
-                value={workingTitle}
-                onChange={(e) => setWorkingTitle(e.target.value)}
-                placeholder="Hand-poured candle tin, amber glass"
-                className="input font-medium"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-xs font-bold text-ink">
-              <span>Notes for the copywriter</span>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Supplier says 8 oz soy wax, cotton wick. No text listing."
-                rows={3}
-                className="input font-medium"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1.5 text-xs font-bold text-ink">
-              <span>Reference photo</span>
-              <select
-                value={referenceIndex}
-                onChange={(e) => setReferenceIndex(Number(e.target.value))}
-                className="select"
+            {droppedFiles.length === 0 && (
+              <button
+                type="button"
+                onClick={() => setShowOptionalFields((prev) => !prev)}
+                className="btn-secondary justify-between text-xs"
               >
-                {droppedFiles.length === 0 ? (
-                  <option value={0}>First photo uploaded</option>
-                ) : (
-                  droppedFiles.map((f, i) => (
-                    <option key={i} value={i}>
-                      Photo #{i + 1} ({f.name})
-                    </option>
-                  ))
-                )}
-              </select>
-            </label>
+                <span>Add optional notes &amp; reference</span>
+                <span className="font-mono text-muted">
+                  {showOptionalFields ? "−" : "+"}
+                </span>
+              </button>
+            )}
+
+            {(showOptionalFields || droppedFiles.length > 0) && (
+              <>
+                <label className="flex flex-col gap-1.5 text-xs font-bold text-ink">
+                  <span>Working title (optional)</span>
+                  <input
+                    type="text"
+                    value={workingTitle}
+                    onChange={(e) => setWorkingTitle(e.target.value)}
+                    placeholder="Hand-poured candle tin, amber glass"
+                    className="input font-medium"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5 text-xs font-bold text-ink">
+                  <span>Notes for the copywriter</span>
+                  <textarea
+                    value={notes}
+                    onChange={(e) => setNotes(e.target.value)}
+                    placeholder="Supplier says 8 oz soy wax, cotton wick. No text listing."
+                    rows={3}
+                    className="input font-medium"
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1.5 text-xs font-bold text-ink">
+                  <span>Reference photo</span>
+                  <select
+                    value={referenceIndex}
+                    onChange={(e) => setReferenceIndex(Number(e.target.value))}
+                    className="select"
+                  >
+                    {droppedFiles.length === 0 ? (
+                      <option value={0}>First photo uploaded</option>
+                    ) : (
+                      droppedFiles.map((f, i) => (
+                        <option key={i} value={i}>
+                          Photo #{i + 1} ({f.name})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </label>
+              </>
+            )}
 
             <button
               type="submit"
@@ -528,7 +567,7 @@ export function HarvestClientView({
               {isUploading ? (
                 <>
                   <Loader2 size={18} className="animate-spin" />
-                  <span>Uploading to R2...</span>
+                  <span>Uploading...</span>
                 </>
               ) : (
                 <>

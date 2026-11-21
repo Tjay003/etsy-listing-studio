@@ -1,10 +1,9 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import {
   RotateCcw,
-  Check,
   ExternalLink,
   Download,
   Copy,
@@ -13,7 +12,6 @@ import {
   Code2,
   Sheet as SheetIcon,
   Archive,
-  AlertCircle,
   Sparkles,
 } from "lucide-react";
 import type { ShopProfile } from "@/services/shop-profile-service";
@@ -71,11 +69,12 @@ export function SheetsClientView({
   products,
   scriptTemplate,
 }: SheetsClientViewProps) {
-  const [activeShopId, setActiveShopId] = useState<string>(initialActiveShopId);
-  const [webhookUrlInput, setWebhookUrlInput] = useState<string>(() => {
-    const shop = shopProfiles.find((s) => s.id === initialActiveShopId);
-    return shop?.google_sheets_webhook_url || "";
-  });
+  const activeShop = shopProfiles.find((s) => s.id === initialActiveShopId) || shopProfiles[0];
+  const [webhookUrlInput, setWebhookUrlInput] = useState<string>(
+    () => activeShop?.google_sheets_webhook_url || ""
+  );
+  const [isEditingWebhook, setIsEditingWebhook] = useState(false);
+  const [showAllColumns, setShowAllColumns] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
@@ -85,12 +84,12 @@ export function SheetsClientView({
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
-  const activeShop = shopProfiles.find((s) => s.id === activeShopId) || shopProfiles[0];
+  useEffect(() => {
+    setWebhookUrlInput(activeShop?.google_sheets_webhook_url || "");
+    setIsEditingWebhook(false);
+  }, [activeShop?.id, activeShop?.google_sheets_webhook_url]);
 
-  const handleSelectShop = (shop: ShopProfile) => {
-    setActiveShopId(shop.id);
-    setWebhookUrlInput(shop.google_sheets_webhook_url || "");
-  };
+  const isWebhookConfigured = Boolean(activeShop?.google_sheets_webhook_url?.trim());
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -132,6 +131,7 @@ export function SheetsClientView({
     startTransition(async () => {
       const res = await updateShopWebhookAction(activeShop.id, webhookUrlInput);
       if (res.saved) {
+        setIsEditingWebhook(false);
         showToast("Webhook URL saved successfully!");
       } else {
         showToast(`Failed to save: ${res.error || "Unknown error"}`);
@@ -277,7 +277,7 @@ export function SheetsClientView({
   };
 
   return (
-    <div className="flex flex-col gap-6 p-4 sm:p-6 lg:p-8 max-w-7xl mx-auto w-full">
+    <div className="flex flex-col gap-6 max-w-7xl mx-auto w-full">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-2 rounded-control border-2 border-line bg-card px-4 py-3 text-xs font-bold text-ink shadow-hard-md animate-in slide-in-from-bottom">
@@ -312,151 +312,145 @@ export function SheetsClientView({
         </button>
       </div>
 
-      {/* Top 3 Metric & Action Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {/* Card 1: Shop Sheet Routing */}
-        <section
-          aria-label="Shop sheet routing"
-          className="rounded-card border-2 border-line bg-card p-5 shadow-hard-sm flex flex-col gap-3.5"
-        >
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-lg font-bold text-ink">
-              Shop sheet routing
-            </h2>
-            <span className="font-mono text-xs text-muted">
-              {shopProfiles.length} SHOPS
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-2.5">
-            {shopProfiles.map((shop) => {
-              const isSelected = shop.id === activeShop.id;
-              const hasUrl = Boolean(shop.google_sheets_webhook_url?.trim());
-              const initials = shop.shop_name
-                .split(/\s+/)
-                .map((w) => w[0])
-                .slice(0, 2)
-                .join("")
-                .toUpperCase() || "SH";
-
-              return (
-                <div
-                  key={shop.id}
-                  onClick={() => handleSelectShop(shop)}
-                  className={`flex items-center gap-3 p-3 rounded-control border-2 border-line cursor-pointer transition-colors ${
-                    isSelected ? "bg-accent-soft" : "bg-card hover:bg-bg-2"
-                  }`}
-                >
-                  <span className="w-9 h-9 shrink-0 rounded-control border-2 border-line bg-card flex items-center justify-center font-display text-xs font-bold text-ink shadow-hard-xs">
-                    {initials}
-                  </span>
-                  <div className="flex-1 min-w-0 flex flex-col">
-                    <span className="font-display text-sm font-bold truncate text-ink">
-                      {shop.shop_name}
-                    </span>
-                    <span className="font-mono text-[11px] text-muted truncate">
-                      {hasUrl ? `Sheet tab: ${shop.shop_name}` : "No webhook yet"}
-                    </span>
-                  </div>
-                  <span
-                    className={`shrink-0 whitespace-nowrap font-mono text-[11px] font-bold px-2.5 py-1 rounded-full border border-line ${
-                      hasUrl
-                        ? "bg-[#DDF1E4] text-[#14532D]"
-                        : "bg-[#FBEFC9] text-[#713F12]"
-                    }`}
-                  >
-                    {hasUrl ? "Connected" : "Setup 3/4"}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Card 2: 4-Step Apps Script Setup Wizard */}
+      {/* Top Action Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* Card 1: Apps Script Setup Wizard or Compact Connected Bar */}
         <section
           aria-label="Connect sheet wizard"
           className="rounded-card border-2 border-line bg-card p-5 shadow-hard-sm flex flex-col gap-3.5"
         >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-display text-lg font-bold text-ink truncate">
-              Connect {activeShop.shop_name} sheet
-            </h2>
-            <span className="shrink-0 whitespace-nowrap font-mono text-xs font-bold text-muted">
-              {activeShop.google_sheets_webhook_url ? "READY" : "STEP 3 OF 4"}
-            </span>
-          </div>
-
-          <ol className="flex flex-col gap-2.5 text-xs">
-            {/* Step 1 */}
-            <li className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-[#DDF1E4] text-[#14532D] flex items-center justify-center font-mono text-[10px] font-bold">
-                  ✓
-                </span>
-                <span className="font-medium text-ink">1. Copy Apps Script v3 template</span>
+          {isWebhookConfigured && !isEditingWebhook ? (
+            <div className="flex flex-1 flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-2.5 h-2.5 shrink-0 rounded-full bg-[#22A05A]" />
+                  <h2 className="font-display text-lg font-bold text-ink truncate">
+                    Connected to {activeShop.shop_name}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsEditingWebhook(true)}
+                  className="h-8 shrink-0 px-3 rounded-control border-2 border-line bg-bg-2 hover:bg-card font-display text-xs font-bold text-ink cursor-pointer"
+                >
+                  Edit
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsModalOpen(true)}
-                className="h-6 shrink-0 whitespace-nowrap px-2 rounded border border-line bg-bg-2 hover:bg-card font-display text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Code2 size={12} /> View Code
-              </button>
-            </li>
+              <p className="text-xs text-muted truncate font-mono">
+                {activeShop.google_sheets_webhook_url}
+              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line/30">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(true)}
+                  className="h-7 shrink-0 whitespace-nowrap px-2.5 rounded border border-line bg-bg-2 hover:bg-card font-display text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Code2 size={12} /> View Apps Script
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestWebhook}
+                  disabled={testingWebhook}
+                  className="h-7 shrink-0 whitespace-nowrap px-3 bg-card text-ink font-display text-xs font-bold rounded-control border border-line hover:bg-bg-2 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shadow-hard-xs"
+                >
+                  <RotateCcw size={12} className={testingWebhook ? "animate-spin" : ""} />
+                  {testingWebhook ? "Testing..." : "Test connection"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-display text-lg font-bold text-ink truncate">
+                  Connect {activeShop.shop_name} sheet
+                </h2>
+                {isWebhookConfigured ? (
+                  <button
+                    type="button"
+                    onClick={() => setIsEditingWebhook(false)}
+                    className="h-7 shrink-0 px-2.5 rounded border border-line bg-bg-2 hover:bg-card font-display text-[11px] font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                ) : (
+                  <span className="shrink-0 whitespace-nowrap font-mono text-xs font-bold text-muted">
+                    STEP 3 OF 4
+                  </span>
+                )}
+              </div>
 
-            {/* Step 2 */}
-            <li className="flex items-center gap-2">
-              <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-[#DDF1E4] text-[#14532D] flex items-center justify-center font-mono text-[10px] font-bold">
-                ✓
-              </span>
-              <span className="font-medium text-ink">2. Deploy as Web App (anyone with link)</span>
-            </li>
+              <ol className="flex flex-col gap-2.5 text-xs">
+                {/* Step 1 */}
+                <li className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-[#DDF1E4] text-[#14532D] flex items-center justify-center font-mono text-[10px] font-bold">
+                      ✓
+                    </span>
+                    <span className="font-medium text-ink">1. Copy Apps Script v3 template</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsModalOpen(true)}
+                    className="h-6 shrink-0 whitespace-nowrap px-2 rounded border border-line bg-bg-2 hover:bg-card font-display text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Code2 size={12} /> View Code
+                  </button>
+                </li>
 
-            {/* Step 3 */}
-            <li className="flex items-center gap-2 font-bold text-ink">
-              <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-accent text-accent-on flex items-center justify-center font-mono text-[10px] font-bold">
-                3
-              </span>
-              <span>3. Paste Google Web App URL</span>
-            </li>
-          </ol>
+                {/* Step 2 */}
+                <li className="flex items-center gap-2">
+                  <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-[#DDF1E4] text-[#14532D] flex items-center justify-center font-mono text-[10px] font-bold">
+                    ✓
+                  </span>
+                  <span className="font-medium text-ink">2. Deploy as Web App (anyone with link)</span>
+                </li>
 
-          {/* Webhook Input Bar */}
-          <div className="flex gap-2 mt-auto">
-            <input
-              type="url"
-              aria-label="Web app URL"
-              value={webhookUrlInput}
-              onChange={(e) => setWebhookUrlInput(e.target.value)}
-              placeholder="https://script.google.com/macros/s/.../exec"
-              className="flex-1 min-w-0 h-10 px-3 rounded-control border-2 border-line bg-bg text-ink font-mono text-xs outline-none focus:border-accent"
-            />
-            <button
-              type="button"
-              onClick={handleSaveWebhook}
-              disabled={isPending}
-              className="h-10 px-4 bg-ink text-bg font-display text-xs font-bold rounded-control border-2 border-line hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
-            >
-              {isPending ? "Saving..." : "Save"}
-            </button>
-          </div>
+                {/* Step 3 */}
+                <li className="flex items-center gap-2 font-bold text-ink">
+                  <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-accent text-accent-on flex items-center justify-center font-mono text-[10px] font-bold">
+                    3
+                  </span>
+                  <span>3. Paste Google Web App URL</span>
+                </li>
+              </ol>
 
-          {/* Step 4 Test Connection Button */}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line/30">
-            <span className="font-mono text-[11px] text-muted">
-              Step 4: Verify live connection
-            </span>
-            <button
-              type="button"
-              onClick={handleTestWebhook}
-              disabled={testingWebhook}
-              className="h-7 shrink-0 whitespace-nowrap px-3 bg-card text-ink font-display text-xs font-bold rounded-control border border-line hover:bg-bg-2 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shadow-hard-xs"
-            >
-              <RotateCcw size={12} className={testingWebhook ? "animate-spin" : ""} />
-              {testingWebhook ? "Testing..." : "Test connection"}
-            </button>
-          </div>
+              {/* Webhook Input Bar */}
+              <div className="flex gap-2 mt-auto">
+                <input
+                  type="url"
+                  aria-label="Web app URL"
+                  value={webhookUrlInput}
+                  onChange={(e) => setWebhookUrlInput(e.target.value)}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="flex-1 min-w-0 h-10 px-3 rounded-control border-2 border-line bg-bg text-ink font-mono text-xs outline-none focus:border-accent"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveWebhook}
+                  disabled={isPending}
+                  className="h-10 px-4 bg-ink text-bg font-display text-xs font-bold rounded-control border-2 border-line hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
+                >
+                  {isPending ? "Saving..." : "Save"}
+                </button>
+              </div>
+
+              {/* Step 4 Test Connection Button */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line/30">
+                <span className="font-mono text-[11px] text-muted">
+                  Step 4: Verify live connection
+                </span>
+                <button
+                  type="button"
+                  onClick={handleTestWebhook}
+                  disabled={testingWebhook}
+                  className="h-7 shrink-0 whitespace-nowrap px-3 bg-card text-ink font-display text-xs font-bold rounded-control border border-line hover:bg-bg-2 disabled:opacity-50 inline-flex items-center gap-1.5 cursor-pointer shadow-hard-xs"
+                >
+                  <RotateCcw size={12} className={testingWebhook ? "animate-spin" : ""} />
+                  {testingWebhook ? "Testing..." : "Test connection"}
+                </button>
+              </div>
+            </>
+          )}
         </section>
 
         {/* Card 3: Batch ZIP Export */}
@@ -515,7 +509,7 @@ export function SheetsClientView({
               Sheet preview
             </h2>
             <span className="font-mono text-xs font-bold px-2 py-0.5 rounded border border-line bg-card text-muted">
-              TAB: {activeShop.shop_name} · 13 COLUMNS
+              TAB: {activeShop.shop_name} · {showAllColumns ? "13 COLUMNS" : "6 COLUMNS"}
             </span>
           </div>
 
@@ -524,6 +518,13 @@ export function SheetsClientView({
               <span className="w-2 h-2 rounded-full bg-[#22A05A]" />
               {pendingRows.length === 0 ? "All rows up to date" : `${pendingRows.length} pending sync`}
             </span>
+            <button
+              type="button"
+              onClick={() => setShowAllColumns((v) => !v)}
+              className="hidden 2xl:inline-flex shrink-0 whitespace-nowrap items-center h-8 px-2.5 rounded-control border-2 border-line bg-card text-xs font-bold text-ink hover:bg-bg-2 shadow-hard-xs cursor-pointer"
+            >
+              {showAllColumns ? "Show 6 essential columns" : "Show all 13 sheet columns"}
+            </button>
             <a
               href="https://docs.google.com/spreadsheets"
               target="_blank"
@@ -679,49 +680,57 @@ export function SheetsClientView({
           )}
         </div>
 
-        {/* Scrollable 13-Column Table (2xl+) */}
+        {/* Scrollable Sheet Table (2xl+) */}
         <div className="hidden 2xl:block overflow-x-auto">
-          <table className="border-collapse w-full min-w-[1550px] text-xs">
+          <table className={`border-collapse w-full text-xs ${showAllColumns ? "min-w-[1550px]" : ""}`}>
             <thead>
               <tr className="bg-bg-2 border-b-2 border-line font-mono text-[11px] text-muted text-left">
                 <th className="p-2.5 border-r border-hair font-bold">
-                  <span className="text-accent font-bold">A</span> ID
+                  {showAllColumns ? <><span className="text-accent font-bold">A</span> ID</> : "#ID"}
                 </th>
                 <th className="p-2.5 border-r border-hair font-bold">
-                  <span className="text-accent font-bold">B</span> Title
+                  {showAllColumns ? <><span className="text-accent font-bold">B</span> Title</> : "Title"}
                 </th>
-                <th className="p-2.5 border-r border-hair font-bold">
-                  <span className="text-accent font-bold">C</span> Link
+                {showAllColumns && (
+                  <th className="p-2.5 border-r border-hair font-bold">
+                    <span className="text-accent font-bold">C</span> Link
+                  </th>
+                )}
+                <th className="p-2.5 border-r border-hair font-bold text-center">
+                  {showAllColumns ? <><span className="text-accent font-bold">D</span> Photos Ready</> : "Photos"}
                 </th>
                 <th className="p-2.5 border-r border-hair font-bold text-center">
-                  <span className="text-accent font-bold">D</span> Photos Ready
+                  {showAllColumns ? <><span className="text-accent font-bold">E</span> Status</> : "Status"}
                 </th>
-                <th className="p-2.5 border-r border-hair font-bold text-center">
-                  <span className="text-accent font-bold">E</span> Status
-                </th>
-                <th className="p-2.5 border-r border-hair font-bold">
-                  <span className="text-accent font-bold">F</span> Category
-                </th>
-                <th className="p-2.5 border-r border-hair font-bold">
-                  <span className="text-accent font-bold">G</span> Etsy Title
-                </th>
-                <th className="p-2.5 border-r border-hair font-bold">
-                  <span className="text-accent font-bold">H</span> Description
-                </th>
-                <th className="p-2.5 border-r border-hair font-bold">
-                  <span className="text-accent font-bold">I</span> Tags (13)
-                </th>
+                {showAllColumns && (
+                  <>
+                    <th className="p-2.5 border-r border-hair font-bold">
+                      <span className="text-accent font-bold">F</span> Category
+                    </th>
+                    <th className="p-2.5 border-r border-hair font-bold">
+                      <span className="text-accent font-bold">G</span> Etsy Title
+                    </th>
+                    <th className="p-2.5 border-r border-hair font-bold">
+                      <span className="text-accent font-bold">H</span> Description
+                    </th>
+                    <th className="p-2.5 border-r border-hair font-bold">
+                      <span className="text-accent font-bold">I</span> Tags (13)
+                    </th>
+                    <th className="p-2.5 border-r border-hair font-bold text-right">
+                      <span className="text-accent font-bold">J</span> Supplier $
+                    </th>
+                  </>
+                )}
                 <th className="p-2.5 border-r border-hair font-bold text-right">
-                  <span className="text-accent font-bold">J</span> Supplier $
+                  {showAllColumns ? <><span className="text-accent font-bold">K</span> Quotation $</> : "Quote $"}
                 </th>
-                <th className="p-2.5 border-r border-hair font-bold text-right">
-                  <span className="text-accent font-bold">K</span> Quotation $
-                </th>
+                {showAllColumns && (
+                  <th className="p-2.5 border-r border-hair font-bold">
+                    <span className="text-accent font-bold">L</span> Folder/Slug
+                  </th>
+                )}
                 <th className="p-2.5 border-r border-hair font-bold">
-                  <span className="text-accent font-bold">L</span> Folder/Slug
-                </th>
-                <th className="p-2.5 border-r border-hair font-bold">
-                  <span className="text-accent font-bold">M</span> Last Synced
+                  {showAllColumns ? <><span className="text-accent font-bold">M</span> Last Synced</> : "Last Synced"}
                 </th>
                 <th className="p-2.5 font-bold text-center">Actions</th>
               </tr>
@@ -729,7 +738,7 @@ export function SheetsClientView({
             <tbody>
               {shopProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={14} className="p-8 text-center text-muted font-display text-sm">
+                  <td colSpan={showAllColumns ? 14 : 7} className="p-8 text-center text-muted font-display text-sm">
                     No products in this shop profile yet. Import products from Catalog &amp; Ingest to start.
                   </td>
                 </tr>
@@ -766,25 +775,27 @@ export function SheetsClientView({
                       </td>
 
                       {/* B. Title */}
-                      <td className="p-2.5 border-r border-hair max-w-[200px] truncate" title={p.title}>
-                        {p.title}
+                      <td className="p-2.5 border-r border-hair max-w-[240px] truncate" title={p.draft?.title || p.title}>
+                        {showAllColumns ? p.title : (p.draft?.title || p.title)}
                       </td>
 
                       {/* C. Link */}
-                      <td className="p-2.5 border-r border-hair font-mono text-[11px] whitespace-nowrap">
-                        {p.source_url ? (
-                          <a
-                            href={p.source_url}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-accent hover:underline inline-flex items-center gap-1"
-                          >
-                            aliexpress… <ExternalLink size={10} />
-                          </a>
-                        ) : (
-                          <span className="text-muted">—</span>
-                        )}
-                      </td>
+                      {showAllColumns && (
+                        <td className="p-2.5 border-r border-hair font-mono text-[11px] whitespace-nowrap">
+                          {p.source_url ? (
+                            <a
+                              href={p.source_url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-accent hover:underline inline-flex items-center gap-1"
+                            >
+                              aliexpress… <ExternalLink size={10} />
+                            </a>
+                          ) : (
+                            <span className="text-muted">—</span>
+                          )}
+                        </td>
+                      )}
 
                       {/* D. Photos Ready */}
                       <td className="p-2.5 border-r border-hair text-center">
@@ -811,30 +822,34 @@ export function SheetsClientView({
                         </span>
                       </td>
 
-                      {/* F. Category */}
-                      <td className="p-2.5 border-r border-hair max-w-[160px] truncate text-muted" title={p.draft?.category || ""}>
-                        {p.draft?.category || "—"}
-                      </td>
+                      {showAllColumns && (
+                        <>
+                          {/* F. Category */}
+                          <td className="p-2.5 border-r border-hair max-w-[160px] truncate text-muted" title={p.draft?.category || ""}>
+                            {p.draft?.category || "—"}
+                          </td>
 
-                      {/* G. Etsy Title */}
-                      <td className="p-2.5 border-r border-hair max-w-[220px] truncate" title={p.draft?.title || p.title}>
-                        {p.draft?.title || p.title}
-                      </td>
+                          {/* G. Etsy Title */}
+                          <td className="p-2.5 border-r border-hair max-w-[220px] truncate" title={p.draft?.title || p.title}>
+                            {p.draft?.title || p.title}
+                          </td>
 
-                      {/* H. Description */}
-                      <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={p.draft?.description || p.description_text}>
-                        {p.draft?.description || p.description_text || "—"}
-                      </td>
+                          {/* H. Description */}
+                          <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={p.draft?.description || p.description_text}>
+                            {p.draft?.description || p.description_text || "—"}
+                          </td>
 
-                      {/* I. Tags */}
-                      <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={(p.draft?.tags || []).join(", ")}>
-                        {(p.draft?.tags || []).join(", ") || "—"}
-                      </td>
+                          {/* I. Tags */}
+                          <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={(p.draft?.tags || []).join(", ")}>
+                            {(p.draft?.tags || []).join(", ") || "—"}
+                          </td>
 
-                      {/* J. Supplier $ */}
-                      <td className="p-2.5 border-r border-hair font-mono text-right whitespace-nowrap">
-                        {p.supplier_price ? `$${p.supplier_price.replace(/^\$/, "")}` : "—"}
-                      </td>
+                          {/* J. Supplier $ */}
+                          <td className="p-2.5 border-r border-hair font-mono text-right whitespace-nowrap">
+                            {p.supplier_price ? `$${p.supplier_price.replace(/^\$/, "")}` : "—"}
+                          </td>
+                        </>
+                      )}
 
                       {/* K. Quotation $ */}
                       <td className="p-2.5 border-r border-hair font-mono font-bold text-right text-ink whitespace-nowrap">
@@ -842,9 +857,11 @@ export function SheetsClientView({
                       </td>
 
                       {/* L. Folder Name */}
-                      <td className="p-2.5 border-r border-hair font-mono text-muted text-[11px] max-w-[130px] truncate">
-                        {p.source_key || itemNumFormatted}
-                      </td>
+                      {showAllColumns && (
+                        <td className="p-2.5 border-r border-hair font-mono text-muted text-[11px] max-w-[130px] truncate">
+                          {p.source_key || itemNumFormatted}
+                        </td>
+                      )}
 
                       {/* M. Last Synced */}
                       <td className="p-2.5 border-r border-hair font-mono text-[11px] whitespace-nowrap text-muted">

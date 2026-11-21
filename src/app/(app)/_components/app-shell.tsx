@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { PanelLeftClose, PanelLeftOpen, Zap } from "lucide-react";
+import { usePathname } from "next/navigation";
+import { ChevronDown, PanelLeftClose, PanelLeftOpen, User, Zap } from "lucide-react";
 import NavLinks from "./nav-links";
 import ShopSwitcher from "./shop-switcher";
 import ExtensionStatusDot from "./extension-status-dot";
@@ -26,15 +27,6 @@ interface AppShellProps {
 
 const STORAGE_KEY = "etsy_studio_sidebar_collapsed";
 
-function initials(name: string) {
-  return name
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-}
-
 export default function AppShell({
   workspaceName,
   userEmail,
@@ -44,25 +36,53 @@ export default function AppShell({
   creditTotal,
   children,
 }: AppShellProps) {
-  const [collapsed, setCollapsed] = useState(false);
+  const pathname = usePathname();
+  const isStudioRoute = Boolean(pathname?.startsWith("/studio"));
+  const [collapsed, setCollapsed] = useState(isStudioRoute);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (isStudioRoute) {
+      setCollapsed(true);
+      return;
+    }
     try {
-      if (window.localStorage.getItem(STORAGE_KEY) === "true") {
-        setCollapsed(true);
-      }
+      setCollapsed(window.localStorage.getItem(STORAGE_KEY) === "true");
     } catch {
       // ignore storage errors
     }
-  }, []);
+  }, [isStudioRoute]);
+
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const handleClickOutside = (event: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setUserMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [userMenuOpen]);
 
   const toggleSidebar = () => {
     setCollapsed((prev) => {
       const next = !prev;
-      try {
-        window.localStorage.setItem(STORAGE_KEY, String(next));
-      } catch {
-        // ignore storage errors
+      if (!isStudioRoute) {
+        try {
+          window.localStorage.setItem(STORAGE_KEY, String(next));
+        } catch {
+          // ignore storage errors
+        }
       }
       return next;
     });
@@ -99,35 +119,7 @@ export default function AppShell({
               <BrandLogo className="h-9" priority />
             )}
           </Link>
-          <div className="flex items-center gap-2 lg:hidden">
-            <ThemeToggle />
-          </div>
         </div>
-
-        {!collapsed ? (
-          <div
-            className="card flex items-center gap-3 p-3"
-            data-testid="workspace-switcher"
-          >
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-control bg-ink font-display text-sm font-bold text-bg">
-              {initials(workspaceName)}
-            </span>
-            <span className="min-w-0">
-              <span className="block truncate text-sm font-bold">
-                {workspaceName}
-              </span>
-              <span className="block text-xs text-muted">Workspace · Owner</span>
-            </span>
-          </div>
-        ) : (
-          <div
-            className="hidden lg:grid h-10 w-10 shrink-0 place-items-center rounded-control border-2 border-line bg-ink font-display text-xs font-bold text-bg"
-            title={`${workspaceName} · Owner`}
-            data-testid="workspace-switcher"
-          >
-            {initials(workspaceName)}
-          </div>
-        )}
 
         {!collapsed && <div className="mono-head hidden lg:block">Studio</div>}
         <NavLinks billingEnabled={billingEnabled} collapsed={collapsed} />
@@ -179,21 +171,62 @@ export default function AppShell({
                 </Link>
               </div>
             )}
-            <span
-              className="hidden max-w-[160px] truncate text-sm text-muted md:inline-block lg:max-w-[220px]"
-              title={userEmail}
-            >
-              {userEmail}
-            </span>
-            <ThemeToggle />
-            <form action="/auth/sign-out" method="post">
+            <div className="relative" ref={userMenuRef}>
               <button
-                type="submit"
-                className="btn-secondary min-h-[38px] whitespace-nowrap"
+                type="button"
+                onClick={() => setUserMenuOpen((prev) => !prev)}
+                aria-expanded={userMenuOpen}
+                aria-haspopup="menu"
+                data-testid="user-menu-trigger"
+                title={userEmail}
+                className="inline-flex h-[38px] items-center gap-2 rounded-control border-2 border-line bg-card px-2.5 text-sm font-semibold text-ink shadow-hard-xs hover:bg-bg-2 cursor-pointer"
               >
-                Sign out
+                <User size={16} className="shrink-0 text-muted" aria-hidden />
+                <span className="hidden max-w-[140px] truncate text-xs sm:inline-block">
+                  {userEmail}
+                </span>
+                <ChevronDown
+                  size={14}
+                  className={`shrink-0 text-muted transition-transform ${
+                    userMenuOpen ? "rotate-180" : ""
+                  }`}
+                  aria-hidden
+                />
               </button>
-            </form>
+
+              {userMenuOpen && (
+                <div
+                  role="menu"
+                  data-testid="user-menu-popover"
+                  className="absolute right-0 top-full z-50 mt-2 w-64 rounded-card border-2 border-line bg-card p-3 shadow-hard-md"
+                >
+                  <div className="flex flex-col gap-0.5 pb-2.5">
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-muted">
+                      Signed in as
+                    </span>
+                    <span className="truncate text-xs font-semibold text-ink" title={userEmail}>
+                      {userEmail}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between border-t border-hair py-2.5">
+                    <span className="text-xs font-semibold text-ink">Theme</span>
+                    <ThemeToggle />
+                  </div>
+
+                  <div className="border-t border-hair pt-2.5">
+                    <form action="/auth/sign-out" method="post">
+                      <button
+                        type="submit"
+                        className="btn-secondary min-h-[36px] w-full justify-center whitespace-nowrap text-xs"
+                      >
+                        Sign out
+                      </button>
+                    </form>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </header>
         <main className="p-4 sm:p-8">{children}</main>

@@ -1,0 +1,185 @@
+import { describe, expect, it, vi } from "vitest";
+import JSZip from "jszip";
+import {
+  buildPromptPackZip,
+  parseScenePromptOutput,
+  resolveTileToImageId,
+  type PromptPackImageSource,
+} from "@/services/scene-prompt-service";
+import type { ScenePromptPackPayload } from "@/lib/domain/contracts";
+
+const validOutput = {
+  flowPrompt:
+    "Keep the exact ceramic mug geometry, handle shape, and printed floral motif unchanged. Generate 4 distinct Etsy scenes: 1. Sunlit marble kitchen counter, 2. Cozy wooden coffee nook, 3. Morning reading desk, 4. Minimalist linen gift flatlay.",
+  flowTileNumber: 2,
+  prompts: [
+    {
+      id: "scene-1",
+      label: "Hero Marble Counter",
+      prompt: "Place the exact ceramic mug on a sunlit white marble countertop with soft shadows.",
+      tileNumber: 1,
+    },
+    {
+      id: "scene-2",
+      label: "Warm Wood Nook",
+      prompt: "Place the exact ceramic mug on a warm oak table beside a linen napkin.",
+      tileNumber: 1,
+    },
+    {
+      id: "scene-3",
+      label: "Cozy Desk Setup",
+      prompt: "Place the exact ceramic mug on a sunlit wooden desk next to a notebook.",
+      tileNumber: 2,
+    },
+    {
+      id: "scene-4",
+      label: "Minimalist Flatlay",
+      prompt: "Place the exact ceramic mug on neutral beige linen with soft morning light.",
+      tileNumber: 3,
+    },
+  ],
+};
+
+describe("parseScenePromptOutput", () => {
+  it("parses raw valid JSON matching ScenePromptOutputSchema", () => {
+    const parsed = parseScenePromptOutput(JSON.stringify(validOutput));
+    expect(parsed.flowTileNumber).toBe(2);
+    expect(parsed.prompts).toHaveLength(4);
+  });
+
+  it("unwraps NDJSON stream-json result with markdown fenced JSON", () => {
+    const ndjson = [
+      JSON.stringify({ type: "system", subtype: "init", model: "sonnet" }),
+      JSON.stringify({
+        type: "result",
+        result: "```json\n" + JSON.stringify(validOutput) + "\n```",
+      }),
+    ].join("\n");
+
+    const parsed = parseScenePromptOutput(ndjson);
+    expect(parsed.flowPrompt).toBe(validOutput.flowPrompt);
+    expect(parsed.prompts[0].label).toBe("Hero Marble Counter");
+  });
+
+  it("throws on invalid or missing ScenePromptOutput payload", () => {
+    expect(() => parseScenePromptOutput("not json")).toThrow();
+    expect(() =>
+      parseScenePromptOutput(JSON.stringify({ is_error: true, result: "cli failure" }))
+    ).toThrow(/cli failure/);
+    expect(() =>
+      parseScenePromptOutput(
+        JSON.stringify({ ...validOutput, prompts: validOutput.prompts.slice(0, 2) })
+      )
+    ).toThrow();
+  });
+});
+
+describe("resolveTileToImageId", () => {
+  const manifest = {
+    images: [
+      { position: 1, id: "img-a", role: "main" as const, reference: true },
+      { position: 2, id: "img-b", role: "variation" as const, reference: false },
+      { position: 3, id: "img-c", role: "description" as const, reference: false },
+    ],
+  };
+
+  it("maps 1-based tile numbers to product image IDs", () => {
+    expect(resolveTileToImageId(manifest, 1)).toBe("img-a");
+    expect(resolveTileToImageId(manifest, 2)).toBe("img-b");
+    expect(resolveTileToImageId(manifest, 3)).toBe("img-c");
+  });
+
+  it("falls back to first tile when tileNumber is out of range", () => {
+    expect(resolveTileToImageId(manifest, 99)).toBe("img-a");
+    expect(resolveTileToImageId(manifest, 0)).toBe("img-a");
+  });
+
+  it("returns null when manifest has no images", () => {
+    expect(resolveTileToImageId({ images: [] }, 1)).toBeNull();
+  });
+});
+
+describe("buildPromptPackZip", () => {
+  const pack: ScenePromptPackPayload = {
+    id: "pack-1",
+    workspace_id: "ws-1",
+    product_id: "prod-1",
+    job_id: "job-1",
+    flow_prompt: validOutput.flowPrompt,
+    flow_reference_image_id: "img-b",
+    prompts: [
+      { ...validOutput.prompts[0], referenceImageId: "img-a" },
+      { ...validOutput.prompts[1], referenceImageId: "img-a" },
+      { ...validOutput.prompts[2], referenceImageId: "img-b" },
+      { ...validOutput.prompts[3], referenceImageId: "img-c" },
+    ],
+    created_at: "2026-11-21T00:00:00Z",
+    updated_at: "2026-11-21T00:00:00Z",
+  };
+
+  const imagesById = new Map<string, PromptPackImageSource>([
+    ["img-a", { id: "img-a", storage_kind: "remote_cdn", remote_url: "https://example.com/a.jpg" }],
+    ["img-b", { id: "img-b", storage_kind: "remote_cdn", remote_url: "https://example.com/b.png" }],
+    ["img-c", { id: "img-c", storage_kind: "remote_cdn", remote_url: "https://example.com/c.webp" }],
+  ]);
+
+  it("builds flow mode ZIP with reference.<ext> and prompt.txt", async () => {
+    const fetchMock = vi.fn(async () => ({
+      buffer: Buffer.from("png-bytes"),
+      contentType: "image/png",
+    }));
+
+    const { zipBuffer, filename } = await buildPromptPackZip(
+      pack,
+      imagesById,
+      "flow",
+      fetchMock
+    );
+    expect(filename).toBe("scene-prompts-flow.zip");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const names = Object.keys(zip.files);
+    expect(names).toContain("reference.png");
+    expect(names).toContain("prompt.txt");
+    expect(await zip.file("prompt.txt")?.async("string")).toBe(pack.flow_prompt);
+  });
+
+  it("builds separate mode ZIP with deduplicated images, prompts.txt, and numbered folders", async () => {
+    const fetchMock = vi.fn(async (src: { remoteUrl?: string | null }) => {
+      if (src.remoteUrl?.endsWith(".png")) {
+        return { buffer: Buffer.from("b-bytes"), contentType: "image/png" };
+      }
+      if (src.remoteUrl?.endsWith(".webp")) {
+        return { buffer: Buffer.from("c-bytes"), contentType: "image/webp" };
+      }
+      return { buffer: Buffer.from("a-bytes"), contentType: "image/jpeg" };
+    });
+
+    const { zipBuffer, filename } = await buildPromptPackZip(
+      pack,
+      imagesById,
+      "separate",
+      fetchMock
+    );
+    expect(filename).toBe("scene-prompts-separate.zip");
+    // img-a is referenced twice (prompts 1 & 2), so only 3 unique images should be fetched
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
+
+    const imageEntries = names.filter((n) => n.startsWith("images/"));
+    expect(imageEntries).toEqual([
+      "images/01-img-a.jpg",
+      "images/02-img-b.png",
+      "images/03-img-c.webp",
+    ]);
+
+    expect(names).toContain("prompts.txt");
+    expect(names).toContain("01-hero-marble-counter/prompt.txt");
+    expect(names).toContain("02-warm-wood-nook/prompt.txt");
+    expect(names).toContain("03-cozy-desk-setup/prompt.txt");
+    expect(names).toContain("04-minimalist-flatlay/prompt.txt");
+  });
+});

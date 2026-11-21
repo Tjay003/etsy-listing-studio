@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useFormState, useFormStatus } from "react-dom";
 import { saveShopProfileAction, type FormState } from "../actions";
 import type { ShopProfile } from "@/services/shop-profile-service";
@@ -22,7 +23,6 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
     <form action={action} key={shop.id} className="card overflow-hidden">
       <div className="flex items-center gap-3 border-b px-6 py-4">
         <h2 className="text-[22px]">{shop.shop_name}</h2>
-        <span className="chip border bg-accent text-accent-on">ACTIVE</span>
       </div>
 
       <div className="grid gap-5 p-6 md:grid-cols-2">
@@ -43,14 +43,6 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
           <textarea id="voice" name="voice" rows={3} defaultValue={shop.voice} className="input py-2" placeholder="Talk like a friend who checked the product in hand. Short sentences. No hype words." />
         </div>
         <div>
-          <label htmlFor="description_structure" className="label">Description structure</label>
-          <textarea id="description_structure" name="description_structure" rows={4} defaultValue={shop.description_structure} className="input py-2" placeholder={"One-line hook from visual facts\nVerified spec bullets\nFit and compatibility\nPolicy footer"} />
-        </div>
-        <div>
-          <label htmlFor="formatting_rules" className="label">Formatting &amp; bullet rules</label>
-          <textarea id="formatting_rules" name="formatting_rules" rows={4} defaultValue={shop.formatting_rules} className="input py-2" placeholder={"Short paragraphs (2-3 lines max)\nPlain hyphen (-) spec bullets\nNo ALL-CAPS or excessive emoji"} />
-        </div>
-        <div>
           <label htmlFor="seo_rules" className="label">SEO title, tags &amp; category rules</label>
           <textarea id="seo_rules" name="seo_rules" rows={4} defaultValue={shop.seo_rules} className="input py-2" placeholder={"Front-load buyer search terms in title\nUse 13 multi-word long-tail tags\nPick the most specific Etsy category"} />
         </div>
@@ -68,17 +60,45 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
           </div>
           <textarea id="policy_footer" name="policy_footer" rows={3} defaultValue={shop.policy_footer} className="input py-2" />
         </div>
-        <div>
-          <label htmlFor="next_item_number" className="label">Next item number</label>
-          <div className="relative">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-muted">#</span>
-            <input id="next_item_number" name="next_item_number" type="number" min={1} defaultValue={shop.next_item_number} className="input pl-7 font-mono" />
+        <div className="md:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-control border bg-bg-2 px-4 py-3">
+          <input type="hidden" name="google_sheets_webhook_url" value={shop.google_sheets_webhook_url} />
+          <div className="text-sm">
+            <span className="font-semibold text-ink">Google Sheets webhook</span>
+            <span className="ml-2 font-mono text-xs text-muted">
+              {shop.google_sheets_webhook_url ? "Configured" : "Not configured"}
+            </span>
           </div>
+          <Link href="/sheets" className="text-sm font-bold text-accent hover:underline">
+            Manage webhook on Sheets &amp; Export →
+          </Link>
         </div>
-        <div>
-          <label htmlFor="google_sheets_webhook_url" className="label">Google Sheets webhook URL</label>
-          <input id="google_sheets_webhook_url" name="google_sheets_webhook_url" type="url" defaultValue={shop.google_sheets_webhook_url} placeholder="https://script.google.com/macros/s/…/exec" className="input" />
-        </div>
+
+        <details className="group md:col-span-2 rounded-control border bg-bg-2 shadow-hard-sm">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-bold select-none [&::-webkit-details-marker]:hidden">
+            <span className="flex items-center gap-2">
+              <span aria-hidden="true" className="inline-block font-mono text-xs transition-transform group-open:rotate-90">▸</span>
+              Advanced Prompt &amp; Numbering
+            </span>
+            <span className="font-mono text-xs text-muted">Next #{String(shop.next_item_number).padStart(3, "0")}</span>
+          </summary>
+          <div className="grid gap-5 border-t p-4 md:grid-cols-2">
+            <div>
+              <label htmlFor="description_structure" className="label">Description structure</label>
+              <textarea id="description_structure" name="description_structure" rows={4} defaultValue={shop.description_structure} className="input py-2" placeholder={"One-line hook from visual facts\nVerified spec bullets\nFit and compatibility\nPolicy footer"} />
+            </div>
+            <div>
+              <label htmlFor="formatting_rules" className="label">Formatting &amp; bullet rules</label>
+              <textarea id="formatting_rules" name="formatting_rules" rows={4} defaultValue={shop.formatting_rules} className="input py-2" placeholder={"Short paragraphs (2-3 lines max)\nPlain hyphen (-) spec bullets\nNo ALL-CAPS or excessive emoji"} />
+            </div>
+            <div>
+              <label htmlFor="next_item_number" className="label">Next item number</label>
+              <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-mono text-muted">#</span>
+                <input id="next_item_number" name="next_item_number" type="number" min={1} defaultValue={shop.next_item_number} className="input pl-7 font-mono" />
+              </div>
+            </div>
+          </div>
+        </details>
 
         <details className="group md:col-span-2 rounded-control border bg-bg-2 shadow-hard-sm">
           <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-bold select-none [&::-webkit-details-marker]:hidden">

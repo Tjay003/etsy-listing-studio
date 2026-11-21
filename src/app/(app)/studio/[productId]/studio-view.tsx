@@ -7,8 +7,6 @@ import {
   ChevronRight,
   Sparkles,
   Image as ImageIcon,
-  Grid,
-  Store,
   FileText,
   PanelLeft,
 } from "lucide-react";
@@ -70,17 +68,13 @@ export function StudioView({
   nextProductId,
   railProducts = [],
 }: StudioViewProps) {
-  const [activeTab, setActiveTab] = useState<"scene" | "photos" | "sheet">(
-    "scene"
+  const [activeTab, setActiveTab] = useState<"scene" | "photos">("scene");
+  const [sceneVariants, setSceneVariants] = useState<SceneVariantRecord[]>(
+    variants || []
   );
   const [selectedRefImageId, setSelectedRefImageId] = useState<string | null>(
     product.reference_image_id || images[0]?.id || null
   );
-  const [activeProvider, setActiveProvider] = useState<
-    "gpt-image" | "nanobanana"
-  >("gpt-image");
-  const [strictLock, setStrictLock] = useState(true);
-  const [selectedScene, setSelectedScene] = useState<string>("marble");
   const [scrapedModalOpen, setScrapedModalOpen] = useState(false);
   const [desktopRailOpen, setDesktopRailOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -137,9 +131,6 @@ export function StudioView({
           <h1 className="font-display text-lg font-bold text-ink max-w-full sm:max-w-md truncate">
             {product.title}
           </h1>
-          <span className="inline-flex items-center gap-1 h-6 px-2.5 rounded-full border border-line bg-[#E0E8FD] text-[#1E3A8A] font-mono text-[11px] font-bold">
-            v{drafts[0]?.version || 1} · {drafts[0]?.review_status || "Needs review"}
-          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -197,11 +188,6 @@ export function StudioView({
               </span>
             )}
           </div>
-
-          {/* Shop Name Pill */}
-          <span className="inline-flex items-center gap-1.5 h-8 px-3 rounded-control border-2 border-line bg-bg-2 font-display text-xs font-bold text-ink">
-            <Store size={14} /> Shop: {shopProfile?.shop_name || "My Shop"}
-          </span>
         </div>
       </header>
 
@@ -281,19 +267,6 @@ export function StudioView({
               <ImageIcon size={15} />
               Supplier photos ({images.length})
             </button>
-            <button
-              role="tab"
-              aria-selected={activeTab === "sheet"}
-              onClick={() => setActiveTab("sheet")}
-              className={`inline-flex items-center gap-2 h-10 px-4 font-display text-xs font-bold border-l-2 border-line transition-colors cursor-pointer ${
-                activeTab === "sheet"
-                  ? "bg-ink text-bg"
-                  : "bg-card text-ink hover:bg-bg-2"
-              }`}
-            >
-              <Grid size={15} />
-              48-tile contact sheet
-            </button>
           </div>
 
           {activeTab === "scene" && (
@@ -319,7 +292,8 @@ export function StudioView({
                   variation_name: img.variation_name,
                 })),
               }}
-              initialVariants={variants || []}
+              initialVariants={sceneVariants}
+              onVariantsUpdated={setSceneVariants}
             />
           )}
 
@@ -342,48 +316,22 @@ export function StudioView({
                         {img.role.toUpperCase()}
                       </span>
                     </div>
-                    <div className="p-2 border-t-2 border-line text-[11px] font-display flex items-center justify-between">
+                    <div className="p-2 border-t-2 border-line text-[11px] font-display flex items-center justify-between gap-2">
                       <span className="truncate text-muted">
                         {img.variation_name || `Image #${idx + 1}`}
                       </span>
-                      {img.id === selectedRefImageId && (
-                        <span className="font-bold text-accent">REF</span>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleSetReferenceImage(img.id)}
+                        className={`shrink-0 px-2 py-0.5 rounded border border-line font-bold cursor-pointer ${
+                          img.id === selectedRefImageId
+                            ? "bg-accent text-accent-on"
+                            : "bg-card text-ink hover:bg-bg-2"
+                        }`}
+                      >
+                        {img.id === selectedRefImageId ? "REF" : "Use as ref"}
+                      </button>
                     </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {activeTab === "sheet" && (
-            <div className="rounded-card border-2 border-line bg-card p-4 shadow-hard-sm flex flex-col gap-3">
-              <div className="flex items-center justify-between">
-                <span className="font-display text-xs font-bold uppercase tracking-wider text-ink">
-                  Numbered 6-Column Vision Contact Sheet
-                </span>
-                <span className="font-mono text-xs text-muted">
-                  Max 48 images
-                </span>
-              </div>
-              <p className="text-xs text-muted">
-                Pre-composited 6-column Sharp JPEG tile sheet containing all product evidence photos numbered #1..#48. Passed directly to multimodal vision models.
-              </p>
-              <div className="grid grid-cols-6 gap-1.5 p-3 rounded-control border-2 border-line bg-[#e8e1d6]">
-                {images.slice(0, 48).map((img, idx) => (
-                  <div
-                    key={img.id}
-                    className="relative aspect-square rounded border border-line overflow-hidden bg-[#f7f4ed]"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={resolveStudioImageUrl(img)}
-                      alt=""
-                      className="w-full h-full object-contain"
-                    />
-                    <span className="absolute top-1 left-1 px-1 rounded bg-ink text-bg font-mono text-[9px] font-bold">
-                      #{idx + 1}
-                    </span>
                   </div>
                 ))}
               </div>

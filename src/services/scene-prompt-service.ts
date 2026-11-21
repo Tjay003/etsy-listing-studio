@@ -98,6 +98,7 @@ export async function saveScenePromptPack(
     workspaceId: string;
     productId: string;
     jobId?: string | null;
+    analysis?: ScenePromptOutput["analysis"] | null;
     flowPrompt: string;
     flowReferenceImageId: string | null;
     prompts: ScenePromptPackItem[];
@@ -110,6 +111,7 @@ export async function saveScenePromptPack(
       workspace_id: params.workspaceId,
       product_id: params.productId,
       job_id: params.jobId ?? null,
+      analysis: params.analysis ?? null,
       flow_prompt: params.flowPrompt,
       flow_reference_image_id: params.flowReferenceImageId,
       prompts: params.prompts,
@@ -200,12 +202,14 @@ export function buildScenePromptPackInstruction(params: {
   productTitle: string;
   specs?: Record<string, unknown>;
   supplierDescription?: string | null;
+  sceneDesignTheme?: string | null;
   sheetPath: string;
 }): string {
   const specsText =
     params.specs && Object.keys(params.specs).length > 0
       ? JSON.stringify(params.specs, null, 2)
       : "{}";
+  const trimmedTheme = params.sceneDesignTheme?.trim() ?? "";
 
   return [
     "You are an Etsy product photography director preparing Image-to-Image (I2I) prompts for external free AI generators (Google Flow, Gemini, ChatGPT).",
@@ -217,13 +221,21 @@ export function buildScenePromptPackInstruction(params: {
     params.supplierDescription
       ? `Supplier Description: ${params.supplierDescription.slice(0, 1200)}`
       : "",
+    trimmedTheme
+      ? `Shop Scene Design Theme / Inspo Baseline:\n${trimmedTheme}\nFollow this aesthetic, lighting, surface, and mood across all generated scene prompts.`
+      : "",
     "",
     "Requirements:",
-    "1. Select the single cleanest, unobstructed product tile number for `flowTileNumber`.",
-    "2. Write `flowPrompt`: 1-2 crisp sentences instructing an I2I model to preserve the exact product geometry, text, labels, colors, and proportions, followed by 4 numbered distinct Etsy scene variations (e.g., 1. Hero studio lifestyle, 2. Warm natural tabletop, 3. Scale/in-use context, 4. Minimalist gift/flatlay).",
-    "3. Write `prompts`: an array of 4 objects (`id`, `label`, `prompt`, `tileNumber`), each a short, crisp natural-language I2I instruction paired with the best 1-based `tileNumber` from the contact sheet. Every prompt must explicitly preserve the product's exact geometry, printed text, labels, and finish.",
-    "4. Respond with ONLY a strict raw JSON object matching this exact schema (no markdown fences, no commentary):",
-    '{"flowPrompt":"...","flowTileNumber":1,"prompts":[{"id":"scene-1","label":"Hero Studio","prompt":"...","tileNumber":1},{"id":"scene-2","label":"...","prompt":"...","tileNumber":2},{"id":"scene-3","label":"...","prompt":"...","tileNumber":3},{"id":"scene-4","label":"...","prompt":"...","tileNumber":4}]}',
+    "1. First visually inspect the product across the contact sheet tiles and record `analysis`:",
+    "   - `productType`: what the product actually is (materials, finish, key functional details).",
+    "   - `scaleAndSetting`: real-world size/scale and where a buyer naturally uses, wears, mounts, or places it.",
+    "   - `rationale`: 1-2 sentence conclusion explaining why the chosen scenes and reference tile(s) are the best fit for THIS specific product (e.g. a floor-standing table belongs beside a sofa or reading chair, NOT a flatlay; a ring belongs on a hand or vanity tray, NOT a living room floor).",
+    "2. Base ALL prompts on that `analysis` conclusion (and the shop theme baseline if provided above).",
+    "3. Select the single cleanest, unobstructed product tile number for `flowTileNumber`.",
+    "4. Write `flowPrompt`: 1-2 crisp sentences for batch I2I generation (where the tool outputs 4 separate single-image variations from one prompt). It MUST describe ONE full-frame standalone Etsy lifestyle scene tailored to `analysis` (never a numbered list of multiple scenes, never a grid, collage, or split-panel image) and explicitly instruct the model to preserve the exact product geometry, text, labels, colors, and proportions in a single full-bleed photo.",
+    "5. Write `prompts`: an array of 4 objects (`id`, `label`, `prompt`, `tileNumber`), each a short, crisp natural-language I2I instruction for ONE standalone full-frame photo (no grid or collage) paired with the best matching 1-based `tileNumber` from the contact sheet. Choose 4 distinct, product-appropriate angles/settings derived from `analysis`. Every prompt must explicitly preserve the product's exact geometry, printed text, labels, and finish.",
+    "6. Respond with ONLY a strict raw JSON object matching this exact schema (no markdown fences, no commentary):",
+    '{"analysis":{"productType":"...","scaleAndSetting":"...","rationale":"..."},"flowPrompt":"...","flowTileNumber":1,"prompts":[{"id":"scene-1","label":"...","prompt":"...","tileNumber":1},{"id":"scene-2","label":"...","prompt":"...","tileNumber":2},{"id":"scene-3","label":"...","prompt":"...","tileNumber":3},{"id":"scene-4","label":"...","prompt":"...","tileNumber":4}]}',
   ]
     .filter(Boolean)
     .join("\n");
@@ -408,19 +420,40 @@ export async function buildPromptPackZip(
   fetchImage: typeof fetchImageBuffer = fetchImageBuffer
 ): Promise<{ zipBuffer: Buffer; filename: string }> {
   const zip = new JSZip();
+  const warnings: string[] = [];
+
+  async function tryFetchImage(
+    refId: string,
+    refSource: PromptPackImageSource
+  ): Promise<{ buffer: Buffer; contentType: string } | null> {
+    try {
+      return await fetchImage({
+        storageKind: refSource.storage_kind || "remote_cdn",
+        remoteUrl: refSource.remote_url,
+        r2Key: refSource.r2_key,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to fetch image";
+      warnings.push(
+        `Could not include image ${refId} (${refSource.remote_url || refSource.r2_key || "unknown"}): ${msg}`
+      );
+      return null;
+    }
+  }
 
   if (mode === "flow") {
     zip.file("prompt.txt", pack.flow_prompt);
     const refId = pack.flow_reference_image_id;
     const refSource = refId ? imagesById.get(refId) : undefined;
-    if (refSource) {
-      const fetched = await fetchImage({
-        storageKind: refSource.storage_kind || "remote_cdn",
-        remoteUrl: refSource.remote_url,
-        r2Key: refSource.r2_key,
-      });
-      const ext = extFromContentType(fetched.contentType);
-      zip.file(`reference.${ext}`, fetched.buffer);
+    if (refId && refSource) {
+      const fetched = await tryFetchImage(refId, refSource);
+      if (fetched) {
+        const ext = extFromContentType(fetched.contentType);
+        zip.file(`reference.${ext}`, fetched.buffer);
+      }
+    }
+    if (warnings.length > 0) {
+      zip.file("IMAGE_FETCH_NOTES.txt", warnings.join("\n"));
     }
 
     const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
@@ -440,12 +473,10 @@ export async function buildPromptPackZip(
     const refSource = imagesById.get(refId);
     if (!refSource) continue;
 
+    const fetched = await tryFetchImage(refId, refSource);
+    if (!fetched) continue;
+
     imageCounter += 1;
-    const fetched = await fetchImage({
-      storageKind: refSource.storage_kind || "remote_cdn",
-      remoteUrl: refSource.remote_url,
-      r2Key: refSource.r2_key,
-    });
     const ext = extFromContentType(fetched.contentType);
     const relPath = `images/${String(imageCounter).padStart(2, "0")}-${refId}.${ext}`;
     imageFileById.set(refId, relPath);
@@ -459,7 +490,7 @@ export async function buildPromptPackZip(
     const folderName = `${num}-${slugifyLabel(item.label)}`;
     const folderContent = [
       `Scene ${idx + 1}: ${item.label}`,
-      refPath ? `Reference Image: ${refPath}` : "Reference Image: (none)",
+      refPath ? `Reference Image: ${refPath}` : "Reference Image: (unavailable)",
       "",
       item.prompt,
       "",
@@ -470,6 +501,9 @@ export async function buildPromptPackZip(
   });
 
   zip.file("prompts.txt", combinedLines.join("\n---\n\n"));
+  if (warnings.length > 0) {
+    zip.file("IMAGE_FETCH_NOTES.txt", warnings.join("\n"));
+  }
 
   const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
   return {

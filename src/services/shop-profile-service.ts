@@ -15,6 +15,7 @@ export interface ShopProfile {
   policy_footer: string;
   require_policy_footer: boolean;
   google_sheets_webhook_url: string;
+  scene_design_theme: string;
   next_item_number: number;
   created_at: string;
 }
@@ -36,10 +37,12 @@ const shopProfileInput = z.object({
   policy_footer: z.string().max(4000),
   require_policy_footer: z.boolean(),
   google_sheets_webhook_url: webhookUrl,
+  scene_design_theme: z.string().max(4000),
   next_item_number: z.number().int().min(1),
 });
 
 export type ShopProfileInput = z.infer<typeof shopProfileInput>;
+export type UpdateShopProfileInput = Partial<ShopProfileInput>;
 
 const createSchema = shopProfileInput.partial().required({ shop_name: true });
 const updateSchema = shopProfileInput.partial();

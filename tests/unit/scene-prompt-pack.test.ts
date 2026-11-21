@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
 import {
   buildPromptPackZip,
+  buildScenePromptPackInstruction,
   parseScenePromptOutput,
   resolveTileToImageId,
   type PromptPackImageSource,
@@ -181,5 +182,46 @@ describe("buildPromptPackZip", () => {
     expect(names).toContain("02-warm-wood-nook/prompt.txt");
     expect(names).toContain("03-cozy-desk-setup/prompt.txt");
     expect(names).toContain("04-minimalist-flatlay/prompt.txt");
+  });
+
+  it("still generates a valid zip with IMAGE_FETCH_NOTES.txt if a remote image fails to fetch", async () => {
+    const failingFetcher = async () => {
+      throw new Error("getaddrinfo ENOENT ae-pic-a1.aliexpress-media.com");
+    };
+    const result = await buildPromptPackZip(pack, imagesById, "flow", failingFetcher);
+    const loaded = await JSZip.loadAsync(result.zipBuffer);
+    expect(Object.keys(loaded.files)).toContain("prompt.txt");
+    expect(Object.keys(loaded.files)).toContain("IMAGE_FETCH_NOTES.txt");
+  });
+});
+
+describe("buildScenePromptPackInstruction", () => {
+  it("injects Shop Scene Design Theme / Inspo Baseline when provided", () => {
+    const instruction = buildScenePromptPackInstruction({
+      productTitle: "Ceramic Mug",
+      sheetPath: "/tmp/sheet.png",
+      sceneDesignTheme: "  Warm sunlit travertine stone, soft linen accents, editorial shadows.  ",
+    });
+
+    expect(instruction).toContain("Shop Scene Design Theme / Inspo Baseline:");
+    expect(instruction).toContain("Warm sunlit travertine stone, soft linen accents, editorial shadows.");
+    expect(instruction).toContain(
+      "Follow this aesthetic, lighting, surface, and mood across all generated scene prompts."
+    );
+  });
+
+  it("omits Shop Scene Design Theme / Inspo Baseline when blank or omitted", () => {
+    const omitted = buildScenePromptPackInstruction({
+      productTitle: "Ceramic Mug",
+      sheetPath: "/tmp/sheet.png",
+    });
+    const blank = buildScenePromptPackInstruction({
+      productTitle: "Ceramic Mug",
+      sheetPath: "/tmp/sheet.png",
+      sceneDesignTheme: "   \n  ",
+    });
+
+    expect(omitted).not.toContain("Shop Scene Design Theme / Inspo Baseline");
+    expect(blank).not.toContain("Shop Scene Design Theme / Inspo Baseline");
   });
 });

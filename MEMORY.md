@@ -1,5 +1,13 @@
 # Project Memory & Handoff
 
+## System Brief (Anti-Drift)
+- **What we are building:** **Etsy Listing Studio** — a multi-tenant Etsy seller workspace that turns supplier URLs/photos into verified, metadata-clean, SEO-ready Etsy listings and scene assets.
+- **Core Pipeline:** `Harvest (Chrome Extension / Photo Drop)` → `Catalog (Bulk Queue & Status)` → `Studio (AI Copywriter + Free I2I Prompt Pack / Scene Studio + Sharp Metadata Scrub)` → `Export (Google Sheets Sync + Listing Pack ZIP)`.
+- **Non-Negotiable Invariants:**
+  1. **Zero-hallucination grounding:** AI copy & scene prompts must inspect the 48-tile Sharp contact sheet + specs (`cli_queue` `$0` local CLI first, `direct_api` optional).
+  2. **Clean assets:** All uploaded/generated scenes pass through `sharp` EXIF/C2PA metadata stripping (`image-metadata-scrubber.ts`).
+  3. **Strict multi-tenancy:** Every table, storage path, and API route is scoped by `workspace_id` and `shop_profile_id` (see `GLOSSARY.md` & `docs/adr/`).
+
 ## Active Workspace & Branches
 - **Primary repo**: `C:\Users\Tyrone James Bacolod\orca\projects\EtsyFullStack` (`main`)
 - **Active dev worktree**: `C:\Users\Tyrone James Bacolod\orca\workspaces\EtsyFullStack\megamouth` (`integration/etsy-fullstack-studio`, synced with `main`)
@@ -10,20 +18,22 @@
 - **Copywriter (`cli_queue` default)**: Uses local `pnpm jobs:worker` (`src/cli/worker.ts`) with `agy -p` first (`claude -p` fallback) + 48-tile Sharp contact sheet at `$0` API cost. Production `direct_api` supports `GEMINI_API_KEY` and `OPENAI_API_KEY`.
 - **Storage**: Uses `LocalDiskStorageService` (`.scratch/local-storage/` served via `/api/storage/[...key]`) when Cloudflare `R2_*` env vars are unset; `MemoryStorageService` when `NODE_ENV=test`.
 
-## Local Dev Commands (in `megamouth`, PowerShell)
+## Local Dev Commands (in `main` / `megamouth`, PowerShell)
 ```powershell
 corepack pnpm db:start      # Local Supabase (127.0.0.1:55421, Mailpit 55424)
 corepack pnpm dev          # Next.js on http://localhost:3000
-corepack pnpm jobs:worker  # Local CLI copywriter worker (agy -> claude)
+corepack pnpm jobs:worker  # Local CLI worker (agy -> claude) for copywriting + scene.prompts
 ```
-- **Chrome Extension**: Load unpacked from `extension/` in `chrome://extensions`. Sign in at `http://localhost:3000` to auto-sync session via `extension/studio-bridge.js`.
+- **Local Demo Account**: `demo@studio.local` (can use Magic Link on `/sign-in` and read it in Mailpit at `http://127.0.0.1:55424`).
+- **Chrome Extension**: Load unpacked from `extension/` in `chrome://extensions`. Sign in at `http://localhost:3000` to auto-sync session via `extension/studio-bridge.js`. Fallback-only description scrolling (no unnecessary teleportation) and compact floating pill.
 
 ## Implemented MVP Features
-- **Catalog (`/catalog`)**: Live copy status badges, `Select ungenerated`, `Batch Generate Copy` with live polling, `ScrapedDetailsModal` (`GET .../products/[productId]`), responsive compact cards (`< xl`).
-- **Harvest (`/harvest`)**: Live extension bulk queue bridge + raw photo dropzone.
-- **Studio (`/studio/[productId]`)**: Collapsible `ListingRail`, `CopywriterPane` with n8n-style `CopywriterFlowModal` + `POST .../jobs/[jobId]/cancel`, `SceneStudioPane` (gated until API keys).
-- **Scrubber (`/scrubber`)**: `sharp` raw-pixel metadata stripper + Forensics Audit modal + `.zip` export.
-- **AI & SEO Rules (`/shop-profiles`)**: Exposes `voice`, `brand_profile`, `seo_rules`, `formatting_rules`, `description_structure`, `banned_language`, `policy_footer`.
+- **Catalog (`/catalog`)**: Live copy status badges, `Batch Generate Copy` with `BatchQueueModal` overview + drill-down, **Reset Built** (`POST .../products/reset`), `ScrapedDetailsModal` (`GET .../products/[productId]`), simplified status filter strip.
+- **Harvest (`/harvest`)**: Live extension bulk queue bridge + raw photo dropzone + direct `Open in Studio →` links.
+- **Studio (`/studio/[productId]`)**: Collapsible `ListingRail`, `CopywriterPane` with checklist/graph `CopywriterFlowModal` + `>_ Live CLI` stream console + **Reset versions**, and `SceneStudioPane` with **Free I2I Prompt Pack ($0)** (`scene.prompts` jobs, visual `analysis` conclusion, `Google Flow` & `4 Separate Prompts` modes, `Swap Image`, `.zip` download, batch drop-back + `sharp` scrub + **Download Clean Scenes (.zip)**).
+- **Scrubber (`/scrubber`)**: `sharp` raw-pixel metadata stripper + Forensics Audit modal (collapsible chunk breakdown) + `.zip` export.
+- **AI & SEO Rules (`/shop-profiles`)**: Exposes `voice`, `brand_profile`, `seo_rules`, `formatting_rules`, `description_structure`, `banned_language`, `policy_footer`, and `scene_design_theme` with **Analyze Inspo Image ($0 CLI)** (`POST .../shop-profiles/[shopId]/analyze-theme`).
+- **Applied Migrations**: `20261121000001_scene_prompt_packs.sql`, `20261122000001_shop_scene_theme.sql`, `20261122000002_scene_prompt_analysis.sql`.
 
 ## Deploy Checklist (Later)
 1. Set `GEMINI_API_KEY` / `OPENAI_API_KEY` (auto-enables Scene Studio & `direct_api` copywriting).

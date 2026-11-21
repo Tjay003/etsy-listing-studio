@@ -42,6 +42,7 @@ function readProfile(formData: FormData) {
     policy_footer: text("policy_footer"),
     require_policy_footer: formData.get("require_policy_footer") === "on",
     google_sheets_webhook_url: text("google_sheets_webhook_url"),
+    scene_design_theme: text("scene_design_theme"),
     next_item_number: Number(text("next_item_number") || 1),
   };
 }

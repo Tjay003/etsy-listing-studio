@@ -466,6 +466,7 @@ export async function processJob(
         productTitle: context.product.title || "Handmade Artisan Product",
         specs: context.product.specs || {},
         supplierDescription: context.product.description_text,
+        sceneDesignTheme: context.shopProfile?.scene_design_theme,
         sheetPath,
       });
       const promptPath = path.join(dir, "prompt.md");
@@ -508,6 +509,7 @@ export async function processJob(
         workspaceId: job.workspace_id,
         productId: job.product_id,
         jobId: job.id,
+        analysis: output.analysis ?? null,
         flowPrompt: output.flowPrompt,
         flowReferenceImageId,
         prompts,

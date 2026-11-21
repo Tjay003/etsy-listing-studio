@@ -15,10 +15,14 @@ import {
   SlidersHorizontal,
   Copy,
   Upload,
+  Terminal,
 } from "lucide-react";
 import {
   ForensicsAuditModal,
 } from "@/components/forensics-audit-modal";
+import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
+import type { JobRecord } from "@/services/copywriting-service";
+import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ImageProviderId } from "@/services/image-provider-adapter";
 import type { AiCapabilities } from "@/lib/feature-flags";
@@ -54,6 +58,11 @@ export interface ScenePromptItem {
 
 export interface ScenePromptPack {
   id: string;
+  analysis?: {
+    productType: string;
+    scaleAndSetting: string;
+    rationale: string;
+  } | null;
   flow_prompt: string;
   flow_reference_image_id: string;
   prompts: ScenePromptItem[];
@@ -150,6 +159,7 @@ export function SceneStudioPane({
   const [promptError, setPromptError] = useState<string | null>(null);
   const [promptMode, setPromptMode] = useState<"flow" | "separate">("flow");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [promptFlowModalOpen, setPromptFlowModalOpen] = useState<boolean>(false);
 
   // Batch Drop Generated Scenes State
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
@@ -166,15 +176,17 @@ export function SceneStudioPane({
   const fetchScenePrompts = useCallback(async () => {
     try {
       const res = await fetch(
-        `/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts`
+        `/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts`,
+        { cache: "no-store" }
       );
       if (!res.ok) return;
       const data = await res.json();
       if (data.ok) {
+        const job = data.activeJob ?? data.latestJob ?? null;
         setPromptPack(data.pack ?? null);
-        setPromptJob(data.activeJob ?? null);
-        if (data.activeJob?.status === "failed" && data.activeJob.error) {
-          setPromptError(data.activeJob.error);
+        setPromptJob(job);
+        if (job?.status === "failed" && job.error) {
+          setPromptError(job.error);
         }
       }
     } catch {
@@ -515,43 +527,68 @@ export function SceneStudioPane({
             <span className="chip bg-accent/20 text-ink">$0 CLI</span>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSuggestPrompts}
-            disabled={isSuggestingPrompts || isPromptJobActive || images.length === 0}
-            className="btn-primary min-h-[38px] px-3.5 text-xs sm:text-sm"
-          >
-            {isSuggestingPrompts || isPromptJobActive ? (
-              <>
-                <Loader2 size={15} className="animate-spin" />
-                <span>
-                  {isPromptJobActive && promptJob?.progress_percent
-                    ? `Scanning ${promptJob.progress_percent}%`
-                    : "Scanning..."}
-                </span>
-              </>
-            ) : (
-              <>
-                <Sparkles size={15} />
-                <span>Suggest I2I Prompts</span>
-              </>
+          <div className="flex flex-wrap items-center gap-2">
+            {promptJob && (
+              <button
+                type="button"
+                onClick={() => setPromptFlowModalOpen(true)}
+                className="btn-secondary min-h-[38px] px-3 text-xs"
+                title="Inspect AI Flow & Live CLI activity for prompt suggestions"
+              >
+                <Terminal size={14} />
+                <span>AI Flow</span>
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              onClick={handleSuggestPrompts}
+              disabled={isSuggestingPrompts || isPromptJobActive || images.length === 0}
+              className="btn-primary min-h-[38px] px-3.5 text-xs sm:text-sm"
+            >
+              {isSuggestingPrompts || isPromptJobActive ? (
+                <>
+                  <Loader2 size={15} className="animate-spin" />
+                  <span>
+                    {isPromptJobActive && promptJob?.progress_percent
+                      ? `Scanning ${promptJob.progress_percent}%`
+                      : "Scanning..."}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <Sparkles size={15} />
+                  <span>Suggest I2I Prompts</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
-        {isPromptJobActive && promptJob && (
-          <div className="flex flex-col gap-1.5 rounded-control border bg-bg-2 p-3 text-xs">
-            <div className="flex items-center justify-between gap-2 font-mono font-bold text-ink">
-              <span>
-                {promptJob.progress_stage || promptJob.status.toUpperCase()}
-              </span>
-              <span>{promptJob.progress_percent ?? 0}%</span>
+        {isPromptJobActive && promptJob && (() => {
+          const parsedProgress = parseProgressMessage(promptJob.progress_message);
+          return (
+            <div className="flex flex-col gap-2 rounded-control border bg-bg-2 p-3 text-xs">
+              <div className="flex items-center justify-between gap-2 font-mono font-bold text-ink">
+                <span>
+                  {promptJob.progress_stage || promptJob.status.toUpperCase()}
+                </span>
+                <span>{promptJob.progress_percent ?? 0}%</span>
+              </div>
+              {parsedProgress.summary && (
+                <p className="text-muted">{parsedProgress.summary}</p>
+              )}
+              {parsedProgress.logs.length > 0 && (
+                <div className="max-h-36 overflow-y-auto rounded-control border border-line bg-[#18181B] p-2.5 font-mono text-[11px] leading-relaxed text-[#F7F3EC]">
+                  {parsedProgress.logs.map((line, i) => (
+                    <div key={i} className="whitespace-pre-wrap break-words">
+                      {line}
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-            {promptJob.progress_message && (
-              <p className="text-muted">{promptJob.progress_message}</p>
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         {promptError && (
           <div className="flex items-center gap-2 rounded-control border border-danger-fg bg-danger-bg p-3 text-xs font-semibold text-danger-fg">
@@ -573,6 +610,18 @@ export function SceneStudioPane({
           </div>
         ) : (
           <div className="flex flex-col gap-3.5">
+            {promptPack.analysis && (
+              <div className="rounded-control border bg-bg-2 p-3 text-xs">
+                <div className="flex flex-wrap items-center gap-2 font-bold text-ink">
+                  <span>Visual Conclusion:</span>
+                  <span className="font-mono text-[11px] font-semibold text-muted">
+                    {promptPack.analysis.productType} · {promptPack.analysis.scaleAndSetting}
+                  </span>
+                </div>
+                <p className="mt-1 text-muted">{promptPack.analysis.rationale}</p>
+              </div>
+            )}
+
             {/* Mode Toggle */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div
@@ -610,6 +659,7 @@ export function SceneStudioPane({
 
               <a
                 href={`/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts/download?mode=${promptMode}`}
+                download={`scene-prompts-${promptMode}.zip`}
                 className="btn-secondary min-h-[36px] px-3 text-xs"
               >
                 <Download size={14} />
@@ -1286,6 +1336,15 @@ export function SceneStudioPane({
           </div>
         </div>
       )}
+
+      <CopywriterFlowModal
+        isOpen={promptFlowModalOpen}
+        onClose={() => setPromptFlowModalOpen(false)}
+        workspaceId={workspaceId}
+        job={promptJob as JobRecord | null}
+        copywritingMode="cli_queue"
+        onJobUpdated={(updated) => setPromptJob(updated as ScenePromptsJob)}
+      />
     </div>
   );
 }

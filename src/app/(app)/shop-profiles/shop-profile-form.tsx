@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useFormState, useFormStatus } from "react-dom";
 import { saveShopProfileAction, type FormState } from "../actions";
 import type { ShopProfile } from "@/services/shop-profile-service";
@@ -18,6 +19,48 @@ const initial: FormState = {};
 
 export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
   const [state, action] = useFormState(saveShopProfileAction.bind(null, shop.id), initial);
+  const [sceneTheme, setSceneTheme] = useState(shop.scene_design_theme ?? "");
+  const [analyzingTheme, setAnalyzingTheme] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setSceneTheme(shop.scene_design_theme ?? "");
+    setAnalyzeError(null);
+  }, [shop.id, shop.scene_design_theme]);
+
+  async function handleInspoUpload(event: ChangeEvent<HTMLInputElement>) {
+    const selected = event.target.files;
+    if (!selected || selected.length === 0) return;
+    if (selected.length > 4) {
+      setAnalyzeError("Please select up to 4 inspiration images.");
+      event.target.value = "";
+      return;
+    }
+
+    setAnalyzingTheme(true);
+    setAnalyzeError(null);
+    try {
+      const formData = new FormData();
+      for (const file of Array.from(selected)) {
+        formData.append("files", file);
+      }
+      const res = await fetch(
+        `/api/workspaces/${shop.workspace_id}/shop-profiles/${shop.id}/analyze-theme`,
+        { method: "POST", body: formData }
+      );
+      const data = (await res.json()) as { ok?: boolean; theme?: string; error?: string };
+      if (!res.ok || !data.theme) {
+        throw new Error(data.error || "Failed to analyze inspiration image.");
+      }
+      setSceneTheme(data.theme);
+    } catch (err) {
+      setAnalyzeError(err instanceof Error ? err.message : "Failed to analyze inspiration image.");
+    } finally {
+      setAnalyzingTheme(false);
+      event.target.value = "";
+    }
+  }
 
   return (
     <form action={action} key={shop.id} className="card overflow-hidden">
@@ -49,6 +92,49 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
         <div>
           <label htmlFor="banned_language" className="label">Banned language (one phrase per line)</label>
           <textarea id="banned_language" name="banned_language" rows={4} defaultValue={shop.banned_language} className="input py-2" placeholder={"best quality\n100% brand new"} />
+        </div>
+        <div className="md:col-span-2">
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+            <label htmlFor="scene_design_theme" className="label mb-0">
+              Scene Design Theme / Inspo (I2I Prompt Baseline)
+            </label>
+            <div className="flex items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={handleInspoUpload}
+                disabled={analyzingTheme}
+              />
+              <button
+                type="button"
+                disabled={analyzingTheme}
+                onClick={() => fileInputRef.current?.click()}
+                className="rounded-control border bg-bg-2 px-3 py-1.5 text-xs font-bold text-ink shadow-hard-sm transition hover:bg-accent-soft disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {analyzingTheme ? "Analyzing…" : "Analyze Inspo Image ($0 CLI)"}
+              </button>
+            </div>
+          </div>
+          <textarea
+            id="scene_design_theme"
+            name="scene_design_theme"
+            rows={3}
+            value={sceneTheme}
+            onChange={(e) => setSceneTheme(e.target.value)}
+            className="input py-2"
+            placeholder="e.g., Warm morning sunlight, travertine stone surface, linen accents, soft editorial shadows, earthy neutral palette."
+          />
+          <p className="mt-1 text-xs text-muted">
+            Leave blank for default Etsy lifestyle scenes, or upload an inspiration image to auto-generate a reusable aesthetic.
+          </p>
+          {analyzeError && (
+            <p role="alert" className="mt-1 text-xs font-semibold text-danger-fg">
+              {analyzeError}
+            </p>
+          )}
         </div>
         <div className="md:col-span-2">
           <div className="flex items-center justify-between">

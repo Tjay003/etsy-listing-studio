@@ -40,11 +40,15 @@ export async function GET(
       throw new Error(jobErr.message);
     }
 
-    return NextResponse.json({
-      ok: true,
-      pack,
-      latestJob: latestJob ?? null,
-    });
+    return NextResponse.json(
+      {
+        ok: true,
+        pack,
+        activeJob: latestJob ?? null,
+        latestJob: latestJob ?? null,
+      },
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Internal server error";
     return NextResponse.json({ error: msg }, { status: errorStatus(msg) });

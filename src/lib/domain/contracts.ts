@@ -343,6 +343,14 @@ export function validateCopywritingDraft(
   return issues;
 }
 
+export const ScenePromptAnalysisSchema = z.object({
+  productType: z.string().min(1),
+  scaleAndSetting: z.string().min(1),
+  rationale: z.string().min(1),
+});
+
+export type ScenePromptAnalysis = z.infer<typeof ScenePromptAnalysisSchema>;
+
 export const ScenePromptItemSchema = z.object({
   id: z.string().min(1),
   label: z.string().min(1),
@@ -351,6 +359,7 @@ export const ScenePromptItemSchema = z.object({
 });
 
 export const ScenePromptOutputSchema = z.object({
+  analysis: ScenePromptAnalysisSchema.optional(),
   flowPrompt: z.string().min(1),
   flowTileNumber: z.number().int().min(1),
   prompts: z.array(ScenePromptItemSchema).min(3).max(4),
@@ -371,6 +380,7 @@ export interface ScenePromptPackPayload {
   workspace_id: string;
   product_id: string;
   job_id: string | null;
+  analysis?: ScenePromptAnalysis | null;
   flow_prompt: string;
   flow_reference_image_id: string | null;
   prompts: ScenePromptPackItem[];

@@ -38,6 +38,7 @@
     },
     {
       "matches": [
+        "https://etsy-listing-studio-eight.vercel.app/*",
         "http://localhost/*",
         "http://127.0.0.1/*",
         "http://localhost:*/*",
@@ -48,6 +49,7 @@
     }
   ],
   "host_permissions": [
+    "https://etsy-listing-studio-eight.vercel.app/*",
     "http://localhost/*",
     "http://127.0.0.1/*",
     "http://localhost:*/*",
@@ -59,6 +61,7 @@
   ],
   "externally_connectable": {
     "matches": [
+      "https://etsy-listing-studio-eight.vercel.app/*",
       "http://localhost/*",
       "http://127.0.0.1/*",
       "http://localhost:*/*",

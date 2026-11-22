@@ -10,6 +10,7 @@
 
 ## Active Workspace & Branches
 - **Primary repo**: `C:\Users\Tyrone James Bacolod\orca\projects\EtsyFullStack` (`main`)
+- **Production URL**: `https://etsy-listing-studio-eight.vercel.app` (Vercel project `etsy-listing-studio`)
 - **Active dev worktree**: `C:\Users\Tyrone James Bacolod\orca\workspaces\EtsyFullStack\megamouth` (`integration/etsy-fullstack-studio`, synced with `main`)
 - **Remote Supabase**: `etsy-listing-studio` (`ilarsrfsrncnvtmanenf`, `ap-southeast-1`). Agents can run remote SQL/migrations via `npx supabase db push` (CLI is logged in) or the PAT in `~/.gemini/config/mcp_config.json` (restart `agy` if `mcp_config.json` was updated mid-session).
 - **Cloudflare R2**: Bucket `etsy-listing-studio-assets` (`8 MB` object / `8 GB` / `25,000` object free-tier guards).

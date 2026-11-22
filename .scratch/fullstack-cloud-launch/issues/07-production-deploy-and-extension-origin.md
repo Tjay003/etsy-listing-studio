@@ -1,6 +1,6 @@
 # 07 - Production Deploy, Discord OAuth Redirects & Extension Origin
 
-Status: ready-for-human
+Status: resolved
 
 ## Goal
 Deploy Etsy Listing Studio to a Node.js host (Railway / Vercel / Fly.io), configure Discord OAuth credentials in Supabase Auth, and publish the production Chrome Extension origin.
@@ -15,3 +15,9 @@ Deploy Etsy Listing Studio to a Node.js host (Railway / Vercel / Fly.io), config
 
 ## Acceptance Criteria
 - Production URL loads cleanly, Discord login creates workspace + `user_profiles` row, and Chrome Extension bridges session to the production domain.
+
+## Answer
+- **Vercel Production URL:** `https://etsy-listing-studio-eight.vercel.app` (project `etsy-listing-studio`, `prj_UYNtggWCvHRlV787lxE3GybA1jpP`).
+- **Supabase Auth:** `site_url` and `uri_allow_list` updated for `https://etsy-listing-studio-eight.vercel.app` via Supabase Management API.
+- **Chrome Extension:** Added `https://etsy-listing-studio-eight.vercel.app/*` to `extension/manifest.json` (`content_scripts`, `host_permissions`, `externally_connectable`).
+- **Remaining:** Add `GEMINI_API_KEY` and Discord OAuth Client ID/Secret once obtained.

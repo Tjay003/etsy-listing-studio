@@ -1,0 +1,12 @@
+# Coding Standards (Review Reference)
+
+Read during `/code-review`. Keep rules concise and judgement-based; mechanical syntax/types belong in ESLint and `tsc`.
+
+## 1. Auth & `service_role` Boundary
+- Any non-session token resolved in [`src/lib/api-auth.ts`](src/lib/api-auth.ts) that returns a `SUPABASE_SERVICE_ROLE_KEY` client must require an explicit route opt-in flag (e.g. `{ allowWorkerToken: true }`). Never grant `service_role` access to general workspace routes by default.
+
+## 2. Design System Status Tokens
+- Use only the semantic status color pairs defined in [`src/app/tokens.css`](src/app/tokens.css) (`bg-ok-bg text-ok-fg`, `bg-warn-bg text-warn-fg`, `bg-info-bg text-info-fg`, `bg-danger-bg text-danger-fg`). Do not invent ad-hoc classes like `bg-err-bg`.
+
+## 3. Postgres `SECURITY DEFINER` RPCs
+- Every `SECURITY DEFINER` function must set `search_path = public`, enforce tenant membership (`public.is_workspace_member(...)` or `public.is_workspace_owner(...)`), and explicitly `revoke execute ... from public, anon`.

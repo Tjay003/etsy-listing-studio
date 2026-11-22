@@ -37,10 +37,8 @@ corepack pnpm jobs:worker  # Local CLI worker (agy -> claude) for copywriting + 
 - **Scrubber (`/scrubber`)**: `sharp` raw-pixel metadata stripper + Forensics Audit modal (collapsible chunk breakdown) + `.zip` export.
 - **AI & SEO Rules (`/shop-profiles`)**: Exposes `voice`, `brand_profile`, `seo_rules`, `formatting_rules`, `description_structure`, `banned_language`, `policy_footer`, and `scene_design_theme` with **Analyze Inspo Image ($0 CLI)** (`POST .../shop-profiles/[shopId]/analyze-theme`).
 - **Cloud Launch & Hybrid Worker (`/settings`, `/sign-in`)**: Discord OAuth + single-fetch `user_profiles` sync, 10-listing Cloud Trial (`consume_workspace_trial_listing` RPC), scoped `els_wk_...` Workspace Worker Tokens + remote HTTP `cli_queue` worker (`--api-url` / `--token`), `/settings` UI + trial meter, and env-gated Discord server invite/webhook.
+## Agent Environment & Tool Pointers
+- **Local migrations before tests**: Run `corepack pnpm db:migrate:local` (`supabase migration up --local`) after adding SQL migrations so integration tests see new RPCs/tables.
+- **Brave `/browser` bridge**: Sync `%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\DevToolsActivePort` to `%LOCALAPPDATA%\Google\Chrome\User Data\DevToolsActivePort` before invoking `/browser`.
+- **Subagent worktrees (Windows)**: Keep `Role` names short (`T02`, `T03`) when using `Workspace: "share"` so paths stay under Windows `MAX_PATH` (260 chars).
 - **Applied Migrations**: `20261110000001_core_schema.sql`, `20261121000001_scene_prompt_packs.sql`, `20261122000001_shop_scene_theme.sql`, `20261122000002_scene_prompt_analysis.sql`, `20261122000003_user_profiles.sql`, `20261122000004_workspace_trial_quota.sql`, `20261122000005_workspace_worker_tokens.sql`.
-
-## Deploy Checklist (Later)
-1. Set `GEMINI_API_KEY` / `OPENAI_API_KEY` (auto-enables Scene Studio & `direct_api` copywriting).
-2. Set `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`, `R2_PUBLIC_BASE_URL`.
-3. Add production `https://...` origin to `extension/manifest.json`.
-4. Set `BILLING_ENABLED=true` once Stripe/billing is wired.

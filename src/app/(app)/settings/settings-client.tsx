@@ -149,7 +149,7 @@ export default function SettingsClient({
       {error && (
         <div
           role="alert"
-          className="rounded-control border-2 border-line bg-err-bg px-4 py-3 text-sm font-semibold text-err-fg shadow-hard-sm"
+          className="rounded-control border-2 border-line bg-danger-bg px-4 py-3 text-sm font-semibold text-danger-fg shadow-hard-sm"
         >
           {error}
         </div>
@@ -184,6 +184,8 @@ export default function SettingsClient({
             {profile ? (
               <div className="mt-1.5 flex items-center gap-2.5">
                 {profile.discord_avatar_url && (
+                  // External Discord CDN avatar URL; skip next/image domain config
+                  // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={profile.discord_avatar_url}
                     alt={profile.discord_username ?? "Discord avatar"}

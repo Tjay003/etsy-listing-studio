@@ -9,3 +9,7 @@ supabase/.branches
 .lavish
 
 .scratch/local-storage/
+.scratch/evidence/
+.vercel
+.env*
+!.env.example

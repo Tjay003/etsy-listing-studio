@@ -5,6 +5,7 @@ import {
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 
 export interface StorageUploadParams {
@@ -136,12 +137,25 @@ export interface S3StorageConfig {
   bucketName: string;
   endpoint?: string;
   publicBaseUrl?: string;
+  maxObjectBytes?: number;
+  maxBucketBytes?: number;
+  maxBucketObjects?: number;
+  s3Client?: S3Client;
 }
+
+const DEFAULT_MAX_OBJECT_BYTES = 8 * 1024 * 1024; // 8 MB per file
+const DEFAULT_FREE_TIER_MAX_BYTES = 8 * 1024 * 1024 * 1024; // 8 GB ceiling (<10 GB R2 free tier)
+const DEFAULT_FREE_TIER_MAX_OBJECTS = 25_000;
+const USAGE_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export class S3StorageService implements StorageService {
   private readonly s3: S3Client;
   private readonly bucketName: string;
   private readonly publicBaseUrl: string;
+  private readonly maxObjectBytes: number;
+  private readonly maxBucketBytes: number;
+  private readonly maxBucketObjects: number;
+  private cachedUsage: { bytes: number; objects: number; fetchedAt: number } | null = null;
 
   constructor(config: S3StorageConfig) {
     const endpoint =
@@ -150,23 +164,78 @@ export class S3StorageService implements StorageService {
         ? `https://${config.accountId}.r2.cloudflarestorage.com`
         : undefined);
 
-    this.s3 = new S3Client({
-      region: "auto",
-      endpoint,
-      credentials: {
-        accessKeyId: config.accessKeyId,
-        secretAccessKey: config.secretAccessKey,
-      },
-    });
+    this.s3 =
+      config.s3Client ??
+      new S3Client({
+        region: "auto",
+        endpoint,
+        credentials: {
+          accessKeyId: config.accessKeyId,
+          secretAccessKey: config.secretAccessKey,
+        },
+      });
 
     this.bucketName = config.bucketName;
     this.publicBaseUrl = (config.publicBaseUrl || "").replace(/\/+$/, "");
+    this.maxObjectBytes =
+      config.maxObjectBytes ??
+      (Number(process.env.R2_MAX_OBJECT_BYTES) || DEFAULT_MAX_OBJECT_BYTES);
+    this.maxBucketBytes =
+      config.maxBucketBytes ??
+      (Number(process.env.R2_FREE_TIER_MAX_BYTES) || DEFAULT_FREE_TIER_MAX_BYTES);
+    this.maxBucketObjects =
+      config.maxBucketObjects ??
+      (Number(process.env.R2_FREE_TIER_MAX_OBJECTS) || DEFAULT_FREE_TIER_MAX_OBJECTS);
+  }
+
+  private async getBucketUsage(): Promise<{ bytes: number; objects: number }> {
+    const now = Date.now();
+    if (this.cachedUsage && now - this.cachedUsage.fetchedAt < USAGE_CACHE_TTL_MS) {
+      return { bytes: this.cachedUsage.bytes, objects: this.cachedUsage.objects };
+    }
+
+    let bytes = 0;
+    let objects = 0;
+    let continuationToken: string | undefined;
+
+    do {
+      const res = await this.s3.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucketName,
+          ContinuationToken: continuationToken,
+        })
+      );
+      for (const obj of res.Contents ?? []) {
+        bytes += obj.Size ?? 0;
+        objects += 1;
+      }
+      continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
+    } while (continuationToken);
+
+    this.cachedUsage = { bytes, objects, fetchedAt: now };
+    return { bytes, objects };
   }
 
   async upload(params: StorageUploadParams): Promise<StorageUploadResult> {
     const buf = Buffer.isBuffer(params.body)
       ? params.body
       : Buffer.from(params.body);
+
+    if (buf.byteLength > this.maxObjectBytes) {
+      throw new Error(
+        `R2 free-tier guard: object size (${buf.byteLength} bytes) exceeds per-file limit (${this.maxObjectBytes} bytes).`
+      );
+    }
+
+    const usage = await this.getBucketUsage();
+    if (
+      usage.bytes + buf.byteLength > this.maxBucketBytes ||
+      usage.objects + 1 > this.maxBucketObjects
+    ) {
+      throw new Error(
+        "R2 free-tier safety limit (8 GB / 25,000 objects) reached. Upload blocked to guarantee $0 billing."
+      );
+    }
 
     await this.s3.send(
       new PutObjectCommand({
@@ -176,6 +245,11 @@ export class S3StorageService implements StorageService {
         ContentType: params.contentType,
       })
     );
+
+    if (this.cachedUsage) {
+      this.cachedUsage.bytes += buf.byteLength;
+      this.cachedUsage.objects += 1;
+    }
 
     return {
       key: params.key,
@@ -206,6 +280,7 @@ export class S3StorageService implements StorageService {
         Key: key,
       })
     );
+    this.cachedUsage = null;
   }
 
   getPublicUrl(key: string): string {
@@ -213,13 +288,17 @@ export class S3StorageService implements StorageService {
     if (this.publicBaseUrl) {
       return `${this.publicBaseUrl}/${cleanKey}`;
     }
-    return `https://${this.bucketName}.r2.dev/${cleanKey}`;
+    return `/api/storage/${cleanKey}`;
   }
 }
 
 let activeStorageService: StorageService | null = null;
 
 export function createStorageService(): StorageService {
+  if (process.env.NODE_ENV === "test" && process.env.FORCE_R2_IN_TEST !== "true") {
+    return new MemoryStorageService();
+  }
+
   const accountId = process.env.R2_ACCOUNT_ID;
   const accessKeyId = process.env.R2_ACCESS_KEY_ID;
   const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
@@ -234,10 +313,6 @@ export function createStorageService(): StorageService {
       bucketName,
       publicBaseUrl,
     });
-  }
-
-  if (process.env.NODE_ENV === "test") {
-    return new MemoryStorageService();
   }
 
   return new LocalDiskStorageService();

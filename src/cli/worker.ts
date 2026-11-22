@@ -9,8 +9,10 @@ import {
   getJobContext,
   getJobById,
   updateJobProgress,
+  type JobContext,
+  type JobRecord,
 } from "@/services/copywriting-service";
-import { prepareEvidenceSheet } from "@/services/evidence-sheet";
+import { prepareEvidenceSheet, type EvidenceSheetResult } from "@/services/evidence-sheet";
 import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
 import { formatProgressMessage, formatStreamJsonEvent } from "@/lib/copywriting/cli-logs";
 import {
@@ -34,6 +36,8 @@ export interface WorkerOptions {
   provider: ProviderOption;
   workspaceId?: string;
   pollMs: number;
+  apiUrl?: string;
+  token?: string;
 }
 
 export interface ExecResult {
@@ -48,8 +52,20 @@ export type CommandExecutor = (
   opts: { cwd: string; timeoutMs: number; onStdoutLine?: (line: string) => void }
 ) => Promise<ExecResult>;
 
+function normalizeApiUrl(value?: string): string | undefined {
+  const trimmed = value?.trim().replace(/\/+$/, "");
+  return trimmed || undefined;
+}
+
 export function parseArgs(argv: string[]): WorkerOptions {
-  const opts: WorkerOptions = { once: false, provider: "auto", pollMs: 5000 };
+  const opts: WorkerOptions = {
+    once: false,
+    provider: "auto",
+    pollMs: 5000,
+    workspaceId: process.env.ELS_WORKSPACE_ID?.trim() || undefined,
+    apiUrl: normalizeApiUrl(process.env.ELS_API_URL),
+    token: process.env.ELS_WORKER_TOKEN?.trim() || undefined,
+  };
   for (const arg of argv) {
     if (arg === "--") continue;
     if (arg === "--once") opts.once = true;
@@ -65,6 +81,10 @@ export function parseArgs(argv: string[]): WorkerOptions {
       const n = Number(arg.slice("--poll-ms=".length));
       if (!Number.isFinite(n) || n < 100) throw new Error("--poll-ms must be >= 100.");
       opts.pollMs = n;
+    } else if (arg.startsWith("--api-url=")) {
+      opts.apiUrl = normalizeApiUrl(arg.slice("--api-url=".length));
+    } else if (arg.startsWith("--token=")) {
+      opts.token = arg.slice("--token=".length).trim() || undefined;
     } else {
       throw new Error(`Unknown argument: ${arg}`);
     }
@@ -367,14 +387,33 @@ export const defaultExecutor: CommandExecutor = (
 const RESPONSE_RULES =
   "Inspect the contact sheet image with your file-reading tool. Respond with ONLY the strict CopywritingResultDraftV1 JSON object, no prose and no markdown fences.";
 
-export async function processJob(
-  db: Db,
-  jobId: string,
-  options: { providers: ProviderName[]; exec: CommandExecutor; evidenceRoot?: string }
-): Promise<{ provider: ProviderName }> {
-  const job = await getJobById(db, jobId);
-  const root = options.evidenceRoot ?? path.resolve(".scratch", "evidence");
-  const dir = path.join(root, jobId);
+interface ExecuteJobParams {
+  job: JobRecord;
+  providers: ProviderName[];
+  exec: CommandExecutor;
+  evidenceRoot?: string;
+  loadContextAndSheet: () => Promise<{
+    context: Pick<JobContext, "product" | "shopProfile" | "parentDraft">;
+    sheetBuffer: Buffer;
+    sheetManifest: EvidenceSheetResult["manifest"];
+  }>;
+  updateProgress: (stage: string, percent: number, message: string) => Promise<unknown>;
+  completeScenePrompts: (
+    payload: {
+      analysis: ScenePromptOutput["analysis"] | null;
+      flowPrompt: string;
+      flowReferenceImageId: string | null;
+      prompts: Array<ScenePromptOutput["prompts"][number] & { referenceImageId: string | null }>;
+    },
+    completionMessage: string
+  ) => Promise<void>;
+  completeCopywriting: (draft: CopywritingResultDraftV1) => Promise<void>;
+}
+
+async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: ProviderName }> {
+  const { job } = params;
+  const root = params.evidenceRoot ?? path.resolve(".scratch", "evidence");
+  const dir = path.join(root, job.id);
   fs.mkdirSync(dir, { recursive: true });
 
   const logs: string[] = [];
@@ -393,9 +432,7 @@ export async function processJob(
       flushTimer = null;
     }
     lastFlushAt = Date.now();
-    await updateJobProgress(
-      db,
-      jobId,
+    await params.updateProgress(
       currentStage,
       currentPercent,
       formatProgressMessage(currentSummary, logs)
@@ -410,26 +447,26 @@ export async function processJob(
         flushTimer = null;
       }
       lastFlushAt = Date.now();
-      void updateJobProgress(
-        db,
-        jobId,
-        currentStage,
-        currentPercent,
-        formatProgressMessage(currentSummary, logs)
-      ).catch(() => {});
+      void params
+        .updateProgress(
+          currentStage,
+          currentPercent,
+          formatProgressMessage(currentSummary, logs)
+        )
+        .catch(() => {});
       return;
     }
     if (!flushTimer) {
       flushTimer = setTimeout(() => {
         flushTimer = null;
         lastFlushAt = Date.now();
-        void updateJobProgress(
-          db,
-          jobId,
-          currentStage,
-          currentPercent,
-          formatProgressMessage(currentSummary, logs)
-        ).catch(() => {});
+        void params
+          .updateProgress(
+            currentStage,
+            currentPercent,
+            formatProgressMessage(currentSummary, logs)
+          )
+          .catch(() => {});
       }, THROTTLE_MS - elapsed);
     }
   };
@@ -446,19 +483,13 @@ export async function processJob(
   };
 
   try {
-    onLog(`Claimed job (providers: ${options.providers.join(" -> ")})`, true);
+    onLog(`Claimed job (providers: ${params.providers.join(" -> ")})`, true);
     await flushProgressNow();
 
-    const context = await getJobContext(db, jobId);
-    const sheet = await prepareEvidenceSheet({
-      db,
-      workspaceId: job.workspace_id,
-      productId: job.product_id,
-      referenceImageId: context.product.reference_image_id,
-    });
+    const { context, sheetBuffer, sheetManifest } = await params.loadContextAndSheet();
     const sheetPath = path.join(dir, "contact-sheet.jpg");
-    fs.writeFileSync(sheetPath, sheet.contactSheetBuffer);
-    fs.writeFileSync(path.join(dir, "contact-sheet.json"), JSON.stringify(sheet.manifest, null, 2));
+    fs.writeFileSync(sheetPath, sheetBuffer);
+    fs.writeFileSync(path.join(dir, "contact-sheet.json"), JSON.stringify(sheetManifest, null, 2));
     onLog(`Contact sheet built (${path.basename(sheetPath)})`, true);
 
     if (job.kind === "scene.prompts") {
@@ -479,8 +510,8 @@ export async function processJob(
 
       const instruction = `Read ${promptPath} and follow it exactly. View the image ${sheetPath}. Respond with ONLY the strict JSON object, no prose and no markdown fences.`;
       const { output, provider } = await generateScenePromptsViaCli({
-        exec: options.exec,
-        providers: options.providers,
+        exec: params.exec,
+        providers: params.providers,
         instruction,
         cwd: dir,
         dirs: [dir],
@@ -499,38 +530,21 @@ export async function processJob(
       onLog(`Completed I2I prompt pack via ${provider}`, true);
       await flushProgressNow();
 
-      const flowReferenceImageId = resolveTileToImageId(sheet.manifest, output.flowTileNumber);
+      const flowReferenceImageId = resolveTileToImageId(sheetManifest, output.flowTileNumber);
       const prompts = output.prompts.map((item) => ({
         ...item,
-        referenceImageId: resolveTileToImageId(sheet.manifest, item.tileNumber),
+        referenceImageId: resolveTileToImageId(sheetManifest, item.tileNumber),
       }));
 
-      await saveScenePromptPack(db, {
-        workspaceId: job.workspace_id,
-        productId: job.product_id,
-        jobId: job.id,
-        analysis: output.analysis ?? null,
-        flowPrompt: output.flowPrompt,
-        flowReferenceImageId,
-        prompts,
-      });
-
-      const now = new Date().toISOString();
-      const { error: jobUpdateErr } = await db
-        .from("jobs")
-        .update({
-          status: "completed",
-          finished_at: now,
-          progress_stage: "completed",
-          progress_percent: 100,
-          progress_message: formatProgressMessage("I2I prompt pack saved.", logs),
-          updated_at: now,
-        })
-        .eq("id", jobId);
-
-      if (jobUpdateErr) {
-        throw new Error(`Failed to complete scene.prompts job: ${jobUpdateErr.message}`);
-      }
+      await params.completeScenePrompts(
+        {
+          analysis: output.analysis ?? null,
+          flowPrompt: output.flowPrompt,
+          flowReferenceImageId,
+          prompts,
+        },
+        formatProgressMessage("I2I prompt pack saved.", logs)
+      );
 
       return { provider };
     }
@@ -558,8 +572,8 @@ export async function processJob(
 
     const instruction = `Read ${promptPath} and follow it exactly. View the image ${sheetPath}. ${RESPONSE_RULES}`;
     const { draft, provider } = await generateDraftViaCli({
-      exec: options.exec,
-      providers: options.providers,
+      exec: params.exec,
+      providers: params.providers,
       instruction,
       retryInstruction: (messages) =>
         `${instruction} Your previous answer failed Etsy validation: ${messages.join(" ")} Fix every issue and answer again.`,
@@ -581,7 +595,7 @@ export async function processJob(
     onLog(`Completed draft via ${provider}`, true);
     await flushProgressNow();
 
-    await completeJob(db, jobId, draft);
+    await params.completeCopywriting(draft);
     return { provider };
   } catch (err) {
     onLog(`Error: ${(err as Error).message.slice(0, 140)}`, true);
@@ -593,6 +607,68 @@ export async function processJob(
       flushTimer = null;
     }
   }
+}
+
+export async function processJob(
+  db: Db,
+  jobId: string,
+  options: { providers: ProviderName[]; exec: CommandExecutor; evidenceRoot?: string }
+): Promise<{ provider: ProviderName }> {
+  const job = await getJobById(db, jobId);
+
+  return executeJobWithCli({
+    job,
+    providers: options.providers,
+    exec: options.exec,
+    evidenceRoot: options.evidenceRoot,
+    loadContextAndSheet: async () => {
+      const context = await getJobContext(db, jobId);
+      const sheet = await prepareEvidenceSheet({
+        db,
+        workspaceId: job.workspace_id,
+        productId: job.product_id,
+        referenceImageId: context.product.reference_image_id,
+      });
+      return {
+        context,
+        sheetBuffer: sheet.contactSheetBuffer,
+        sheetManifest: sheet.manifest,
+      };
+    },
+    updateProgress: (stage, percent, message) =>
+      updateJobProgress(db, jobId, stage, percent, message),
+    completeScenePrompts: async (payload, completionMessage) => {
+      await saveScenePromptPack(db, {
+        workspaceId: job.workspace_id,
+        productId: job.product_id,
+        jobId: job.id,
+        analysis: payload.analysis,
+        flowPrompt: payload.flowPrompt,
+        flowReferenceImageId: payload.flowReferenceImageId,
+        prompts: payload.prompts,
+      });
+
+      const now = new Date().toISOString();
+      const { error: jobUpdateErr } = await db
+        .from("jobs")
+        .update({
+          status: "completed",
+          finished_at: now,
+          progress_stage: "completed",
+          progress_percent: 100,
+          progress_message: completionMessage,
+          updated_at: now,
+        })
+        .eq("id", jobId);
+
+      if (jobUpdateErr) {
+        throw new Error(`Failed to complete scene.prompts job: ${jobUpdateErr.message}`);
+      }
+    },
+    completeCopywriting: async (draft) => {
+      await completeJob(db, jobId, draft);
+    },
+  });
 }
 
 export async function runWorker(
@@ -623,10 +699,136 @@ export async function runWorker(
   }
 }
 
+interface HttpJobContextPayload {
+  job: JobRecord;
+  product: JobContext["product"];
+  shopProfile: JobContext["shopProfile"];
+  parentDraft?: JobContext["parentDraft"];
+  evidenceSheet?: {
+    contactSheetBase64: string;
+    manifest: EvidenceSheetResult["manifest"];
+  };
+}
+
+export async function runHttpWorker(
+  opts: WorkerOptions,
+  exec: CommandExecutor = defaultExecutor,
+  log: (msg: string) => void = (m) => process.stdout.write(`${m}\n`),
+  fetchImpl: typeof fetch = fetch,
+  evidenceRoot?: string
+): Promise<number> {
+  const apiUrl = normalizeApiUrl(opts.apiUrl);
+  const token = opts.token?.trim();
+  const workspaceId = opts.workspaceId?.trim();
+
+  if (!apiUrl || !token) {
+    throw new Error("Both --api-url and --token are required in HTTP worker mode.");
+  }
+  if (!workspaceId) {
+    throw new Error("--workspace=<id> or ELS_WORKSPACE_ID is required in HTTP worker mode.");
+  }
+
+  const apiRequest = async <T>(pathname: string, init?: RequestInit): Promise<T> => {
+    const res = await fetchImpl(`${apiUrl}${pathname}`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        ...(init?.headers || {}),
+      },
+    });
+
+    const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
+    if (!res.ok) {
+      throw new Error(data.error || `HTTP ${res.status} ${res.statusText}`);
+    }
+    return data;
+  };
+
+  const providers = selectProviders(opts.provider);
+  let processed = 0;
+
+  for (;;) {
+    const claimed = await apiRequest<{ ok: boolean; job: JobRecord | null }>(
+      `/api/workspaces/${workspaceId}/jobs/claim-next`,
+      { method: "POST" }
+    );
+
+    const job = claimed.job;
+    if (!job) {
+      if (opts.once) return processed;
+      await new Promise((r) => setTimeout(r, opts.pollMs));
+      continue;
+    }
+
+    log(`Claimed job ${job.id}`);
+    try {
+      const { provider } = await executeJobWithCli({
+        job,
+        providers,
+        exec,
+        evidenceRoot,
+        loadContextAndSheet: async () => {
+          const ctxRes = await apiRequest<{ ok: boolean; context: HttpJobContextPayload }>(
+            `/api/workspaces/${workspaceId}/jobs/${job.id}/context`,
+            { method: "GET" }
+          );
+          const ctx = ctxRes.context;
+          if (!ctx?.evidenceSheet?.contactSheetBase64) {
+            throw new Error("Job context did not include evidenceSheet.contactSheetBase64");
+          }
+          return {
+            context: {
+              product: ctx.product,
+              shopProfile: ctx.shopProfile,
+              parentDraft: ctx.parentDraft,
+            },
+            sheetBuffer: Buffer.from(ctx.evidenceSheet.contactSheetBase64, "base64"),
+            sheetManifest: ctx.evidenceSheet.manifest,
+          };
+        },
+        updateProgress: (stage, percent, message) =>
+          apiRequest(`/api/workspaces/${workspaceId}/jobs/${job.id}/progress`, {
+            method: "POST",
+            body: JSON.stringify({ stage, percent, message }),
+          }),
+        completeScenePrompts: async (payload) => {
+          await apiRequest(`/api/workspaces/${workspaceId}/jobs/${job.id}/complete`, {
+            method: "POST",
+            body: JSON.stringify(payload),
+          });
+        },
+        completeCopywriting: async (draft) => {
+          await apiRequest(`/api/workspaces/${workspaceId}/jobs/${job.id}/complete`, {
+            method: "POST",
+            body: JSON.stringify(draft),
+          });
+        },
+      });
+      log(`Completed job ${job.id} via ${provider}`);
+    } catch (err) {
+      const msg = (err as Error).message;
+      log(`Failed job ${job.id}: ${msg}`);
+      await apiRequest(`/api/workspaces/${workspaceId}/jobs/${job.id}/fail`, {
+        method: "POST",
+        body: JSON.stringify({ error: msg.slice(0, 1000) }),
+      }).catch(() => {});
+    }
+
+    processed++;
+    if (opts.once) return processed;
+  }
+}
+
 if (process.env.NODE_ENV !== "test" && require.main === module) {
   (async () => {
+    const opts = parseArgs(process.argv.slice(2));
+    if (opts.apiUrl || opts.token) {
+      await runHttpWorker(opts);
+      return;
+    }
     const { getCliDb } = await import("./jobs");
-    await runWorker(getCliDb(), parseArgs(process.argv.slice(2)));
+    await runWorker(getCliDb(), opts);
   })().catch((error) => {
     process.stderr.write(`${(error as Error).message}\n`);
     process.exitCode = 1;

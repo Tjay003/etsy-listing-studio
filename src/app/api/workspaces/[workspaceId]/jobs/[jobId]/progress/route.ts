@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
-import { updateJobProgress } from "@/services/copywriting-service";
+import { getJobById, updateJobProgress } from "@/services/copywriting-service";
 
 export async function POST(
   request: Request,
@@ -8,6 +8,11 @@ export async function POST(
 ) {
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
+    const existing = await getJobById(authCtx.client, params.jobId);
+    if (existing.workspace_id !== params.workspaceId) {
+      throw new Error("Unauthorized workspace access");
+    }
+
     const body = await request.json();
 
     if (!body.stage || body.percent === undefined || !body.message) {

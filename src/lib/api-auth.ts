@@ -3,6 +3,10 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { ACTIVE_SHOP_COOKIE } from "@/lib/app-session";
 import { getActiveContext } from "@/services/workspace-service";
+import {
+  verifyWorkerToken,
+  WORKER_TOKEN_PREFIX,
+} from "@/services/worker-token-service";
 
 export interface ApiAuthContext {
   client: SupabaseClient;
@@ -21,6 +25,31 @@ export async function getApiAuthContext(
     const token = authHeader.slice(7).trim();
     const supabaseUrl =
       process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+
+    if (token.startsWith(WORKER_TOKEN_PREFIX)) {
+      const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+      if (!supabaseUrl || !serviceKey) {
+        throw new Error("Supabase configuration missing");
+      }
+
+      const serviceClient = createClient(supabaseUrl, serviceKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+
+      const verified = await verifyWorkerToken(
+        serviceClient,
+        token,
+        expectedWorkspaceId
+      );
+
+      return {
+        client: serviceClient,
+        user: { id: verified.ownerId, email: "worker@workspace.local" },
+        workspaceId: verified.workspaceId,
+        activeShopId: verified.activeShopId,
+      };
+    }
+
     const anonKey =
       process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
 

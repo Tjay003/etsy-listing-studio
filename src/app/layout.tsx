@@ -4,6 +4,15 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Listing Studio",
   description: "Etsy Full-Stack Listing Studio",
+  icons: {
+    icon: [
+      { url: "/brand/logo-mark-light.svg", type: "image/svg+xml", media: "(prefers-color-scheme: light)" },
+      { url: "/brand/logo-mark-dark.svg", type: "image/svg+xml", media: "(prefers-color-scheme: dark)" },
+      { url: "/brand/logo-mark-light.png", type: "image/png" },
+    ],
+    shortcut: "/brand/logo-mark-light.png",
+    apple: "/brand/logo-mark-light.png",
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -9,6 +9,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:unit": "vitest run tests/unit",
     "jobs": "tsx src/cli/jobs.ts",
     "jobs:worker": "tsx src/cli/worker.ts",
     "db:start": "supabase start",

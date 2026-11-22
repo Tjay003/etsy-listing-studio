@@ -22,10 +22,18 @@ export function localSupabaseEnv() {
   const anon = process.env.SUPABASE_ANON_KEY;
   const service = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (url && anon && service) return { url, anon, service };
-  const s = loadFromCli();
-  return {
-    url: s.API_URL,
-    anon: s.ANON_KEY ?? s.PUBLISHABLE_KEY,
-    service: s.SERVICE_ROLE_KEY ?? s.SECRET_KEY,
-  };
+  try {
+    const s = loadFromCli();
+    return {
+      url: s.API_URL || "http://127.0.0.1:55421",
+      anon: s.ANON_KEY ?? s.PUBLISHABLE_KEY ?? "test-anon-key",
+      service: s.SERVICE_ROLE_KEY ?? s.SECRET_KEY ?? "test-service-role-key",
+    };
+  } catch {
+    return {
+      url: url || "http://127.0.0.1:55421",
+      anon: anon || "test-anon-key",
+      service: service || "test-service-role-key",
+    };
+  }
 }

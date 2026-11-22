@@ -80,6 +80,12 @@ export function StudioView({
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
 
   useEffect(() => {
+    if (typeof window !== "undefined" && window.location.pathname === "/studio") {
+      window.history.replaceState(null, "", `/studio/${product.id}`);
+    }
+  }, [product.id]);
+
+  useEffect(() => {
     if (!mobileDrawerOpen) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setMobileDrawerOpen(false);
@@ -121,6 +127,7 @@ export function StudioView({
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Link
             href="/catalog"
+            prefetch={true}
             className="inline-flex items-center gap-1.5 h-9 px-3 rounded-control border-2 border-line bg-card font-display text-xs font-bold text-ink shadow-hard-xs hover:bg-bg-2"
           >
             <ChevronLeft size={16} /> Catalog
@@ -163,6 +170,7 @@ export function StudioView({
             {prevProductId ? (
               <Link
                 href={`/studio/${prevProductId}`}
+                prefetch={true}
                 className="w-9 h-8 flex items-center justify-center border-0 text-ink hover:bg-bg-2"
                 title="Previous product"
               >
@@ -177,6 +185,7 @@ export function StudioView({
             {nextProductId ? (
               <Link
                 href={`/studio/${nextProductId}`}
+                prefetch={true}
                 className="w-9 h-8 flex items-center justify-center border-0 text-ink hover:bg-bg-2"
                 title="Next product"
               >

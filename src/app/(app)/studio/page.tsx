@@ -1,7 +1,7 @@
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { requireAppSession } from "@/lib/app-session";
 import { Sparkles, PackagePlus } from "lucide-react";
+import { loadStudioProductView } from "./_lib/load-studio-view";
 
 export const dynamic = "force-dynamic";
 
@@ -12,23 +12,29 @@ export default async function StudioIndexPage({
 }) {
   const { db, workspace, activeShop } = await requireAppSession();
 
-  if (searchParams?.product) {
-    redirect(`/studio/${searchParams.product}`);
+  let targetProductId = searchParams?.product;
+
+  if (!targetProductId) {
+    const { data: firstProduct } = await db
+      .from("source_products")
+      .select("id")
+      .eq("workspace_id", workspace.id)
+      .eq("shop_profile_id", activeShop.id)
+      .is("trashed_at", null)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    targetProductId = firstProduct?.id;
   }
 
-  // Find most recent product to open in Studio
-  const { data: firstProduct } = await db
-    .from("source_products")
-    .select("id")
-    .eq("workspace_id", workspace.id)
-    .eq("shop_profile_id", activeShop.id)
-    .is("trashed_at", null)
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (firstProduct) {
-    redirect(`/studio/${firstProduct.id}`);
+  if (targetProductId) {
+    return loadStudioProductView({
+      db,
+      workspace,
+      activeShop,
+      productId: targetProductId,
+    });
   }
 
   return (

@@ -407,26 +407,33 @@ export interface ListSourceProductsParams {
   shopProfileId: string;
   search?: string;
   status?: string; // 'all' | 'active' | 'draft' | 'approved' | 'published' | 'archived' | 'rejected' | 'trashed'
+  includeAllStatuses?: boolean;
+  summaryOnly?: boolean;
 }
+
+const SUMMARY_PRODUCT_COLUMNS =
+  "id, workspace_id, shop_profile_id, item_number, source_key, source_url, source_product_id, source_domain, title, supplier_price, quotation_price, reference_image_id, notes, status, edited_photos_ready, last_synced_at, trashed_at, created_at, product_images(*)";
 
 export async function listSourceProducts(
   db: Db,
   params: ListSourceProductsParams
 ): Promise<ProductWithDetails[]> {
-  const { workspaceId, shopProfileId, search, status } = params;
+  const { workspaceId, shopProfileId, search, status, includeAllStatuses, summaryOnly } = params;
 
   let query = db
     .from("source_products")
-    .select("*, product_images(*)")
+    .select(summaryOnly ? SUMMARY_PRODUCT_COLUMNS : "*, product_images(*)")
     .eq("workspace_id", workspaceId)
     .eq("shop_profile_id", shopProfileId);
 
-  if (status === "trashed") {
-    query = query.not("trashed_at", "is", null);
-  } else {
-    query = query.is("trashed_at", null);
-    if (status && status !== "all" && status !== "active") {
-      query = query.eq("status", status);
+  if (!includeAllStatuses) {
+    if (status === "trashed") {
+      query = query.not("trashed_at", "is", null);
+    } else {
+      query = query.is("trashed_at", null);
+      if (status && status !== "all" && status !== "active") {
+        query = query.eq("status", status);
+      }
     }
   }
 
@@ -472,9 +479,12 @@ export async function listSourceProducts(
     });
 
     const { product_images: _, ...productFields } = row;
+    const baseProduct = productFields as SourceProductRecord;
 
     return {
-      ...(productFields as SourceProductRecord),
+      ...baseProduct,
+      specs: baseProduct.specs ?? {},
+      description_text: baseProduct.description_text ?? "",
       itemNumberFormatted: formatItemNumber(row.item_number),
       imageCounts: {
         main: mainCount,

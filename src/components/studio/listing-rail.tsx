@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { X } from "lucide-react";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
@@ -91,6 +91,13 @@ export function ListingRailContent({
   onClose?: () => void;
 }) {
   const [filter, setFilter] = useState<RailFilter>("all");
+  const [pendingId, setPendingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPendingId(null);
+  }, [activeProductId]);
+
+  const effectiveActiveId = pendingId ?? activeProductId;
 
   const filteredProducts = useMemo(
     () => products.filter((item) => matchesFilter(item, filter)),
@@ -152,12 +159,18 @@ export function ListingRailContent({
           </div>
         ) : (
           filteredProducts.map((item) => {
-            const isCurrent = item.id === activeProductId;
+            const isCurrent = item.id === effectiveActiveId;
             return (
               <Link
                 key={item.id}
                 href={`/studio/${item.id}`}
-                onClick={onNavigate}
+                prefetch={true}
+                onClick={() => {
+                  if (item.id !== activeProductId) {
+                    setPendingId(item.id);
+                  }
+                  onNavigate?.();
+                }}
                 aria-current={isCurrent ? "page" : undefined}
                 className={`group flex items-center gap-2 rounded-control border-2 p-1.5 transition-colors ${
                   isCurrent

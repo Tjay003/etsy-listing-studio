@@ -37,10 +37,29 @@ export async function setCopywritingMode(db: Db, workspaceId: string, mode: Work
 
 /** The signed-in operator's workspace plus its Shop Profiles. Provisions on first call. */
 export async function getActiveContext(db: Db): Promise<ActiveContext> {
+  // Fast path: query workspace + shop profiles in parallel without calling ensure_workspace RPC.
+  const [wsRes, shopsRes] = await Promise.all([
+    db.from("workspaces").select("*").order("id", { ascending: true }).limit(1).maybeSingle(),
+    db.from("shop_profiles").select("*").order("created_at", { ascending: true }),
+  ]);
+
+  if (wsRes.data && !wsRes.error && !shopsRes.error) {
+    const workspace = wsRes.data as Workspace;
+    const shopProfiles = (shopsRes.data || []).filter(
+      (s) => s.workspace_id === workspace.id
+    ) as ShopProfile[];
+    if (shopProfiles.length > 0) {
+      return { workspace, shopProfiles };
+    }
+  }
+
+  // Slow path: first-ever login provisioning via ensure_workspace RPC.
   const { workspaceId } = await ensureWorkspace(db);
-  const { data, error } = await db.from("workspaces").select("*").eq("id", workspaceId).maybeSingle();
+  const [{ data, error }, shopProfiles] = await Promise.all([
+    db.from("workspaces").select("*").eq("id", workspaceId).maybeSingle(),
+    listShopProfiles(db, workspaceId),
+  ]);
   if (error) throw new Error(error.message);
   if (!data) throw new NotFoundError("Workspace");
-  const shopProfiles = await listShopProfiles(db, workspaceId);
   return { workspace: data as Workspace, shopProfiles };
 }

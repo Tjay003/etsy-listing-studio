@@ -7,19 +7,10 @@ import SettingsClient from "./settings-client";
 export default async function SettingsPage() {
   const { db, user, workspace } = await requireAppSession();
 
-  let profile: UserProfile | null = null;
-  try {
-    profile = await getUserProfile(db, user.id);
-  } catch {
-    profile = null;
-  }
-
-  let tokens: WorkerTokenRecord[] = [];
-  try {
-    tokens = await listWorkerTokens(db, workspace.id);
-  } catch {
-    tokens = [];
-  }
+  const [profile, tokens] = await Promise.all([
+    getUserProfile(db, user.id).catch(() => null as UserProfile | null),
+    listWorkerTokens(db, workspace.id).catch(() => [] as WorkerTokenRecord[]),
+  ]);
 
   const discordConfig = getDiscordConfig();
 

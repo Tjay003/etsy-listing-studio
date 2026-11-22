@@ -7,38 +7,29 @@ export const dynamic = "force-dynamic";
 export default async function SheetsPage() {
   const { db, workspace, shopProfiles, activeShop } = await requireAppSession();
 
-  // Query products for active shop (or all shops in workspace)
-  const { data: products } = await db
-    .from("source_products")
-    .select(`
-      *,
-      shop_profile:shop_profiles!source_products_shop_profile_id_fkey(*)
-    `)
-    .eq("workspace_id", workspace.id)
-    .is("trashed_at", null)
-    .order("item_number", { ascending: true });
+  // Query products, drafts, and scene variants in parallel
+  const [{ data: products }, { data: drafts }, { data: scenes }] = await Promise.all([
+    db
+      .from("source_products")
+      .select(`
+        *,
+        shop_profile:shop_profiles!source_products_shop_profile_id_fkey(*)
+      `)
+      .eq("workspace_id", workspace.id)
+      .is("trashed_at", null)
+      .order("item_number", { ascending: true }),
+    db
+      .from("listing_drafts")
+      .select("*")
+      .eq("workspace_id", workspace.id)
+      .order("version", { ascending: false }),
+    db
+      .from("scene_variants")
+      .select("*")
+      .eq("workspace_id", workspace.id),
+  ]);
 
   const productList = products || [];
-
-  // Query drafts for these products
-  const productIds = productList.map((p) => p.id);
-  const { data: drafts } = productIds.length > 0
-    ? await db
-        .from("listing_drafts")
-        .select("*")
-        .eq("workspace_id", workspace.id)
-        .in("product_id", productIds)
-        .order("version", { ascending: false })
-    : { data: [] };
-
-  // Query scene variants for these products
-  const { data: scenes } = productIds.length > 0
-    ? await db
-        .from("scene_variants")
-        .select("*")
-        .eq("workspace_id", workspace.id)
-        .in("product_id", productIds)
-    : { data: [] };
 
   // Map latest draft and scenes to each product
   const enrichedProducts = productList.map((prod) => {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, useTransition } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -66,6 +66,7 @@ export function CatalogClientView({
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [activeStatus, setActiveStatus] = useState(currentStatus);
   const [search, setSearch] = useState(initialSearch);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
@@ -87,6 +88,10 @@ export function CatalogClientView({
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
+    setActiveStatus(currentStatus);
+  }, [currentStatus]);
+
+  useEffect(() => {
     setCopyStatusMap(initialCopyStatusMap);
     const initialJobs = Object.values(initialCopyStatusMap)
       .map((s) => s.latestJob)
@@ -95,6 +100,46 @@ export function CatalogClientView({
       setJobs((prev) => (prev.length === 0 ? initialJobs : prev));
     }
   }, [initialCopyStatusMap]);
+
+  const livePipelineCounts = useMemo(() => {
+    const counts: Record<string, number> = {
+      draft: 0,
+      approved: 0,
+      published: 0,
+      archived: 0,
+      rejected: 0,
+      trashed: 0,
+    };
+    for (const p of initialProducts) {
+      if (p.trashed_at) {
+        counts.trashed++;
+      } else if (p.status in counts) {
+        counts[p.status]++;
+      }
+    }
+    return counts;
+  }, [initialProducts]);
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return initialProducts.filter((p) => {
+      if (activeStatus === "trashed") {
+        if (!p.trashed_at) return false;
+      } else {
+        if (p.trashed_at) return false;
+        if (activeStatus && activeStatus !== "all" && activeStatus !== "active") {
+          if (p.status !== activeStatus) return false;
+        }
+      }
+      if (!q) return true;
+      return (
+        (p.title || "").toLowerCase().includes(q) ||
+        (p.source_key || "").toLowerCase().includes(q) ||
+        (p.source_url || "").toLowerCase().includes(q) ||
+        (p.itemNumberFormatted || "").toLowerCase().includes(q)
+      );
+    });
+  }, [initialProducts, activeStatus, search]);
 
   const hasActiveJobs = Object.values(copyStatusMap).some(
     (s) =>
@@ -184,7 +229,7 @@ export function CatalogClientView({
     return () => window.clearInterval(intervalId);
   }, [hasActiveJobs, pollJobs]);
 
-  const totalProducts = Object.values(pipelineCounts).reduce((a, b) => a + b, 0);
+  const totalProducts = Object.values(livePipelineCounts).reduce((a, b) => a + b, 0);
 
   const pipelineStages: PipelineStat[] = [
     {
@@ -192,67 +237,69 @@ export function CatalogClientView({
       statusKey: "all",
       count: totalProducts,
       bg: "var(--ink)",
-      btnBg: currentStatus === "all" ? "var(--bg-2)" : "var(--card)",
-      btnBorder: currentStatus === "all" ? "var(--line)" : "var(--hair)",
+      btnBg: activeStatus === "all" ? "var(--bg-2)" : "var(--card)",
+      btnBorder: activeStatus === "all" ? "var(--line)" : "var(--hair)",
     },
     {
       label: "Draft",
       statusKey: "draft",
-      count: pipelineCounts.draft || 0,
+      count: livePipelineCounts.draft || 0,
       bg: "#A8A29E",
-      btnBg: currentStatus === "draft" ? "var(--bg-2)" : "var(--card)",
-      btnBorder: currentStatus === "draft" ? "var(--line)" : "var(--hair)",
+      btnBg: activeStatus === "draft" ? "var(--bg-2)" : "var(--card)",
+      btnBorder: activeStatus === "draft" ? "var(--line)" : "var(--hair)",
     },
     {
       label: "Approved",
       statusKey: "approved",
-      count: pipelineCounts.approved || 0,
+      count: livePipelineCounts.approved || 0,
       bg: "var(--ok-bg)",
-      btnBg: currentStatus === "approved" ? "var(--bg-2)" : "var(--card)",
-      btnBorder: currentStatus === "approved" ? "var(--line)" : "var(--hair)",
+      btnBg: activeStatus === "approved" ? "var(--bg-2)" : "var(--card)",
+      btnBorder: activeStatus === "approved" ? "var(--line)" : "var(--hair)",
     },
     {
       label: "Published",
       statusKey: "published",
-      count: pipelineCounts.published || 0,
+      count: livePipelineCounts.published || 0,
       bg: "var(--accent)",
-      btnBg: currentStatus === "published" ? "var(--bg-2)" : "var(--card)",
-      btnBorder: currentStatus === "published" ? "var(--line)" : "var(--hair)",
+      btnBg: activeStatus === "published" ? "var(--bg-2)" : "var(--card)",
+      btnBorder: activeStatus === "published" ? "var(--line)" : "var(--hair)",
     },
     {
       label: "Trash",
       statusKey: "trashed",
-      count: pipelineCounts.trashed || 0,
+      count: livePipelineCounts.trashed || 0,
       bg: "var(--danger-bg)",
-      btnBg: currentStatus === "trashed" ? "var(--bg-2)" : "var(--card)",
-      btnBorder: currentStatus === "trashed" ? "var(--line)" : "var(--hair)",
+      btnBg: activeStatus === "trashed" ? "var(--bg-2)" : "var(--card)",
+      btnBorder: activeStatus === "trashed" ? "var(--line)" : "var(--hair)",
     },
   ];
 
   function handleFilter(statusKey: string) {
+    setActiveStatus(statusKey);
+    setSelectedIds([]);
     const url = new URL(window.location.href);
     if (statusKey === "all") url.searchParams.delete("status");
     else url.searchParams.set("status", statusKey);
-    startTransition(() => {
-      router.push(url.pathname + url.search);
-    });
+    window.history.replaceState(null, "", url.pathname + url.search);
+  }
+
+  function syncSearchUrl(nextSearch: string) {
+    const url = new URL(window.location.href);
+    if (nextSearch.trim()) url.searchParams.set("search", nextSearch.trim());
+    else url.searchParams.delete("search");
+    window.history.replaceState(null, "", url.pathname + url.search);
   }
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
-    const url = new URL(window.location.href);
-    if (search.trim()) url.searchParams.set("search", search.trim());
-    else url.searchParams.delete("search");
-    startTransition(() => {
-      router.push(url.pathname + url.search);
-    });
+    syncSearchUrl(search);
   }
 
   function toggleSelectAll() {
-    if (selectedIds.length === initialProducts.length) {
+    if (selectedIds.length === filteredProducts.length) {
       setSelectedIds([]);
     } else {
-      setSelectedIds(initialProducts.map((p) => p.id));
+      setSelectedIds(filteredProducts.map((p) => p.id));
     }
   }
 
@@ -378,7 +425,7 @@ export function CatalogClientView({
     }
   }
 
-  const ungeneratedProducts = initialProducts.filter((p) => {
+  const ungeneratedProducts = filteredProducts.filter((p) => {
     const status = copyStatusMap[p.id];
     const hasDraft = Boolean(status?.latestDraft);
     const hasActiveJob =
@@ -674,7 +721,7 @@ export function CatalogClientView({
         aria-label="Filter products by status"
       >
         {pipelineStages.map((stage) => {
-          const isActive = currentStatus === stage.statusKey;
+          const isActive = activeStatus === stage.statusKey;
           return (
             <button
               key={stage.statusKey}
@@ -712,7 +759,11 @@ export function CatalogClientView({
             <input
               type="text"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSearch(next);
+                syncSearchUrl(next);
+              }}
               placeholder="Search item #, title, supplier link..."
               className="input pl-9"
             />
@@ -735,7 +786,7 @@ export function CatalogClientView({
           )}
 
           <span className="whitespace-nowrap text-xs text-muted">
-            Showing {initialProducts.length} items
+            Showing {filteredProducts.length} items
           </span>
         </div>
       </div>
@@ -744,19 +795,19 @@ export function CatalogClientView({
       <div className="card overflow-hidden">
         {/* Compact Card List (< 1280px) */}
         <div className="xl:hidden">
-          {initialProducts.length > 0 && (
+          {filteredProducts.length > 0 && (
             <div className="flex items-center justify-between border-b-2 border-line bg-bg-2 px-3.5 py-2.5 text-xs font-semibold text-muted">
               <button
                 type="button"
                 onClick={toggleSelectAll}
                 className="flex cursor-pointer items-center gap-2 text-ink"
               >
-                {selectedIds.length === initialProducts.length ? (
+                {selectedIds.length === filteredProducts.length ? (
                   <CheckSquare size={16} />
                 ) : (
                   <Square size={16} />
                 )}
-                <span>Select all ({initialProducts.length})</span>
+                <span>Select all ({filteredProducts.length})</span>
               </button>
               {selectedCount > 0 && (
                 <span className="font-mono text-xs font-bold text-ink">
@@ -766,14 +817,14 @@ export function CatalogClientView({
             </div>
           )}
 
-          {initialProducts.length === 0 ? (
+          {filteredProducts.length === 0 ? (
             <div className="p-10 text-center text-sm text-muted">
               No products found. Paste AliExpress URLs or drop raw supplier
               photos to begin.
             </div>
           ) : (
             <div className="divide-y divide-hair">
-              {initialProducts.map((p) => {
+              {filteredProducts.map((p) => {
                 const isSelected = selectedIds.includes(p.id);
                 const isTrashed = Boolean(p.trashed_at);
 
@@ -946,8 +997,8 @@ export function CatalogClientView({
                     className="cursor-pointer text-ink"
                     title="Select All"
                   >
-                    {selectedIds.length === initialProducts.length &&
-                    initialProducts.length > 0 ? (
+                    {selectedIds.length === filteredProducts.length &&
+                    filteredProducts.length > 0 ? (
                       <CheckSquare size={16} />
                     ) : (
                       <Square size={16} />
@@ -964,7 +1015,7 @@ export function CatalogClientView({
               </tr>
             </thead>
             <tbody>
-              {initialProducts.length === 0 ? (
+              {filteredProducts.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="p-12 text-center text-muted">
                     No products found. Paste AliExpress URLs or drop raw supplier
@@ -972,7 +1023,7 @@ export function CatalogClientView({
                   </td>
                 </tr>
               ) : (
-                initialProducts.map((p) => {
+                filteredProducts.map((p) => {
                   const isSelected = selectedIds.includes(p.id);
                   const isTrashed = Boolean(p.trashed_at);
 

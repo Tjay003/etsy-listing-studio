@@ -1,4 +1,5 @@
 import "server-only";
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -17,16 +18,34 @@ export interface AppSession {
   wallet: CreditWallet;
 }
 
-/** Loads (and on first login provisions) the signed-in operator's workspace context. */
-export async function requireAppSession(): Promise<AppSession> {
-  const db = createSupabaseServerClient();
-  const { data } = await db.auth.getUser();
-  if (!data.user) redirect("/sign-in");
+/** Loads (and on first login provisions) the signed-in operator's workspace context, memoized per request. */
+const memoize =
+  typeof cache === "function"
+    ? cache
+    : <T extends (...args: never[]) => unknown>(fn: T) => fn;
 
-  const { workspace, shopProfiles } = await getActiveContext(db);
-  const wallet = await getWallet(db, workspace.id);
+export const requireAppSession = memoize(async (): Promise<AppSession> => {
+  const db = createSupabaseServerClient();
+  const { data: sessionData } = await db.auth.getSession();
+  let user = sessionData.session?.user ?? null;
+  if (!user) {
+    const { data } = await db.auth.getUser();
+    user = data.user ?? null;
+  }
+  if (!user) redirect("/sign-in");
+
+  const [{ workspace, shopProfiles }, walletsRes] = await Promise.all([
+    getActiveContext(db),
+    db.from("credit_wallets").select("*"),
+  ]);
+
+  const matchedWallet = (walletsRes.data || []).find(
+    (w) => w.workspace_id === workspace.id
+  ) as CreditWallet | undefined;
+  const wallet = matchedWallet ?? (await getWallet(db, workspace.id));
+
   const cookieId = cookies().get(ACTIVE_SHOP_COOKIE)?.value;
   const activeShop = shopProfiles.find((s) => s.id === cookieId) ?? shopProfiles[0];
 
-  return { db, user: { id: data.user.id, email: data.user.email ?? "" }, workspace, shopProfiles, activeShop, wallet };
-}
+  return { db, user: { id: user.id, email: user.email ?? "" }, workspace, shopProfiles, activeShop, wallet };
+});

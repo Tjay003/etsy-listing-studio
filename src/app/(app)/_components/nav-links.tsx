@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Package, Link2, Sparkles, ShieldCheck, Sheet, Wallet, Store, type LucideIcon } from "lucide-react";
+import { Package, Link2, Sparkles, ShieldCheck, Sheet, Wallet, Store, Settings, type LucideIcon } from "lucide-react";
 
 interface Item {
   href: string;
@@ -18,6 +18,7 @@ const ITEMS: Item[] = [
   { href: "/sheets", label: "Export", icon: Sheet },
   { href: "/credits", label: "Credits", icon: Wallet },
   { href: "/shop-profiles", label: "Rules", icon: Store },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 export default function NavLinks({

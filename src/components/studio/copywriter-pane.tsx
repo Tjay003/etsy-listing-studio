@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Sparkles,
@@ -82,6 +83,9 @@ export function CopywriterPane({
   );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [trialExceededBanner, setTrialExceededBanner] = useState<string | null>(
+    null
+  );
 
   // Active draft selection
   const currentDraft = drafts[selectedVersionIndex] || null;
@@ -243,7 +247,14 @@ export function CopywriterPane({
         });
 
         if (!res.ok) {
-          const err = await res.json();
+          const err = await res.json().catch(() => ({}));
+          if (res.status === 402 || err.code === "TRIAL_QUOTA_EXCEEDED") {
+            setTrialExceededBanner(
+              err.error ||
+                "Free 10-listing cloud trial reached. Connect your local Claude or Antigravity worker in Settings to continue at $0."
+            );
+            return;
+          }
           showToast(`Error: ${err.error || "Failed to enqueue job"}`);
           return;
         }
@@ -295,7 +306,14 @@ export function CopywriterPane({
         });
 
         if (!res.ok) {
-          const err = await res.json();
+          const err = await res.json().catch(() => ({}));
+          if (res.status === 402 || err.code === "TRIAL_QUOTA_EXCEEDED") {
+            setTrialExceededBanner(
+              err.error ||
+                "Free 10-listing cloud trial reached. Connect your local Claude or Antigravity worker in Settings to continue at $0."
+            );
+            return;
+          }
           showToast(`Error: ${err.error || "Failed to trigger tweak"}`);
           return;
         }
@@ -598,6 +616,20 @@ export function CopywriterPane({
       {copywritingMode === "direct_api" && !copywritingApiEnabled && (
         <div className="bg-[#FBEFC9] text-[#713F12] border-b-2 border-line px-4 py-2 text-xs font-mono font-semibold">
           Direct API mode requires <code>GEMINI_API_KEY</code> or <code>OPENAI_API_KEY</code>. Switch to CLI Queue in Shop Profiles for $0 local runs.
+        </div>
+      )}
+      {trialExceededBanner && (
+        <div className="bg-[#FDE3E1] text-[#7F1D1D] border-b-2 border-line px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold">
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle size={14} className="shrink-0" />
+            {trialExceededBanner}
+          </span>
+          <Link
+            href="/settings"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-bg transition-all"
+          >
+            Connect Local Subscription Worker →
+          </Link>
         </div>
       )}
 

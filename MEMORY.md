@@ -11,6 +11,8 @@
 ## Active Workspace & Branches
 - **Primary repo**: `C:\Users\Tyrone James Bacolod\orca\projects\EtsyFullStack` (`main`)
 - **Active dev worktree**: `C:\Users\Tyrone James Bacolod\orca\workspaces\EtsyFullStack\megamouth` (`integration/etsy-fullstack-studio`, synced with `main`)
+- **Remote Supabase**: `etsy-listing-studio` (`ilarsrfsrncnvtmanenf`, `ap-southeast-1`). Agents can run remote SQL/migrations via `npx supabase db push` (CLI is logged in) or the PAT in `~/.gemini/config/mcp_config.json` (restart `agy` if `mcp_config.json` was updated mid-session).
+- **Cloudflare R2**: Bucket `etsy-listing-studio-assets` (`8 MB` object / `8 GB` / `25,000` object free-tier guards).
 
 ## Current Runtime Mode (Local Testing)
 - **Billing-Free Mode**: `BILLING_ENABLED` defaults to `false` (`src/lib/feature-flags.ts`) — credit checks, top-up UI, and cost badges are hidden/bypassed. Flip `BILLING_ENABLED=true` when payments are ready.
@@ -33,7 +35,8 @@ corepack pnpm jobs:worker  # Local CLI worker (agy -> claude) for copywriting + 
 - **Studio (`/studio/[productId]`)**: Collapsible `ListingRail`, `CopywriterPane` with checklist/graph `CopywriterFlowModal` + `>_ Live CLI` stream console + **Reset versions**, and `SceneStudioPane` with **Free I2I Prompt Pack ($0)** (`scene.prompts` jobs, visual `analysis` conclusion, `Google Flow` & `4 Separate Prompts` modes, `Swap Image`, `.zip` download, batch drop-back + `sharp` scrub + **Download Clean Scenes (.zip)**).
 - **Scrubber (`/scrubber`)**: `sharp` raw-pixel metadata stripper + Forensics Audit modal (collapsible chunk breakdown) + `.zip` export.
 - **AI & SEO Rules (`/shop-profiles`)**: Exposes `voice`, `brand_profile`, `seo_rules`, `formatting_rules`, `description_structure`, `banned_language`, `policy_footer`, and `scene_design_theme` with **Analyze Inspo Image ($0 CLI)** (`POST .../shop-profiles/[shopId]/analyze-theme`).
-- **Applied Migrations**: `20261121000001_scene_prompt_packs.sql`, `20261122000001_shop_scene_theme.sql`, `20261122000002_scene_prompt_analysis.sql`.
+- **Cloud Launch & Hybrid Worker (`/settings`, `/sign-in`)**: Discord OAuth + single-fetch `user_profiles` sync, 10-listing Cloud Trial (`consume_workspace_trial_listing` RPC), scoped `els_wk_...` Workspace Worker Tokens + remote HTTP `cli_queue` worker (`--api-url` / `--token`), `/settings` UI + trial meter, and env-gated Discord server invite/webhook.
+- **Applied Migrations**: `20261110000001_core_schema.sql`, `20261121000001_scene_prompt_packs.sql`, `20261122000001_shop_scene_theme.sql`, `20261122000002_scene_prompt_analysis.sql`, `20261122000003_user_profiles.sql`, `20261122000004_workspace_trial_quota.sql`, `20261122000005_workspace_worker_tokens.sql`.
 
 ## Deploy Checklist (Later)
 1. Set `GEMINI_API_KEY` / `OPENAI_API_KEY` (auto-enables Scene Studio & `direct_api` copywriting).

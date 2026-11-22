@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
-import { updateJobProgress } from "@/services/copywriting-service";
+import { getJobById, updateJobProgress } from "@/services/copywriting-service";
 
 export async function POST(
   request: Request,
   { params }: { params: { workspaceId: string; jobId: string } }
 ) {
   try {
-    const authCtx = await getApiAuthContext(request, params.workspaceId);
+    const authCtx = await getApiAuthContext(request, params.workspaceId, {
+      allowWorkerToken: true,
+    });
+    const existing = await getJobById(authCtx.client, params.jobId);
+    if (existing.workspace_id !== params.workspaceId) {
+      throw new Error("Unauthorized workspace access");
+    }
+
     const body = await request.json();
 
     if (!body.stage || body.percent === undefined || !body.message) {
@@ -17,11 +24,19 @@ export async function POST(
       );
     }
 
+    const percent = Number(body.percent);
+    if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+      return NextResponse.json(
+        { error: "percent must be a finite number between 0 and 100" },
+        { status: 400 }
+      );
+    }
+
     const job = await updateJobProgress(
       authCtx.client,
       params.jobId,
       body.stage,
-      Number(body.percent),
+      percent,
       body.message
     );
 

@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import path from "node:path";
-import { LocalDiskStorageService } from "@/services/storage-service";
+import {
+  getStorageService,
+  LocalDiskStorageService,
+} from "@/services/storage-service";
 
 const EXTENSION_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
@@ -33,20 +36,32 @@ export async function GET(
   }
 
   const key = segments.join("/");
-  const storage = new LocalDiskStorageService();
+  const localDisk = new LocalDiskStorageService();
 
   try {
-    const body = await storage.download(key);
-    const contentType =
-      (await storage.getContentType(key)) ??
+    let body: Buffer;
+    let contentType: string | undefined;
+    try {
+      body = await localDisk.download(key);
+      contentType = await localDisk.getContentType(key);
+    } catch {
+      const activeStorage = getStorageService();
+      if (activeStorage instanceof LocalDiskStorageService) {
+        throw new Error(`Object not found in storage: ${key}`);
+      }
+      body = await activeStorage.download(key);
+    }
+
+    const resolvedType =
+      contentType ??
       EXTENSION_TYPES[path.extname(key).toLowerCase()] ??
       "application/octet-stream";
     return new NextResponse(new Uint8Array(body), {
       status: 200,
       headers: {
-        "Content-Type": contentType,
+        "Content-Type": resolvedType,
         "Content-Length": String(body.length),
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": "private, max-age=86400",
       },
     });
   } catch (err: unknown) {

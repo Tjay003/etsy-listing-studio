@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
+import type { S3Client } from "@aws-sdk/client-s3";
 import {
   MemoryStorageService,
+  S3StorageService,
   createStorageService,
   type StorageService,
 } from "@/services/storage-service";
@@ -48,5 +50,58 @@ describe("StorageService", () => {
   it("creates MemoryStorageService by default when R2 environment is not configured", () => {
     const defaultStorage = createStorageService();
     expect(defaultStorage).toBeInstanceOf(MemoryStorageService);
+  });
+
+  it("blocks S3 uploads exceeding maxObjectBytes before calling R2", async () => {
+    let sendCalled = false;
+    const mockS3 = {
+      send: async () => {
+        sendCalled = true;
+        return {};
+      },
+    } as unknown as S3Client;
+
+    const r2 = new S3StorageService({
+      accessKeyId: "k",
+      secretAccessKey: "s",
+      bucketName: "b",
+      maxObjectBytes: 10,
+      s3Client: mockS3,
+    });
+
+    await expect(
+      r2.upload({ key: "a.jpg", body: Buffer.alloc(11) })
+    ).rejects.toThrow("exceeds per-file limit");
+    expect(sendCalled).toBe(false);
+  });
+
+  it("blocks S3 uploads when bucket usage + file size exceeds maxBucketBytes", async () => {
+    const mockS3 = {
+      send: async () => ({
+        Contents: [{ Size: 90 }],
+        IsTruncated: false,
+      }),
+    } as unknown as S3Client;
+
+    const r2 = new S3StorageService({
+      accessKeyId: "k",
+      secretAccessKey: "s",
+      bucketName: "b",
+      maxBucketBytes: 100,
+      s3Client: mockS3,
+    });
+
+    await expect(
+      r2.upload({ key: "a.jpg", body: Buffer.alloc(20) })
+    ).rejects.toThrow("R2 free-tier safety limit");
+  });
+
+  it("defaults S3StorageService.getPublicUrl to /api/storage proxy when publicBaseUrl is unset", () => {
+    const r2 = new S3StorageService({
+      accessKeyId: "k",
+      secretAccessKey: "s",
+      bucketName: "b",
+    });
+    expect(r2.getPublicUrl("/ws/1/scene.png")).toBe("/api/storage/ws/1/scene.png");
   });
 });

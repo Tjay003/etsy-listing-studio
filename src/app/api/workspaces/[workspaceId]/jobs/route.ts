@@ -4,6 +4,7 @@ import {
   enqueueCopywritingJob,
   listJobs,
 } from "@/services/copywriting-service";
+import { TrialQuotaExceededError } from "@/services/errors";
 import type { JobStatus } from "@/lib/domain/contracts";
 
 export async function POST(
@@ -31,6 +32,22 @@ export async function POST(
 
     return NextResponse.json({ ok: true, job });
   } catch (err: unknown) {
+    if (
+      err instanceof TrialQuotaExceededError ||
+      (err instanceof Error && err.name === "TrialQuotaExceededError")
+    ) {
+      const trialErr = err as TrialQuotaExceededError;
+      return NextResponse.json(
+        {
+          error: trialErr.message,
+          code: "TRIAL_QUOTA_EXCEEDED",
+          used: trialErr.used ?? 10,
+          limit: trialErr.limit ?? 10,
+          settingsUrl: "/settings",
+        },
+        { status: 402 }
+      );
+    }
     const msg = err instanceof Error ? err.message : "Internal server error";
     const status =
       msg.includes("Authentication") || msg.includes("token")

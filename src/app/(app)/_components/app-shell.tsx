@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronDown, PanelLeftClose, PanelLeftOpen, User, Zap } from "lucide-react";
+import { ChevronDown, MessageSquare, PanelLeftClose, PanelLeftOpen, User, Zap } from "lucide-react";
 import NavLinks from "./nav-links";
 import ShopSwitcher from "./shop-switcher";
 import ExtensionStatusDot from "./extension-status-dot";
@@ -22,6 +22,7 @@ interface AppShellProps {
   activeShopId: string;
   billingEnabled: boolean;
   creditTotal: number;
+  discordInviteUrl?: string | null;
   children: React.ReactNode;
 }
 
@@ -34,6 +35,7 @@ export default function AppShell({
   activeShopId,
   billingEnabled,
   creditTotal,
+  discordInviteUrl = null,
   children,
 }: AppShellProps) {
   const pathname = usePathname();
@@ -151,6 +153,18 @@ export default function AppShell({
           </div>
           <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <ExtensionStatusDot />
+            {discordInviteUrl && (
+              <a
+                href={discordInviteUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="discord-invite-link"
+                className="inline-flex h-[38px] items-center gap-2 rounded-control border-2 border-line bg-card px-2.5 text-xs font-semibold text-ink shadow-hard-xs hover:bg-bg-2 whitespace-nowrap"
+              >
+                <MessageSquare size={14} className="shrink-0 text-muted" aria-hidden />
+                <span>Join Discord</span>
+              </a>
+            )}
             {billingEnabled && (
               <div
                 className="flex overflow-hidden rounded-control border shadow-hard-sm"

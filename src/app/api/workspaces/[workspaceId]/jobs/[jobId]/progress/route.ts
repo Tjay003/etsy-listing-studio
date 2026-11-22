@@ -7,7 +7,9 @@ export async function POST(
   { params }: { params: { workspaceId: string; jobId: string } }
 ) {
   try {
-    const authCtx = await getApiAuthContext(request, params.workspaceId);
+    const authCtx = await getApiAuthContext(request, params.workspaceId, {
+      allowWorkerToken: true,
+    });
     const existing = await getJobById(authCtx.client, params.jobId);
     if (existing.workspace_id !== params.workspaceId) {
       throw new Error("Unauthorized workspace access");
@@ -22,11 +24,19 @@ export async function POST(
       );
     }
 
+    const percent = Number(body.percent);
+    if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+      return NextResponse.json(
+        { error: "percent must be a finite number between 0 and 100" },
+        { status: 400 }
+      );
+    }
+
     const job = await updateJobProgress(
       authCtx.client,
       params.jobId,
       body.stage,
-      Number(body.percent),
+      percent,
       body.message
     );
 

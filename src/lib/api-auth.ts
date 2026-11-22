@@ -13,11 +13,13 @@ export interface ApiAuthContext {
   user: { id: string; email: string };
   workspaceId: string;
   activeShopId: string;
+  authMethod: "session" | "worker_token";
 }
 
 export async function getApiAuthContext(
   request: Request,
-  expectedWorkspaceId?: string
+  expectedWorkspaceId?: string,
+  options?: { allowWorkerToken?: boolean }
 ): Promise<ApiAuthContext> {
   const authHeader = request.headers.get("authorization");
 
@@ -27,6 +29,10 @@ export async function getApiAuthContext(
       process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
 
     if (token.startsWith(WORKER_TOKEN_PREFIX)) {
+      if (!options?.allowWorkerToken) {
+        throw new Error("Unauthorized: worker token not permitted for this endpoint");
+      }
+
       const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
       if (!supabaseUrl || !serviceKey) {
         throw new Error("Supabase configuration missing");
@@ -47,6 +53,7 @@ export async function getApiAuthContext(
         user: { id: verified.ownerId, email: "worker@workspace.local" },
         workspaceId: verified.workspaceId,
         activeShopId: verified.activeShopId,
+        authMethod: "worker_token",
       };
     }
 
@@ -77,6 +84,7 @@ export async function getApiAuthContext(
       user: { id: data.user.id, email: data.user.email ?? "" },
       workspaceId: ctx.workspace.id,
       activeShopId: ctx.shopProfiles[0]?.id || "",
+      authMethod: "session",
     };
   }
 
@@ -102,5 +110,6 @@ export async function getApiAuthContext(
     user: { id: data.user.id, email: data.user.email ?? "" },
     workspaceId: ctx.workspace.id,
     activeShopId: activeShop?.id || "",
+    authMethod: "session",
   };
 }

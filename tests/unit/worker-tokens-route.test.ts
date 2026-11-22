@@ -34,6 +34,7 @@ describe("Worker Tokens API routes", () => {
       user: { id: "user-1", email: "owner@example.com" },
       workspaceId: WORKSPACE_ID,
       activeShopId: "shop-1",
+      authMethod: "session",
     });
   });
 

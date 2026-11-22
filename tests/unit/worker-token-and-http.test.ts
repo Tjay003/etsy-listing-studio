@@ -11,6 +11,7 @@ import {
   verifyWorkerToken,
 } from "@/services/worker-token-service";
 import { parseArgs, runHttpWorker, type CommandExecutor } from "@/cli/worker";
+import { getApiAuthContext } from "@/lib/api-auth";
 import type { Db } from "@/services/errors";
 
 function createMockDb(options: {
@@ -167,6 +168,16 @@ describe("worker-token-service", () => {
     for (const [, cols] of selectSpy.mock.calls) {
       expect(String(cols)).not.toContain("token_hash");
     }
+  });
+
+  it("rejects els_wk_ worker tokens in getApiAuthContext unless allowWorkerToken is true", async () => {
+    const req = new Request("http://localhost/api/workspaces/ws-1/worker-tokens", {
+      headers: { Authorization: `Bearer ${WORKER_TOKEN_PREFIX}deadbeef` },
+    });
+
+    await expect(getApiAuthContext(req, "ws-1")).rejects.toThrow(
+      "Unauthorized: worker token not permitted for this endpoint"
+    );
   });
 });
 

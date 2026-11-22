@@ -38,6 +38,7 @@ export default function SettingsClient({
     workspace.copywriting_mode
   );
   const [isModePending, startModeTransition] = useTransition();
+  const [modeSaved, setModeSaved] = useState(false);
 
   const [tokens, setTokens] = useState<WorkerTokenRecord[]>(
     initialTokens.filter((t) => !t.revoked_at)
@@ -63,12 +64,15 @@ export default function SettingsClient({
     if (nextMode === mode || isModePending) return;
     const prevMode = mode;
     setMode(nextMode);
+    setModeSaved(false);
     setError(null);
     startModeTransition(async () => {
       try {
         const fd = new FormData();
         fd.set("mode", nextMode);
         await setCopywritingModeAction(fd);
+        setModeSaved(true);
+        setTimeout(() => setModeSaved(false), 2000);
       } catch (err) {
         setMode(prevMode);
         setError(err instanceof Error ? err.message : "Failed to update execution mode");
@@ -101,6 +105,9 @@ export default function SettingsClient({
   }
 
   async function handleRevokeToken(tokenId: string) {
+    if (!window.confirm("Revoke this worker token? Any running CLI worker using it will stop.")) {
+      return;
+    }
     setError(null);
     setRevokingId(tokenId);
     try {
@@ -229,11 +236,18 @@ export default function SettingsClient({
 
       {/* 3. AI Execution Mode Switcher */}
       <section className="rounded-card border-2 border-line bg-card p-6 shadow-hard-md space-y-4">
-        <div>
-          <h2 className="text-xl font-bold">AI Execution Mode</h2>
-          <p className="mt-1 text-sm text-muted">
-            Choose where copywriting and listing generation jobs are processed for this workspace.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-xl font-bold">AI Execution Mode</h2>
+            <p className="mt-1 text-sm text-muted">
+              Choose where copywriting and listing generation jobs are processed for this workspace.
+            </p>
+          </div>
+          {modeSaved && (
+            <span className="chip border bg-ok-bg text-ok-fg" role="status">
+              <Check size={12} /> Saved
+            </span>
+          )}
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="AI execution mode">
@@ -248,7 +262,7 @@ export default function SettingsClient({
                 : "bg-card text-ink hover:bg-bg-2"
             }`}
           >
-            <span className="font-bold">Cloud Trial (direct_api)</span>
+            <span className="font-bold">Cloud Trial</span>
             <span className={`text-xs ${mode === "direct_api" ? "text-accent-on/90" : "text-muted"}`}>
               Runs instantly in the cloud using your {limit} free Google AI Pro listings.
             </span>
@@ -265,7 +279,7 @@ export default function SettingsClient({
                 : "bg-card text-ink hover:bg-bg-2"
             }`}
           >
-            <span className="font-bold">Local Subscription Worker (cli_queue)</span>
+            <span className="font-bold">Local Subscription Worker</span>
             <span className={`text-xs ${mode === "cli_queue" ? "text-accent-on/90" : "text-muted"}`}>
               Queues jobs for your local CLI worker using your own Claude or Antigravity subscription.
             </span>

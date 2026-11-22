@@ -76,22 +76,26 @@ export async function consumeWorkspaceTrialQuota(
   db: Db,
   workspaceId: string
 ): Promise<{ allowed: boolean; used: number; limit: number }> {
-  if (typeof db.rpc === "function") {
+  if (typeof (db as { rpc?: unknown }).rpc === "function") {
     const { data, error } = await db.rpc("consume_workspace_trial_listing", {
       p_workspace_id: workspaceId,
     });
 
-    if (!error && data !== null && data !== undefined) {
-      const row = Array.isArray(data) ? data[0] : data;
-      if (row && typeof row.allowed === "boolean") {
-        const used = Number(row.used ?? 0);
-        const limit = Number(row.trial_limit ?? row.limit ?? 10);
-        if (!row.allowed) {
-          throw new TrialQuotaExceededError(used, limit);
-        }
-        return { allowed: true, used, limit };
-      }
+    if (error) {
+      throw new Error(error.message);
     }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || typeof row.allowed !== "boolean") {
+      throw new Error("Invalid response from consume_workspace_trial_listing RPC");
+    }
+
+    const used = Number(row.used ?? 0);
+    const limit = Number(row.trial_limit ?? row.limit ?? 10);
+    if (!row.allowed) {
+      throw new TrialQuotaExceededError(used, limit);
+    }
+    return { allowed: true, used, limit };
   }
 
   // Fallback for unit-test mocks without consume_workspace_trial_listing RPC

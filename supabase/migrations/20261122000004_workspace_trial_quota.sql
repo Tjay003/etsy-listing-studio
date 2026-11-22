@@ -31,4 +31,5 @@ begin
 end;
 $$;
 
+revoke execute on function public.consume_workspace_trial_listing(uuid) from public, anon;
 grant execute on function public.consume_workspace_trial_listing(uuid) to authenticated, service_role;

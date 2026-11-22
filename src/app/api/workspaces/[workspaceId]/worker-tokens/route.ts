@@ -37,13 +37,24 @@ export async function POST(
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     let label = "Local CLI Worker";
+    let body: { label?: unknown } | null = null;
     try {
-      const body = (await request.json()) as { label?: unknown };
-      if (typeof body?.label === "string" && body.label.trim().length > 0) {
-        label = body.label.trim();
-      }
+      body = (await request.json()) as { label?: unknown };
     } catch {
       // Allow empty or non-JSON body to fall back to default label
+    }
+
+    if (typeof body?.label === "string") {
+      const trimmed = body.label.trim();
+      if (trimmed.length > 80) {
+        return NextResponse.json(
+          { error: "label must be 80 characters or fewer" },
+          { status: 400 }
+        );
+      }
+      if (trimmed.length > 0) {
+        label = trimmed;
+      }
     }
 
     const { token, rawToken } = await createWorkerToken(

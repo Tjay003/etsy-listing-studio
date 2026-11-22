@@ -7,7 +7,9 @@ export async function POST(
   { params }: { params: { workspaceId: string; jobId: string } }
 ) {
   try {
-    const authCtx = await getApiAuthContext(request, params.workspaceId);
+    const authCtx = await getApiAuthContext(request, params.workspaceId, {
+      allowWorkerToken: true,
+    });
     const existing = await getJobById(authCtx.client, params.jobId);
     if (existing.workspace_id !== params.workspaceId) {
       throw new Error("Unauthorized workspace access");

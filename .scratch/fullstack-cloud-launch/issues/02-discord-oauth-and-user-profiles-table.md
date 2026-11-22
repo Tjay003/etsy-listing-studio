@@ -1,6 +1,6 @@
 # 02 - Discord OAuth & `user_profiles` Single-Fetch Sync
 
-Status: ready-for-agent
+Status: resolved
 
 ## Goal
 Enable "Continue with Discord" authentication via Supabase Auth, capture the user's Discord profile once on login into `user_profiles`, and redirect authenticated users to `/catalog` when billing is disabled.
@@ -17,3 +17,10 @@ Enable "Continue with Discord" authentication via Supabase Auth, capture the use
 - Signing in via Discord creates/updates `user_profiles` once without extra Discord API calls on every page load.
 - Existing Email/Password and Magic Link flows continue to work.
 - Unit/integration test covers `user_profiles` upsert and redirect target.
+
+## Answer
+- Added `supabase/migrations/20261122000003_user_profiles.sql` creating `public.user_profiles` with RLS policies (`auth.uid() = user_id` for `select`, `insert`, `update`) and grants for `authenticated` and `service_role`.
+- Created `src/services/user-profile-service.ts` with `extractDiscordProfileFromUser`, `syncUserProfileOnLogin`, `getUserProfile`, and `getPostSignInPath`.
+- Updated `src/app/auth/callback/route.ts` to sync `user_profiles` non-fatally after `exchangeCodeForSession` and redirect via `getPostSignInPath(origin)`.
+- Updated `src/app/sign-in/page.tsx` with a **Continue with Discord** OAuth button (`identify email` scopes) and changed the post-password-sign-in redirect to `/catalog`.
+- Added unit tests in `tests/unit/user-profile-service.test.ts`.

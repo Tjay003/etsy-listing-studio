@@ -659,13 +659,13 @@ export default function SettingsClient({
                         "Select Local Subscription Worker in the AI Execution Mode card.",
                     })
                   }
-                  className="group relative overflow-hidden rounded-control border-2 border-line bg-card text-left cursor-pointer"
+                  className="group relative flex items-center justify-center overflow-hidden rounded-control border-2 border-line bg-bg-2 p-2 text-left cursor-pointer"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/tutorial/step-1-execution-mode.png"
                     alt="AI Execution Mode set to Local Subscription Worker"
-                    className="w-full h-48 object-cover object-top transition-transform group-hover:scale-[1.02]"
+                    className="w-full h-auto max-h-64 object-contain rounded-[6px] transition-transform group-hover:scale-[1.01]"
                   />
                   <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-control border border-line bg-card/95 px-2 py-1 font-mono text-[10px] font-bold">
                     <Maximize2 size={11} /> Zoom
@@ -707,13 +707,13 @@ export default function SettingsClient({
                         "Copy your 1-line worker command and download etsy-worker.mjs once.",
                     })
                   }
-                  className="group relative overflow-hidden rounded-control border-2 border-line bg-card text-left cursor-pointer"
+                  className="group relative flex items-center justify-center overflow-hidden rounded-control border-2 border-line bg-bg-2 p-2 text-left cursor-pointer"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/tutorial/step-2-generate-token.png"
                     alt="Generate Worker Token and 1-Line Worker Command reveal panel"
-                    className="w-full h-48 object-cover object-top transition-transform group-hover:scale-[1.02]"
+                    className="w-full h-auto max-h-64 object-contain rounded-[6px] transition-transform group-hover:scale-[1.01]"
                   />
                   <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-control border border-line bg-card/95 px-2 py-1 font-mono text-[10px] font-bold">
                     <Maximize2 size={11} /> Zoom
@@ -746,13 +746,13 @@ export default function SettingsClient({
                         "Once started, the worker polls your workspace every 5 seconds and runs your local AI CLI automatically.",
                     })
                   }
-                  className="group relative overflow-hidden rounded-control border-2 border-line bg-card text-left cursor-pointer"
+                  className="group relative flex items-center justify-center overflow-hidden rounded-control border-2 border-line bg-bg-2 p-2 text-left cursor-pointer"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/tutorial/step-3-terminal-running.png"
                     alt="Terminal showing etsy-worker.mjs connected and completing a job"
-                    className="w-full h-48 object-cover object-top transition-transform group-hover:scale-[1.02]"
+                    className="w-full h-auto max-h-64 object-contain rounded-[6px] transition-transform group-hover:scale-[1.01]"
                   />
                   <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-control border border-line bg-card/95 px-2 py-1 font-mono text-[10px] font-bold">
                     <Maximize2 size={11} /> Zoom
@@ -785,13 +785,13 @@ export default function SettingsClient({
                         "Your local worker streams progress and saves finished Etsy copy directly into Studio.",
                     })
                   }
-                  className="group relative overflow-hidden rounded-control border-2 border-line bg-card text-left cursor-pointer"
+                  className="group relative flex items-center justify-center overflow-hidden rounded-control border-2 border-line bg-bg-2 p-2 text-left cursor-pointer"
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     src="/tutorial/step-4-studio-live.png"
                     alt="Studio Copywriter showing live CLI queue and generated draft"
-                    className="w-full h-48 object-cover object-top transition-transform group-hover:scale-[1.02]"
+                    className="w-full h-auto max-h-64 object-contain rounded-[6px] transition-transform group-hover:scale-[1.01]"
                   />
                   <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-control border border-line bg-card/95 px-2 py-1 font-mono text-[10px] font-bold">
                     <Maximize2 size={11} /> Zoom

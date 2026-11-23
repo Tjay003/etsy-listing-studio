@@ -12,6 +12,7 @@ import {
 } from "@/services/worker-token-service";
 import { parseArgs, runHttpWorker, type CommandExecutor } from "@/cli/worker";
 import { getApiAuthContext } from "@/lib/api-auth";
+import { buildStandaloneWorkerScript } from "@/lib/standalone-worker-script";
 import type { Db } from "@/services/errors";
 
 function createMockDb(options: {
@@ -430,5 +431,23 @@ describe("CLI worker HTTP mode", () => {
     const failCall = calls.find((c) => c.url.endsWith("/jobs/job-2/fail"));
     expect(failCall).toBeDefined();
     expect(String((failCall?.body as { error?: string })?.error)).toContain("All providers failed");
+  });
+});
+
+describe("standalone worker script", () => {
+  it("buildStandaloneWorkerScript produces a self-contained HTTP worker without proprietary prompts", () => {
+    const script = buildStandaloneWorkerScript({
+      apiUrl: "https://etsy-listing-studio-eight.vercel.app/",
+      workspaceId: "ws-999",
+    });
+
+    expect(script).toContain('const DEFAULT_API_URL = "https://etsy-listing-studio-eight.vercel.app";');
+    expect(script).toContain('const DEFAULT_WORKSPACE_ID = "ws-999";');
+    expect(script).toContain("/jobs/claim-next");
+    expect(script).toContain("/context");
+    expect(script).toContain("/progress");
+    expect(script).toContain("/complete");
+    expect(script).not.toContain("EVIDENCE INTEGRITY OVER OPTIMIZATION");
+    expect(script).not.toContain("@supabase/");
   });
 });

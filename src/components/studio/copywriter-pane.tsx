@@ -608,14 +608,20 @@ export function CopywriterPane({
       {copywritingMode === "cli_queue" && activeJob?.status === "queued" && (
         <div className="bg-bg-2 text-ink border-b-2 border-line px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono">
           <span>
-            Queued for local CLI ($0). Run <code className="px-1.5 py-0.5 rounded bg-card border border-line font-bold">pnpm jobs:worker</code> to process.
+            Queued for local CLI ($0). Keep your local worker running in Terminal to process.
           </span>
+          <Link
+            href="/settings#worker-tutorial"
+            className="underline font-bold text-accent hover:opacity-80"
+          >
+            Need help setting up your local worker? →
+          </Link>
         </div>
       )}
       {copywritingMode === "direct_api" && !copywritingApiEnabled && (
         <div className="bg-[#FBEFC9] text-[#713F12] border-b-2 border-line px-4 py-2 text-xs font-mono font-semibold">
           Direct API mode requires <code>GEMINI_API_KEY</code> or <code>OPENAI_API_KEY</code>. Switch to Local Subscription Worker in Settings for $0 local runs.
-          <Link href="/settings" className="underline font-bold ml-1">
+          <Link href="/settings#worker-tutorial" className="underline font-bold ml-1">
             Open Settings →
           </Link>
         </div>
@@ -628,7 +634,7 @@ export function CopywriterPane({
           </span>
           <div className="flex items-center gap-2">
             <Link
-              href="/settings"
+              href="/settings#worker-tutorial"
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-bg transition-all"
             >
               Connect Local Subscription Worker →

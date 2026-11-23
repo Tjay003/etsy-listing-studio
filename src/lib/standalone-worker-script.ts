@@ -1,0 +1,370 @@
+/**
+ * Generates a standalone, zero-dependency Node.js (.mjs) worker bridge script
+ * that connects a user's local `agy` (Antigravity) or `claude` CLI subscription
+ * to their Etsy Listing Studio workspace via scoped `els_wk_...` tokens.
+ */
+export function buildStandaloneWorkerScript(defaults?: {
+  apiUrl?: string;
+  workspaceId?: string;
+}): string {
+  const defaultApiUrl = JSON.stringify(defaults?.apiUrl?.trim().replace(/\/+$/, "") || "");
+  const defaultWorkspaceId = JSON.stringify(defaults?.workspaceId?.trim() || "");
+
+  return `#!/usr/bin/env node
+/**
+ * Etsy Listing Studio — Standalone Local CLI Worker Bridge
+ * Zero-dependency helper: connects your local Antigravity (agy) or Claude (claude) CLI
+ * to your Etsy Listing Studio workspace using a scoped els_wk_... worker token.
+ */
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const DEFAULT_API_URL = ${defaultApiUrl};
+const DEFAULT_WORKSPACE_ID = ${defaultWorkspaceId};
+
+function normalizeApiUrl(value) {
+  const trimmed = String(value || "").trim().replace(/\\/+$/, "");
+  return trimmed || undefined;
+}
+
+function parseArgs(argv) {
+  const opts = {
+    once: false,
+    provider: "auto",
+    pollMs: 5000,
+    workspaceId: process.env.ELS_WORKSPACE_ID?.trim() || DEFAULT_WORKSPACE_ID || undefined,
+    apiUrl: normalizeApiUrl(process.env.ELS_API_URL) || normalizeApiUrl(DEFAULT_API_URL),
+    token: process.env.ELS_WORKER_TOKEN?.trim() || undefined,
+  };
+  for (const arg of argv) {
+    if (arg === "--") continue;
+    if (arg === "--once") opts.once = true;
+    else if (arg.startsWith("--provider=")) {
+      const v = arg.slice("--provider=".length);
+      if (v !== "auto" && v !== "agy" && v !== "claude") {
+        throw new Error(\`Unknown provider "\${v}". Use auto, agy, or claude.\`);
+      }
+      opts.provider = v;
+    } else if (arg.startsWith("--workspace=")) {
+      opts.workspaceId = arg.slice("--workspace=".length).trim() || undefined;
+    } else if (arg.startsWith("--poll-ms=")) {
+      const n = Number(arg.slice("--poll-ms=".length));
+      if (!Number.isFinite(n) || n < 500) throw new Error("--poll-ms must be >= 500.");
+      opts.pollMs = n;
+    } else if (arg.startsWith("--api-url=")) {
+      opts.apiUrl = normalizeApiUrl(arg.slice("--api-url=".length));
+    } else if (arg.startsWith("--token=")) {
+      opts.token = arg.slice("--token=".length).trim() || undefined;
+    } else {
+      throw new Error(\`Unknown argument: \${arg}\`);
+    }
+  }
+  return opts;
+}
+
+function shellQuote(arg) {
+  return \`"\${String(arg).replace(/"/g, '\\\\"')}"\`;
+}
+
+function buildProviderInvocation(provider, instruction, dirs) {
+  if (provider === "agy") {
+    return {
+      command: "agy",
+      args: [
+        "-p",
+        instruction,
+        "--output-format",
+        "stream-json",
+        "--dangerously-skip-permissions",
+        ...dirs.flatMap((d) => ["--add-dir", d]),
+      ],
+    };
+  }
+  return {
+    command: "claude",
+    args: [
+      "-p",
+      instruction,
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--allowedTools",
+      "Read",
+      ...dirs.flatMap((d) => ["--add-dir", d]),
+    ],
+  };
+}
+
+function execCommand(command, args, { cwd, timeoutMs, onStdoutLine }) {
+  return new Promise((resolve, reject) => {
+    const useShell = process.platform === "win32";
+    const child = spawn(command, useShell ? args.map(shellQuote) : args, {
+      cwd,
+      shell: useShell,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let lineBuffer = "";
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+
+    child.stdout.on("data", (d) => {
+      const chunk = String(d);
+      stdout += chunk;
+      if (onStdoutLine) {
+        lineBuffer += chunk;
+        let idx = lineBuffer.indexOf("\\n");
+        while (idx !== -1) {
+          const line = lineBuffer.slice(0, idx).replace(/\\r$/, "");
+          lineBuffer = lineBuffer.slice(idx + 1);
+          if (line.trim()) {
+            try { onStdoutLine(line); } catch {}
+          }
+          idx = lineBuffer.indexOf("\\n");
+        }
+      }
+    });
+    child.stderr.on("data", (d) => (stderr += d));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (onStdoutLine && lineBuffer.trim()) {
+        try { onStdoutLine(lineBuffer.replace(/\\r$/, "")); } catch {}
+      }
+      resolve({ stdout, stderr, code });
+    });
+  });
+}
+
+function extractJsonObject(text) {
+  const trimmed = String(text || "").trim();
+  const candidates = [trimmed];
+  const fenced = trimmed.match(/\`\`\`(?:json)?\\s*([\\s\\S]*?)\`\`\`/i);
+  if (fenced) candidates.push(fenced[1].trim());
+  const first = trimmed.indexOf("{");
+  const last = trimmed.lastIndexOf("}");
+  if (first >= 0 && last > first) candidates.push(trimmed.slice(first, last + 1));
+  for (const c of candidates) {
+    try {
+      const parsed = JSON.parse(c);
+      if (parsed && typeof parsed === "object") return parsed;
+    } catch {}
+  }
+  return undefined;
+}
+
+function unwrapPayload(initialValue, isMatch) {
+  let value = initialValue;
+  for (let depth = 0; depth < 4 && value && typeof value === "object"; depth++) {
+    if (isMatch(value)) return value;
+    if (value.is_error === true) {
+      throw new Error(\`CLI reported an error: \${String(value.result ?? "unknown")}\`);
+    }
+    const next =
+      value.structured_output ?? value.result ?? value.response ?? value.output ?? value.text ?? value.content;
+    if (typeof next === "string") value = extractJsonObject(next);
+    else if (next && typeof next === "object") value = next;
+    else break;
+  }
+  return null;
+}
+
+function parseCliOutput(stdout, isMatch, label) {
+  const direct = unwrapPayload(extractJsonObject(stdout), isMatch);
+  if (direct) return direct;
+
+  const lines = String(stdout || "").split(/\\r?\\n/);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    const parsed = extractJsonObject(line);
+    if (!parsed || typeof parsed !== "object") continue;
+
+    const matched = unwrapPayload(parsed, isMatch);
+    if (matched) return matched;
+
+    if (parsed.type === "assistant" && parsed.message && Array.isArray(parsed.message.content)) {
+      for (let j = parsed.message.content.length - 1; j >= 0; j--) {
+        const block = parsed.message.content[j];
+        if (block && typeof block.text === "string") {
+          const nested = unwrapPayload(extractJsonObject(block.text), isMatch);
+          if (nested) return nested;
+        }
+      }
+    }
+  }
+  throw new Error(\`CLI output did not contain a valid \${label} JSON object.\`);
+}
+
+function resolveTileToImageId(manifest, tileNumber) {
+  if (!manifest || !Array.isArray(manifest.images) || !Number.isFinite(tileNumber)) return null;
+  const hit = manifest.images.find((img) => Number(img.tile_number) === Number(tileNumber));
+  return hit?.image_id || null;
+}
+
+async function runWorker() {
+  const opts = parseArgs(process.argv.slice(2));
+  if (!opts.apiUrl || !opts.token || !opts.workspaceId) {
+    console.error("Usage: node etsy-worker.mjs --api-url=<URL> --workspace=<ID> --token=<els_wk_...>");
+    process.exit(1);
+  }
+
+  const providers = opts.provider === "auto" ? ["agy", "claude"] : [opts.provider];
+  const workRoot = path.join(os.tmpdir(), "etsy-listing-studio-worker");
+  fs.mkdirSync(workRoot, { recursive: true });
+
+  console.log("");
+  console.log("==============================================================");
+  console.log("  Etsy Listing Studio — Local CLI Worker Bridge");
+  console.log("==============================================================");
+  console.log(\`  Website   : \${opts.apiUrl}\`);
+  console.log(\`  Workspace : \${opts.workspaceId}\`);
+  console.log(\`  Providers : \${providers.join(" -> ")}\`);
+  console.log("--------------------------------------------------------------");
+  console.log("  Worker connected — waiting for jobs from your workspace...");
+  console.log("  (Keep this terminal open while generating listings.)");
+  console.log("==============================================================");
+  console.log("");
+
+  const apiRequest = async (pathname, init = {}) => {
+    const res = await fetch(\`\${opts.apiUrl}\${pathname}\`, {
+      ...init,
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: \`Bearer \${opts.token}\`,
+        ...(init.headers || {}),
+      },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || \`HTTP \${res.status} \${res.statusText}\`);
+    return data;
+  };
+
+  for (;;) {
+    let claimed;
+    try {
+      claimed = await apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/claim-next\`, {
+        method: "POST",
+      });
+    } catch (err) {
+      console.error(\`[poll error] \${err.message}\`);
+      if (opts.once) break;
+      await new Promise((r) => setTimeout(r, opts.pollMs));
+      continue;
+    }
+
+    const job = claimed?.job;
+    if (!job) {
+      if (opts.once) break;
+      await new Promise((r) => setTimeout(r, opts.pollMs));
+      continue;
+    }
+
+    console.log(\`[\${new Date().toLocaleTimeString()}] Claimed job \${job.id} (\${job.kind})\`);
+    const jobDir = path.join(workRoot, job.id);
+    fs.mkdirSync(jobDir, { recursive: true });
+
+    try {
+      const ctxRes = await apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/context\`, {
+        method: "GET",
+      });
+      const ctx = ctxRes.context;
+      if (!ctx?.evidenceSheet?.contactSheetBase64 || !ctx?.serverPrompt) {
+        throw new Error("Server job context was incomplete.");
+      }
+
+      const sheetPath = path.join(jobDir, "contact-sheet.jpg");
+      const promptPath = path.join(jobDir, "prompt.md");
+      fs.writeFileSync(sheetPath, Buffer.from(ctx.evidenceSheet.contactSheetBase64, "base64"));
+      fs.writeFileSync(promptPath, ctx.serverPrompt, "utf8");
+
+      await apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/progress\`, {
+        method: "POST",
+        body: JSON.stringify({
+          stage: "synthesis",
+          percent: 50,
+          message: \`Local CLI (\${providers.join(" -> ")}) is processing your listing.\`,
+        }),
+      });
+
+      const instruction = \`Read \${promptPath} and follow it exactly. View the image \${sheetPath}. \${ctx.responseRules || ""}\`;
+      const isScene = job.kind === "scene.prompts";
+      const isMatch = isScene
+        ? (obj) => typeof obj.flowPrompt === "string" && Array.isArray(obj.prompts)
+        : (obj) => Boolean(obj.listing && typeof obj.listing === "object");
+
+      let result = null;
+      let usedProvider = null;
+      const errors = [];
+
+      for (const provider of providers) {
+        try {
+          console.log(\`  -> Running \${provider} CLI...\`);
+          const inv = buildProviderInvocation(provider, instruction, [jobDir]);
+          const res = await execCommand(inv.command, inv.args, {
+            cwd: jobDir,
+            timeoutMs: 10 * 60_000,
+          });
+          if (res.code !== 0) {
+            throw new Error(\`\${provider} exited with code \${res.code}: \${(res.stderr || res.stdout).slice(0, 300)}\`);
+          }
+          result = parseCliOutput(res.stdout, isMatch, isScene ? "ScenePromptOutput" : "CopywritingResultDraftV1");
+          usedProvider = provider;
+          break;
+        } catch (err) {
+          errors.push(\`\${provider}: \${err.message}\`);
+        }
+      }
+
+      if (!result) {
+        throw new Error(\`All providers failed. \${errors.join(" | ")}\`);
+      }
+
+      if (isScene) {
+        const manifest = ctx.evidenceSheet.manifest;
+        const payload = {
+          analysis: result.analysis ?? null,
+          flowPrompt: String(result.flowPrompt || ""),
+          flowReferenceImageId: resolveTileToImageId(manifest, result.flowTileNumber),
+          prompts: (result.prompts || []).map((item) => ({
+            ...item,
+            referenceImageId: resolveTileToImageId(manifest, item.tileNumber),
+          })),
+        };
+        await apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/complete\`, {
+          method: "POST",
+          body: JSON.stringify(payload),
+        });
+      } else {
+        await apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/complete\`, {
+          method: "POST",
+          body: JSON.stringify(result),
+        });
+      }
+
+      console.log(\`[\${new Date().toLocaleTimeString()}] Completed job \${job.id} via \${usedProvider}\`);
+    } catch (err) {
+      console.error(\`[\${new Date().toLocaleTimeString()}] Failed job \${job.id}: \${err.message}\`);
+      await apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/fail\`, {
+        method: "POST",
+        body: JSON.stringify({ error: String(err.message || err).slice(0, 1000) }),
+      }).catch(() => {});
+    } finally {
+      try { fs.rmSync(jobDir, { recursive: true, force: true }); } catch {}
+    }
+
+    if (opts.once) break;
+  }
+}
+
+runWorker().catch((err) => {
+  console.error(err.message || err);
+  process.exit(1);
+});
+`;
+}

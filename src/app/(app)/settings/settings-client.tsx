@@ -1,8 +1,24 @@
 "use client";
 
 import { useState, useTransition } from "react";
-import { Check, Copy, ExternalLink, KeyRound, Sparkles, Terminal, Trash2, User } from "lucide-react";
+import {
+  BookOpen,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Download,
+  ExternalLink,
+  KeyRound,
+  Maximize2,
+  Sparkles,
+  Terminal,
+  Trash2,
+  User,
+  X,
+} from "lucide-react";
 import { setCopywritingModeAction } from "@/app/(app)/actions";
+import { buildStandaloneWorkerScript } from "@/lib/standalone-worker-script";
 import type { UserProfile } from "@/services/user-profile-service";
 import type { WorkerTokenRecord } from "@/services/worker-token-service";
 import type { Workspace } from "@/services/workspace-service";
@@ -47,7 +63,18 @@ export default function SettingsClient({
   const [isGenerating, setIsGenerating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
-  const [copiedField, setCopiedField] = useState<"token" | "cmd" | null>(null);
+  const [copiedField, setCopiedField] = useState<"token" | "cmd" | "prereq" | null>(null);
+  const [commandMode, setCommandMode] = useState<"standalone" | "repo">("standalone");
+  const [tutorialOpen, setTutorialOpen] = useState<boolean>(
+    () => initialTokens.filter((t) => !t.revoked_at).length === 0
+  );
+  const [cliProviderTab, setCliProviderTab] = useState<"agy" | "claude">("agy");
+  const [osTab, setOsTab] = useState<"windows" | "unix">("windows");
+  const [lightboxImage, setLightboxImage] = useState<{
+    src: string;
+    title: string;
+    caption: string;
+  } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const used = workspace.trial_listings_used ?? 0;
@@ -56,9 +83,40 @@ export default function SettingsClient({
 
   const origin =
     typeof window !== "undefined" ? window.location.origin : "https://your-app.vercel.app";
-  const workerCommand = revealedToken
+  const standaloneCommand = revealedToken
+    ? osTab === "windows"
+      ? `cd $HOME\\Downloads; node etsy-worker.mjs --api-url=${origin} --workspace=${workspace.id} --token=${revealedToken}`
+      : `cd ~/Downloads && node etsy-worker.mjs --api-url=${origin} --workspace=${workspace.id} --token=${revealedToken}`
+    : "";
+  const repoCommand = revealedToken
     ? `npx tsx src/cli/worker.ts --api-url=${origin} --workspace=${workspace.id} --token=${revealedToken}`
     : "";
+  const workerCommand = commandMode === "standalone" ? standaloneCommand : repoCommand;
+
+  const prereqCommand =
+    cliProviderTab === "agy"
+      ? osTab === "windows"
+        ? "node -v; agy --version"
+        : "node -v && agy --version"
+      : osTab === "windows"
+      ? "node -v; claude --version"
+      : "node -v && claude --version";
+
+  function handleDownloadWorkerScript() {
+    const content = buildStandaloneWorkerScript({
+      apiUrl: origin,
+      workspaceId: workspace.id,
+    });
+    const blob = new Blob([content], { type: "text/javascript;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "etsy-worker.mjs";
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
 
   function handleModeChange(nextMode: Workspace["copywriting_mode"]) {
     if (nextMode === mode || isModePending) return;
@@ -127,7 +185,7 @@ export default function SettingsClient({
     }
   }
 
-  async function copyText(text: string, field: "token" | "cmd") {
+  async function copyText(text: string, field: "token" | "cmd" | "prereq") {
     try {
       await navigator.clipboard.writeText(text);
       setCopiedField(field);
@@ -291,14 +349,24 @@ export default function SettingsClient({
 
       {/* 4. Local Worker Tokens */}
       <section className="rounded-card border-2 border-line bg-card p-6 shadow-hard-md space-y-5">
-        <div className="flex items-center gap-2">
-          <KeyRound size={20} />
-          <div>
-            <h2 className="text-xl font-bold">Local Worker Tokens</h2>
-            <p className="text-sm text-muted">
-              Generate scoped <code>els_wk_...</code> tokens to connect your local CLI worker to this workspace.
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <KeyRound size={20} />
+            <div>
+              <h2 className="text-xl font-bold">Local Worker Tokens</h2>
+              <p className="text-sm text-muted">
+                Generate scoped <code>els_wk_...</code> tokens to connect your local CLI worker to this workspace.
+              </p>
+            </div>
           </div>
+          <button
+            type="button"
+            data-testid="download-worker-script"
+            onClick={handleDownloadWorkerScript}
+            className="btn-secondary min-h-[38px] px-3.5 py-1.5 text-xs shrink-0"
+          >
+            <Download size={14} /> Download etsy-worker.mjs (1-Time Helper)
+          </button>
         </div>
 
         <form onSubmit={handleGenerateToken} className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -325,29 +393,64 @@ export default function SettingsClient({
             data-testid="worker-token-reveal"
             className="space-y-3 rounded-control border-2 border-line bg-bg-2 p-4 shadow-hard-sm"
           >
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="chip border bg-ok-bg text-ok-fg">
                 COPY NOW — SHOWN ONCE ONLY
               </span>
-              <button
-                type="button"
-                onClick={() => copyText(revealedToken, "token")}
-                className="btn-secondary min-h-[34px] px-3 py-1 text-xs"
-              >
-                {copiedField === "token" ? <Check size={14} /> : <Copy size={14} />}
-                {copiedField === "token" ? "Copied Token" : "Copy Token"}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadWorkerScript}
+                  className="btn-secondary min-h-[34px] px-3 py-1 text-xs"
+                >
+                  <Download size={14} /> Download etsy-worker.mjs
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyText(revealedToken, "token")}
+                  className="btn-secondary min-h-[34px] px-3 py-1 text-xs"
+                >
+                  {copiedField === "token" ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedField === "token" ? "Copied Token" : "Copy Token"}
+                </button>
+              </div>
             </div>
 
             <pre className="overflow-x-auto rounded-control border border-line bg-card p-3 font-mono text-xs">
               {revealedToken}
             </pre>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="mono-head flex items-center gap-1.5">
-                  <Terminal size={13} /> 1-Line Worker Command
-                </span>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="mono-head flex items-center gap-1.5">
+                    <Terminal size={13} /> 1-Line Worker Command
+                  </span>
+                  <div className="inline-flex rounded-control border-2 border-line bg-card overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setCommandMode("standalone")}
+                      className={`px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                        commandMode === "standalone"
+                          ? "bg-accent text-accent-on"
+                          : "bg-card text-ink hover:bg-bg-2"
+                      }`}
+                    >
+                      Website User (etsy-worker.mjs)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCommandMode("repo")}
+                      className={`border-l-2 border-line px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                        commandMode === "repo"
+                          ? "bg-accent text-accent-on"
+                          : "bg-card text-ink hover:bg-bg-2"
+                      }`}
+                    >
+                      Repo Dev (npx tsx)
+                    </button>
+                  </div>
+                </div>
                 <button
                   type="button"
                   onClick={() => copyText(workerCommand, "cmd")}
@@ -398,6 +501,348 @@ export default function SettingsClient({
           )}
         </div>
       </section>
+
+      {/* 5. Built-in Visual Tutorial: How to Set Up Your Local CLI Worker */}
+      <section
+        id="worker-tutorial"
+        data-testid="worker-setup-tutorial"
+        className="rounded-card border-2 border-line bg-card p-6 shadow-hard-md space-y-5"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <BookOpen size={20} className="shrink-0" />
+            <div>
+              <h2 className="text-xl font-bold">
+                How to Set Up Your Local CLI Worker (Step-by-Step Guide)
+              </h2>
+              <p className="text-sm text-muted">
+                One-time setup to run unlimited $0 listings using your own Antigravity (<code>agy</code>) or Claude CLI subscription.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            data-testid="worker-tutorial-toggle"
+            aria-expanded={tutorialOpen}
+            onClick={() => setTutorialOpen((prev) => !prev)}
+            className="btn-secondary min-h-[36px] px-3 py-1.5 text-xs shrink-0"
+          >
+            {tutorialOpen ? (
+              <>
+                <ChevronUp size={14} /> Hide Guide
+              </>
+            ) : (
+              <>
+                <ChevronDown size={14} /> Show Guide
+              </>
+            )}
+          </button>
+        </div>
+
+        {tutorialOpen && (
+          <div className="space-y-6">
+            {/* Plain-English Bridge Callout */}
+            <div className="rounded-control border-2 border-line bg-bg-2 p-4 text-sm space-y-1.5">
+              <p className="font-bold">
+                One-time setup — you never download files per listing
+              </p>
+              <p className="text-muted">
+                Think of <code>etsy-worker.mjs</code> as a tiny live bridge between this website and the AI CLI on your computer. Once it is running in your terminal, simply click <strong>Regenerate vision copy</strong> or <strong>Recommend I2I Prompts</strong> anywhere in the app and your local AI handles it automatically at $0 API cost.
+              </p>
+            </div>
+
+            {/* Prerequisite Bar */}
+            <div className="rounded-control border-2 border-line bg-card p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="mono-head">Before You Start — 1-Time Check</p>
+                  <p className="text-xs text-muted mt-0.5">
+                    Make sure Node.js (v18+) and your preferred AI CLI are installed and signed in on your computer.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Provider Tabs */}
+                  <div className="inline-flex rounded-control border-2 border-line bg-bg-2 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setCliProviderTab("agy")}
+                      className={`px-3 py-1.5 text-xs font-bold transition-colors ${
+                        cliProviderTab === "agy"
+                          ? "bg-accent text-accent-on"
+                          : "text-ink hover:bg-card"
+                      }`}
+                    >
+                      Antigravity (agy)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCliProviderTab("claude")}
+                      className={`border-l-2 border-line px-3 py-1.5 text-xs font-bold transition-colors ${
+                        cliProviderTab === "claude"
+                          ? "bg-accent text-accent-on"
+                          : "text-ink hover:bg-card"
+                      }`}
+                    >
+                      Claude (claude)
+                    </button>
+                  </div>
+
+                  {/* OS Tabs */}
+                  <div className="inline-flex rounded-control border-2 border-line bg-bg-2 overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setOsTab("windows")}
+                      className={`px-3 py-1.5 text-xs font-bold transition-colors ${
+                        osTab === "windows"
+                          ? "bg-ink text-bg"
+                          : "text-ink hover:bg-card"
+                      }`}
+                    >
+                      Windows (PowerShell)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOsTab("unix")}
+                      className={`border-l-2 border-line px-3 py-1.5 text-xs font-bold transition-colors ${
+                        osTab === "unix"
+                          ? "bg-ink text-bg"
+                          : "text-ink hover:bg-card"
+                      }`}
+                    >
+                      macOS / Linux
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-bg-2 px-3 py-2">
+                <code className="font-mono text-xs">{prereqCommand}</code>
+                <button
+                  type="button"
+                  onClick={() => copyText(prereqCommand, "prereq")}
+                  className="btn-secondary min-h-[30px] px-2.5 py-1 text-xs"
+                >
+                  {copiedField === "prereq" ? <Check size={13} /> : <Copy size={13} />}
+                  {copiedField === "prereq" ? "Copied" : "Copy Check"}
+                </button>
+              </div>
+              <p className="text-xs text-muted">
+                {cliProviderTab === "agy"
+                  ? "Tip: When both agy and claude are installed, the worker tries Antigravity (agy) first and falls back to claude automatically."
+                  : "Tip: Want to force Claude only? Add --provider=claude to the end of your 1-line worker command."}
+              </p>
+            </div>
+
+            {/* 4 Step Cards with Real Screenshots */}
+            <div className="grid gap-5 md:grid-cols-2">
+              {/* Step 1 */}
+              <article className="flex flex-col justify-between rounded-control border-2 border-line bg-bg p-4 shadow-hard-sm space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border-2 border-line bg-accent text-xs font-bold text-accent-on">
+                      1
+                    </span>
+                    <h3 className="font-bold text-base">
+                      Switch to Local Subscription Worker
+                    </h3>
+                  </div>
+                  <p className="text-xs text-muted">
+                    In <strong>AI Execution Mode</strong> above, select <strong>Local Subscription Worker</strong> so new jobs wait in your workspace queue instead of using cloud trial credits.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      src: "/tutorial/step-1-execution-mode.png",
+                      title: "Step 1 — Switch to Local Subscription Worker",
+                      caption:
+                        "Select Local Subscription Worker in the AI Execution Mode card.",
+                    })
+                  }
+                  className="group relative overflow-hidden rounded-control border-2 border-line bg-card text-left cursor-pointer"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/tutorial/step-1-execution-mode.png"
+                    alt="AI Execution Mode set to Local Subscription Worker"
+                    className="w-full h-48 object-cover object-top transition-transform group-hover:scale-[1.02]"
+                  />
+                  <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-control border border-line bg-card/95 px-2 py-1 font-mono text-[10px] font-bold">
+                    <Maximize2 size={11} /> Zoom
+                  </span>
+                </button>
+              </article>
+
+              {/* Step 2 */}
+              <article className="flex flex-col justify-between rounded-control border-2 border-line bg-bg p-4 shadow-hard-sm space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border-2 border-line bg-accent text-xs font-bold text-accent-on">
+                        2
+                      </span>
+                      <h3 className="font-bold text-base">
+                        Generate Token &amp; Download Helper
+                      </h3>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleDownloadWorkerScript}
+                      className="btn-secondary min-h-[28px] px-2.5 py-0.5 text-[11px]"
+                    >
+                      <Download size={12} /> etsy-worker.mjs
+                    </button>
+                  </div>
+                  <p className="text-xs text-muted">
+                    Click <strong>Generate Worker Token</strong> above, download <code>etsy-worker.mjs</code> once (into your <code>Downloads</code> folder), and click <strong>Copy Command</strong>.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      src: "/tutorial/step-2-generate-token.png",
+                      title: "Step 2 — Generate Token & Download etsy-worker.mjs",
+                      caption:
+                        "Copy your 1-line worker command and download etsy-worker.mjs once.",
+                    })
+                  }
+                  className="group relative overflow-hidden rounded-control border-2 border-line bg-card text-left cursor-pointer"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/tutorial/step-2-generate-token.png"
+                    alt="Generate Worker Token and 1-Line Worker Command reveal panel"
+                    className="w-full h-48 object-cover object-top transition-transform group-hover:scale-[1.02]"
+                  />
+                  <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-control border border-line bg-card/95 px-2 py-1 font-mono text-[10px] font-bold">
+                    <Maximize2 size={11} /> Zoom
+                  </span>
+                </button>
+              </article>
+
+              {/* Step 3 */}
+              <article className="flex flex-col justify-between rounded-control border-2 border-line bg-bg p-4 shadow-hard-sm space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border-2 border-line bg-accent text-xs font-bold text-accent-on">
+                      3
+                    </span>
+                    <h3 className="font-bold text-base">
+                      Paste &amp; Run in Your Terminal
+                    </h3>
+                  </div>
+                  <p className="text-xs text-muted">
+                    Open {osTab === "windows" ? "PowerShell" : "Terminal"}, paste the 1-line command, and press <strong>Enter</strong>. Leave the window open in the background — it stays connected automatically.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      src: "/tutorial/step-3-terminal-running.png",
+                      title: "Step 3 — Worker Connected in Terminal",
+                      caption:
+                        "Once started, the worker polls your workspace every 5 seconds and runs your local AI CLI automatically.",
+                    })
+                  }
+                  className="group relative overflow-hidden rounded-control border-2 border-line bg-card text-left cursor-pointer"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/tutorial/step-3-terminal-running.png"
+                    alt="Terminal showing etsy-worker.mjs connected and completing a job"
+                    className="w-full h-48 object-cover object-top transition-transform group-hover:scale-[1.02]"
+                  />
+                  <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-control border border-line bg-card/95 px-2 py-1 font-mono text-[10px] font-bold">
+                    <Maximize2 size={11} /> Zoom
+                  </span>
+                </button>
+              </article>
+
+              {/* Step 4 */}
+              <article className="flex flex-col justify-between rounded-control border-2 border-line bg-bg p-4 shadow-hard-sm space-y-3">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-flex h-6 w-6 items-center justify-center rounded-full border-2 border-line bg-accent text-xs font-bold text-accent-on">
+                      4
+                    </span>
+                    <h3 className="font-bold text-base">
+                      Generate Unlimited Listings in Studio
+                    </h3>
+                  </div>
+                  <p className="text-xs text-muted">
+                    Head to <strong>Catalog</strong> or <strong>Studio</strong> and click <strong>Regenerate vision copy</strong> or <strong>Recommend I2I Prompts</strong>. Live progress streams straight to your browser!
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightboxImage({
+                      src: "/tutorial/step-4-studio-live.png",
+                      title: "Step 4 — Live CLI Progress in Studio",
+                      caption:
+                        "Your local worker streams progress and saves finished Etsy copy directly into Studio.",
+                    })
+                  }
+                  className="group relative overflow-hidden rounded-control border-2 border-line bg-card text-left cursor-pointer"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src="/tutorial/step-4-studio-live.png"
+                    alt="Studio Copywriter showing live CLI queue and generated draft"
+                    className="w-full h-48 object-cover object-top transition-transform group-hover:scale-[1.02]"
+                  />
+                  <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-control border border-line bg-card/95 px-2 py-1 font-mono text-[10px] font-bold">
+                    <Maximize2 size={11} /> Zoom
+                  </span>
+                </button>
+              </article>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Lightbox Modal for Tutorial Screenshots */}
+      {lightboxImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={lightboxImage.title}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/70 p-4"
+          onClick={() => setLightboxImage(null)}
+        >
+          <div
+            className="w-full max-w-4xl rounded-card border-2 border-line bg-card p-4 shadow-hard-lg space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h3 className="font-bold text-base">{lightboxImage.title}</h3>
+                <p className="text-xs text-muted">{lightboxImage.caption}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLightboxImage(null)}
+                aria-label="Close screenshot preview"
+                className="btn-secondary min-h-[34px] px-2.5 py-1 text-xs"
+              >
+                <X size={15} /> Close
+              </button>
+            </div>
+            <div className="overflow-hidden rounded-control border-2 border-line bg-bg">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={lightboxImage.src}
+                alt={lightboxImage.title}
+                className="w-full max-h-[75vh] object-contain"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,6 +1,14 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
+import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
 import { getJobById, getJobContext } from "@/services/copywriting-service";
+import { buildScenePromptPackInstruction } from "@/services/scene-prompt-service";
+
+const COPYWRITING_RESPONSE_RULES =
+  "Inspect the contact sheet image with your file-reading tool. Respond with ONLY the strict CopywritingResultDraftV1 JSON object, no prose and no markdown fences.";
+
+const SCENE_RESPONSE_RULES =
+  "Respond with ONLY the strict JSON object, no prose and no markdown fences.";
 
 export async function GET(
   request: Request,
@@ -16,8 +24,33 @@ export async function GET(
     }
 
     const context = await getJobContext(authCtx.client, params.jobId);
+
+    const isSceneJob = job.kind === "scene.prompts";
+    const serverPrompt = isSceneJob
+      ? buildScenePromptPackInstruction({
+          productTitle: context.product.title || "Handmade Artisan Product",
+          specs: context.product.specs || {},
+          supplierDescription: context.product.description_text,
+          sceneDesignTheme: context.shopProfile?.scene_design_theme,
+          sheetPath: "./contact-sheet.jpg",
+        })
+      : `${COPYWRITING_SYSTEM_PROMPT}\n\n${buildCopywritingPrompt({
+          productTitle: context.product.title || "Handmade Artisan Product",
+          specs: context.product.specs || {},
+          supplierDescription: context.product.description_text,
+          shopProfile: context.shopProfile,
+          instruction: job.instruction || undefined,
+          isTweak: job.kind === "copywriting.tweak",
+          parentDraft: context.parentDraft,
+          targetFields: job.target_fields || [],
+        })}\n\nThe contact sheet image is at: ./contact-sheet.jpg\n${COPYWRITING_RESPONSE_RULES}\n`;
+
+    const responseRules = isSceneJob ? SCENE_RESPONSE_RULES : COPYWRITING_RESPONSE_RULES;
+
     const serializedContext = {
       ...context,
+      serverPrompt,
+      responseRules,
       evidenceSheet: context.evidenceSheet
         ? {
             contactSheetBase64:

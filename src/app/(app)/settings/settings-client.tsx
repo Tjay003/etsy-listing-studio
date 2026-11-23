@@ -83,7 +83,7 @@ export default function SettingsClient({
     typeof window !== "undefined" ? window.location.origin : "https://your-app.vercel.app";
   const standaloneCommand = revealedToken
     ? osTab === "windows"
-      ? `cd $HOME\\Downloads; node etsy-worker.mjs --api-url=${origin} --workspace=${workspace.id} --token=${revealedToken}`
+      ? `cd "$HOME\\Downloads"; node etsy-worker.mjs --api-url=${origin} --workspace=${workspace.id} --token=${revealedToken}`
       : `cd ~/Downloads && node etsy-worker.mjs --api-url=${origin} --workspace=${workspace.id} --token=${revealedToken}`
     : "";
   const repoCommand = revealedToken
@@ -104,6 +104,7 @@ export default function SettingsClient({
     const content = buildStandaloneWorkerScript({
       apiUrl: origin,
       workspaceId: workspace.id,
+      token: revealedToken || undefined,
     });
     const blob = new Blob([content], { type: "text/javascript;charset=utf-8" });
     const url = URL.createObjectURL(blob);
@@ -553,9 +554,9 @@ export default function SettingsClient({
             <div className="rounded-control border-2 border-line bg-card p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <p className="mono-head">Before You Start — 1-Time Check</p>
+                  <p className="mono-head">Before You Start — First-Time Computer Setup</p>
                   <p className="text-xs text-muted mt-0.5">
-                    Make sure Node.js (v18+) and your preferred AI CLI are installed and signed in on your computer.
+                    Complete these 3 quick checks once so your computer can run <code>etsy-worker.mjs</code>.
                   </p>
                 </div>
 
@@ -614,6 +615,37 @@ export default function SettingsClient({
                 </div>
               </div>
 
+              <ol className="grid gap-2 sm:grid-cols-3 text-xs">
+                <li className="rounded-control border border-line bg-bg-2 p-2.5 space-y-1">
+                  <p className="font-bold">1. Install Node.js (v18+)</p>
+                  <p className="text-muted">
+                    <code>etsy-worker.mjs</code> runs on Node.js. If not installed yet, download the LTS installer and restart your terminal.
+                  </p>
+                  <a
+                    href="https://nodejs.org"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-bold text-accent underline"
+                  >
+                    Download Node.js LTS <ExternalLink size={11} />
+                  </a>
+                </li>
+                <li className="rounded-control border border-line bg-bg-2 p-2.5 space-y-1">
+                  <p className="font-bold">2. Sign In to Your AI CLI</p>
+                  <p className="text-muted">
+                    Make sure <code>{cliProviderTab === "agy" ? "agy" : "claude"}</code> is installed and signed in to your subscription on this computer.
+                  </p>
+                </li>
+                <li className="rounded-control border border-line bg-bg-2 p-2.5 space-y-1">
+                  <p className="font-bold">3. Verify in {osTab === "windows" ? "PowerShell" : "Terminal"}</p>
+                  <p className="text-muted">
+                    {osTab === "windows"
+                      ? "Press the Windows key, type PowerShell, press Enter, then paste the check command below."
+                      : "Press Cmd + Space, type Terminal, press Enter, then paste the check command below."}
+                  </p>
+                </li>
+              </ol>
+
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-bg-2 px-3 py-2">
                 <code className="font-mono text-xs">{prereqCommand}</code>
                 <button
@@ -627,8 +659,8 @@ export default function SettingsClient({
               </div>
               <p className="text-xs text-muted">
                 {cliProviderTab === "agy"
-                  ? "Tip: When both agy and claude are installed, the worker tries Antigravity (agy) first and falls back to claude automatically."
-                  : "Tip: Want to force Claude only? Add --provider=claude to the end of your 1-line worker command."}
+                  ? "Both commands should print a version number (for example, v20.x.x). Tip: When both agy and claude are installed, the worker tries Antigravity (agy) first and falls back to claude automatically."
+                  : "Both commands should print a version number (for example, v20.x.x). Tip: Want to force Claude only? Add --provider=claude to the end of your 1-line worker command."}
               </p>
             </div>
 
@@ -653,7 +685,7 @@ export default function SettingsClient({
                   type="button"
                   onClick={() =>
                     setLightboxImage({
-                      src: "/tutorial/step-1-execution-mode.png",
+                      src: "/tutorial/step-1-execution-mode.png?v=2",
                       title: "Step 1 — Switch to Local Subscription Worker",
                       caption:
                         "Select Local Subscription Worker in the AI Execution Mode card.",
@@ -663,7 +695,7 @@ export default function SettingsClient({
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src="/tutorial/step-1-execution-mode.png"
+                    src="/tutorial/step-1-execution-mode.png?v=2"
                     alt="AI Execution Mode set to Local Subscription Worker"
                     className="w-full h-auto max-h-64 object-contain rounded-[6px] transition-transform group-hover:scale-[1.01]"
                   />
@@ -682,7 +714,7 @@ export default function SettingsClient({
                         2
                       </span>
                       <h3 className="font-bold text-base">
-                        Generate Token &amp; Download Helper
+                        Generate Token &amp; Save Helper to Downloads
                       </h3>
                     </div>
                     <button
@@ -694,14 +726,14 @@ export default function SettingsClient({
                     </button>
                   </div>
                   <p className="text-xs text-muted">
-                    Click <strong>Generate Worker Token</strong> above, download <code>etsy-worker.mjs</code> once (into your <code>Downloads</code> folder), and click <strong>Copy Command</strong>.
+                    Click <strong>Generate Worker Token</strong> above, then click <strong>Download etsy-worker.mjs</strong> (it saves into your <code>Downloads</code> folder with your token &amp; workspace baked in) and click <strong>Copy Command</strong>. Because browsers cannot auto-detect custom save folders, the 1-line command starts with <code>{osTab === "windows" ? 'cd "$HOME\\Downloads"' : "cd ~/Downloads"}</code>; if you move the file elsewhere, just <code>cd</code> to that folder first.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() =>
                     setLightboxImage({
-                      src: "/tutorial/step-2-generate-token.png",
+                      src: "/tutorial/step-2-generate-token.png?v=2",
                       title: "Step 2 — Generate Token & Download etsy-worker.mjs",
                       caption:
                         "Copy your 1-line worker command and download etsy-worker.mjs once.",
@@ -711,7 +743,7 @@ export default function SettingsClient({
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src="/tutorial/step-2-generate-token.png"
+                    src="/tutorial/step-2-generate-token.png?v=2"
                     alt="Generate Worker Token and 1-Line Worker Command reveal panel"
                     className="w-full h-auto max-h-64 object-contain rounded-[6px] transition-transform group-hover:scale-[1.01]"
                   />
@@ -729,18 +761,18 @@ export default function SettingsClient({
                       3
                     </span>
                     <h3 className="font-bold text-base">
-                      Paste &amp; Run in Your Terminal
+                      Open {osTab === "windows" ? "PowerShell" : "Terminal"}, Paste &amp; Run
                     </h3>
                   </div>
                   <p className="text-xs text-muted">
-                    Open {osTab === "windows" ? "PowerShell" : "Terminal"}, paste the 1-line command, and press <strong>Enter</strong>. Leave the window open in the background — it stays connected automatically.
+                    Open {osTab === "windows" ? "PowerShell" : "Terminal"}, paste the 1-line command (it auto-jumps into <code>Downloads</code>), and press <strong>Enter</strong>. Already inside your <code>Downloads</code> folder? Running <code>node etsy-worker.mjs</code> alone also works if you downloaded it after generating your token. Leave the window open in the background.
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() =>
                     setLightboxImage({
-                      src: "/tutorial/step-3-terminal-running.png",
+                      src: "/tutorial/step-3-terminal-running.png?v=2",
                       title: "Step 3 — Worker Connected in Terminal",
                       caption:
                         "Once started, the worker polls your workspace every 5 seconds and runs your local AI CLI automatically.",
@@ -750,7 +782,7 @@ export default function SettingsClient({
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src="/tutorial/step-3-terminal-running.png"
+                    src="/tutorial/step-3-terminal-running.png?v=2"
                     alt="Terminal showing etsy-worker.mjs connected and completing a job"
                     className="w-full h-auto max-h-64 object-contain rounded-[6px] transition-transform group-hover:scale-[1.01]"
                   />
@@ -772,14 +804,14 @@ export default function SettingsClient({
                     </h3>
                   </div>
                   <p className="text-xs text-muted">
-                    Head to <strong>Catalog</strong> or <strong>Studio</strong> and click <strong>Regenerate vision copy</strong> or <strong>Recommend I2I Prompts</strong>. Live progress streams straight to your browser!
+                    Head to <strong>Catalog</strong> or <strong>Studio</strong> and click <strong>Regenerate vision copy</strong> or <strong>Recommend I2I Prompts</strong>. Live progress streams straight to your browser (typically 25–60 seconds per listing while your local AI inspects the 48-tile contact sheet at $0 API cost).
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() =>
                     setLightboxImage({
-                      src: "/tutorial/step-4-studio-live.png",
+                      src: "/tutorial/step-4-studio-live.png?v=2",
                       title: "Step 4 — Live CLI Progress in Studio",
                       caption:
                         "Your local worker streams progress and saves finished Etsy copy directly into Studio.",
@@ -789,7 +821,7 @@ export default function SettingsClient({
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src="/tutorial/step-4-studio-live.png"
+                    src="/tutorial/step-4-studio-live.png?v=2"
                     alt="Studio Copywriter showing live CLI queue and generated draft"
                     className="w-full h-auto max-h-64 object-contain rounded-[6px] transition-transform group-hover:scale-[1.01]"
                   />

@@ -439,10 +439,12 @@ describe("standalone worker script", () => {
     const script = buildStandaloneWorkerScript({
       apiUrl: "https://etsy-listing-studio-eight.vercel.app/",
       workspaceId: "ws-999",
+      token: "els_wk_baked",
     });
 
     expect(script).toContain('const DEFAULT_API_URL = "https://etsy-listing-studio-eight.vercel.app";');
     expect(script).toContain('const DEFAULT_WORKSPACE_ID = "ws-999";');
+    expect(script).toContain('const DEFAULT_TOKEN = "els_wk_baked";');
     expect(script).toContain("/jobs/claim-next");
     expect(script).toContain("/context");
     expect(script).toContain("/progress");

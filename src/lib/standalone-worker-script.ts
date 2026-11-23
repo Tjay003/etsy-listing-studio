@@ -6,9 +6,11 @@
 export function buildStandaloneWorkerScript(defaults?: {
   apiUrl?: string;
   workspaceId?: string;
+  token?: string;
 }): string {
   const defaultApiUrl = JSON.stringify(defaults?.apiUrl?.trim().replace(/\/+$/, "") || "");
   const defaultWorkspaceId = JSON.stringify(defaults?.workspaceId?.trim() || "");
+  const defaultToken = JSON.stringify(defaults?.token?.trim() || "");
 
   return `#!/usr/bin/env node
 /**
@@ -23,6 +25,7 @@ import path from "node:path";
 
 const DEFAULT_API_URL = ${defaultApiUrl};
 const DEFAULT_WORKSPACE_ID = ${defaultWorkspaceId};
+const DEFAULT_TOKEN = ${defaultToken};
 
 function normalizeApiUrl(value) {
   const trimmed = String(value || "").trim().replace(/\\/+$/, "");
@@ -36,7 +39,7 @@ function parseArgs(argv) {
     pollMs: 5000,
     workspaceId: process.env.ELS_WORKSPACE_ID?.trim() || DEFAULT_WORKSPACE_ID || undefined,
     apiUrl: normalizeApiUrl(process.env.ELS_API_URL) || normalizeApiUrl(DEFAULT_API_URL),
-    token: process.env.ELS_WORKER_TOKEN?.trim() || undefined,
+    token: process.env.ELS_WORKER_TOKEN?.trim() || DEFAULT_TOKEN || undefined,
   };
   for (const arg of argv) {
     if (arg === "--") continue;

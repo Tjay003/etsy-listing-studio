@@ -65,9 +65,7 @@ export default function SettingsClient({
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<"token" | "cmd" | "prereq" | null>(null);
   const [commandMode, setCommandMode] = useState<"standalone" | "repo">("standalone");
-  const [tutorialOpen, setTutorialOpen] = useState<boolean>(
-    () => initialTokens.filter((t) => !t.revoked_at).length === 0
-  );
+  const [tutorialOpen, setTutorialOpen] = useState<boolean>(true);
   const [cliProviderTab, setCliProviderTab] = useState<"agy" | "claude">("agy");
   const [osTab, setOsTab] = useState<"windows" | "unix">("windows");
   const [lightboxImage, setLightboxImage] = useState<{

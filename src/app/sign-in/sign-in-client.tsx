@@ -12,7 +12,7 @@ type Mode = "password" | "magic";
 const PERKS = [
   ["Private workspace", "Shops, products and credits stay isolated to you"],
   ["Default Shop Profile", "Item numbering starts at #001, rename it any time"],
-  ["500 monthly credits", "Resets monthly, top-ups never expire"],
+  ["Free Local CLI Worker ($0)", "Plus usage-based Cloud AI when granted credits"],
 ];
 
 interface SignInClientProps {

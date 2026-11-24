@@ -23,7 +23,7 @@ describe("credit wallet", () => {
   it("consumes monthly credits before top-up credits", async () => {
     const { op, workspaceId } = await setup();
     const start = await getWallet(op.client, workspaceId);
-    await topUpCredits(op.client, workspaceId, 500);
+    await topUpCredits(adminClient(), workspaceId, 500);
 
     // Spend more than the remaining monthly allowance so it spills into top-up.
     const cost = start.monthly_credits_remaining + 10;
@@ -45,16 +45,14 @@ describe("credit wallet", () => {
   });
 
   it("only draws monthly credits when they suffice", async () => {
-    const op = await createOperator();
-    const { data: wsId, error } = await op.client.rpc("ensure_workspace", {
-      p_default_shop_name: "My Shop",
-      p_monthly_allowance: 500,
-    });
-    expect(error).toBeNull();
-    const workspaceId = wsId as string;
+    const { op, workspaceId } = await setup();
+    await adminClient()
+      .from("credit_wallets")
+      .update({ monthly_credits_remaining: 500, monthly_credits_limit: 500 })
+      .eq("workspace_id", workspaceId);
 
     const start = await getWallet(op.client, workspaceId);
-    await topUpCredits(op.client, workspaceId, 500);
+    await topUpCredits(adminClient(), workspaceId, 500);
     const after = await deductCredits(op.client, workspaceId, { amount: 4, actionType: "scene_generation" });
     expect(after.monthly_credits_remaining).toBe(start.monthly_credits_remaining - 4);
     expect(after.topup_credits_balance).toBe(500);
@@ -78,7 +76,7 @@ describe("credit wallet", () => {
 
   it("is atomic under concurrent deductions (never overspends)", async () => {
     const { op, workspaceId } = await setup();
-    await topUpCredits(op.client, workspaceId, 500);
+    await topUpCredits(adminClient(), workspaceId, 500);
     const start = await getWallet(op.client, workspaceId);
     const total = totalAvailableCredits(start);
     const each = Math.ceil(total / 3) + 1; // only two of five can succeed... at most floor(total/each)
@@ -93,10 +91,10 @@ describe("credit wallet", () => {
     expect(totalAvailableCredits(after)).toBe(total - ok * each);
   });
 
-  it("tops up atomically, records a credit_topup ledger entry, and rejects unknown packages", async () => {
+  it("tops up atomically via service_role, records a credit_topup ledger entry, and rejects unknown packages", async () => {
     const { op, workspaceId } = await setup();
     const before = await getWallet(op.client, workspaceId);
-    const after = await topUpCredits(op.client, workspaceId, 2000);
+    const after = await topUpCredits(adminClient(), workspaceId, 2000);
     expect(after.topup_credits_balance).toBe(2000);
     expect(after.monthly_credits_remaining).toBe(before.monthly_credits_remaining);
 
@@ -104,7 +102,24 @@ describe("credit wallet", () => {
     const topup = ledger.find((l) => l.action_type === "credit_topup")!;
     expect(topup.credits_delta).toBe(2000);
 
-    await expect(topUpCredits(op.client, workspaceId, 7 as never)).rejects.toThrow();
+    await expect(topUpCredits(adminClient(), workspaceId, 7 as never)).rejects.toThrow();
+  });
+
+  it("blocks authenticated operators from self-topping up or passing non-zero allowance to ensure_workspace", async () => {
+    const op = await createOperator();
+    const { data: wsId, error } = await op.client.rpc("ensure_workspace", {
+      p_default_shop_name: "Exploit Attempt",
+      p_monthly_allowance: 999999,
+    });
+    expect(error).toBeNull();
+    const workspaceId = wsId as string;
+
+    const initial = await getWallet(op.client, workspaceId);
+    expect(totalAvailableCredits(initial)).toBe(0);
+
+    await expect(topUpCredits(op.client, workspaceId, 10000)).rejects.toThrow();
+    const after = await getWallet(op.client, workspaceId);
+    expect(totalAvailableCredits(after)).toBe(0);
   });
 
   it("does not let an operator deduct from or top up another workspace", async () => {
@@ -113,14 +128,14 @@ describe("credit wallet", () => {
     await expect(
       deductCredits(b.op.client, a.workspaceId, { amount: 1, actionType: "scene_generation" }),
     ).rejects.toThrow(/not found/i);
-    await expect(topUpCredits(b.op.client, a.workspaceId, 500)).rejects.toThrow(/not found/i);
+    await expect(topUpCredits(b.op.client, a.workspaceId, 500)).rejects.toThrow(/permission denied/i);
     const w = await getWallet(a.op.client, a.workspaceId);
     expect(w.topup_credits_balance).toBe(0);
   });
 
   it("keeps the ledger immutable", async () => {
     const { op, workspaceId } = await setup();
-    await topUpCredits(op.client, workspaceId, 500);
+    await topUpCredits(adminClient(), workspaceId, 500);
     const [entry] = await listLedger(op.client, workspaceId);
 
     const viaOperator = await op.client.from("credit_ledger").update({ credits_delta: 1 }).eq("id", entry.id);

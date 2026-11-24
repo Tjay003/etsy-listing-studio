@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { ACTIVE_SHOP_COOKIE, requireAppSession } from "@/lib/app-session";
+import { isBillingEnabled } from "@/lib/feature-flags";
 import { TOPUP_PACKAGES, topUpCredits, type TopUpPackage } from "@/services/credit-wallet-service";
 import { createShopProfile, updateShopProfile } from "@/services/shop-profile-service";
 import { setCopywritingMode } from "@/services/workspace-service";
@@ -21,6 +22,9 @@ export async function setActiveShop(shopId: string) {
 }
 
 export async function topUpAction(formData: FormData) {
+  if (!isBillingEnabled()) {
+    throw new Error("Self-serve top-up is disabled");
+  }
   const { db, workspace } = await requireAppSession();
   const credits = Number(formData.get("credits")) as TopUpPackage;
   if (!TOPUP_PACKAGES.includes(credits)) return;

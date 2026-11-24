@@ -5,6 +5,8 @@ const LABELS: Record<LedgerEntry["action_type"], string> = {
   vision_copywriting: "Vision copywriting",
   credit_topup: "Credit top-up",
   monthly_reset: "Monthly reset",
+  admin_adjustment: "Admin credit grant",
+  credit_refund: "Credit refund",
 };
 
 export function actionLabel(entry: Pick<LedgerEntry, "action_type">) {

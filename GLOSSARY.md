@@ -10,6 +10,10 @@ A multi-tenant full-stack product listing workbench that transforms supplier pro
 An authenticated user who imports supplier products, generates copy and product scenes, and manages listings within a Workspace.
 _Avoid_: Customer, buyer, client, end-user
 
+**Platform Admin**:
+A privileged system administrator who oversees all Workspaces, monitors aggregate cloud API spend, and issues Credit Grants or adjustments.
+_Avoid_: Superuser, owner, moderator, staff
+
 **Workspace**:
 An isolated tenant environment belonging to an Operator (or team), holding their Shop Profiles, Source Products, Scene Variants, and Listing Drafts.
 _Avoid_: Environment, folder, account, directory
@@ -19,8 +23,12 @@ A configuration within a Workspace representing a specific Etsy storefront, incl
 _Avoid_: Store, tenant, channel
 
 **Credit Wallet**:
-The per-Workspace balance tracking monthly included credits, purchased top-up credits, and an immutable usage ledger of every AI generation action.
-_Avoid_: Token bucket, billing account, quota
+The per-Workspace balance of usage-based credits consumed by cloud AI actions, backed by an immutable ledger of every grant, adjustment, and generation charge.
+_Avoid_: Token bucket, billing account, quota, trial counter
+
+**Credit Grant**:
+A manual, non-expiring credit addition or adjustment issued by a Platform Admin to a Workspace's Credit Wallet with a recorded reason.
+_Avoid_: Top-up, voucher, bonus, allowance
 
 ### Product & Copywriting Pipeline
 

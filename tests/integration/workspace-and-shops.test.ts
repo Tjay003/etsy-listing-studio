@@ -22,10 +22,10 @@ describe("workspace provisioning", () => {
     expect(ctx.shopProfiles[0].next_item_number).toBe(1);
 
     const wallet = await getWallet(op.client, ctx.workspace.id);
-    expect(wallet.monthly_credits_limit).toBeGreaterThan(0);
-    expect(wallet.monthly_credits_remaining).toBe(wallet.monthly_credits_limit);
+    expect(wallet.monthly_credits_limit).toBe(0);
+    expect(wallet.monthly_credits_remaining).toBe(0);
     expect(wallet.topup_credits_balance).toBe(0);
-    expect(totalAvailableCredits(wallet)).toBe(wallet.monthly_credits_limit);
+    expect(totalAvailableCredits(wallet)).toBe(0);
   });
 });
 

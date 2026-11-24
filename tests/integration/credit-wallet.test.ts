@@ -2,9 +2,11 @@ import { describe, expect, it } from "vitest";
 import { createOperator } from "../helpers/operators";
 import { ensureWorkspace } from "@/services/workspace-service";
 import {
+  adminAdjustCredits,
   deductCredits,
   getWallet,
   listLedger,
+  settleUsageCredits,
   topUpCredits,
   totalAvailableCredits,
   InsufficientCreditsError,
@@ -43,7 +45,14 @@ describe("credit wallet", () => {
   });
 
   it("only draws monthly credits when they suffice", async () => {
-    const { op, workspaceId } = await setup();
+    const op = await createOperator();
+    const { data: wsId, error } = await op.client.rpc("ensure_workspace", {
+      p_default_shop_name: "My Shop",
+      p_monthly_allowance: 500,
+    });
+    expect(error).toBeNull();
+    const workspaceId = wsId as string;
+
     const start = await getWallet(op.client, workspaceId);
     await topUpCredits(op.client, workspaceId, 500);
     const after = await deductCredits(op.client, workspaceId, { amount: 4, actionType: "scene_generation" });
@@ -69,6 +78,7 @@ describe("credit wallet", () => {
 
   it("is atomic under concurrent deductions (never overspends)", async () => {
     const { op, workspaceId } = await setup();
+    await topUpCredits(op.client, workspaceId, 500);
     const start = await getWallet(op.client, workspaceId);
     const total = totalAvailableCredits(start);
     const each = Math.ceil(total / 3) + 1; // only two of five can succeed... at most floor(total/each)
@@ -118,5 +128,84 @@ describe("credit wallet", () => {
 
     const viaAdmin = await adminClient().from("credit_ledger").delete().eq("id", entry.id);
     expect(viaAdmin.error?.message).toMatch(/immutable/);
+  });
+
+  it("provisions new workspaces with 0 credits by default", async () => {
+    const { op, workspaceId } = await setup();
+    const w = await getWallet(op.client, workspaceId);
+    expect(w.monthly_credits_limit).toBe(0);
+    expect(w.monthly_credits_remaining).toBe(0);
+    expect(w.topup_credits_balance).toBe(0);
+  });
+
+  it("settles usage credits atomically and clamps at 0 while logging full USD cost", async () => {
+    const { op, workspaceId } = await setup();
+    await adminAdjustCredits(adminClient(), workspaceId, {
+      creditsDelta: 5,
+      reason: "Starter trial grant",
+      adminEmail: "admin@studio.local",
+    });
+
+    const settled = await settleUsageCredits(op.client, workspaceId, {
+      amount: 12,
+      actionType: "vision_copywriting",
+      provider: "gemini-2.5-flash",
+      estimatedUsdCost: 0.012,
+      metadata: { prompt_tokens: 1500, output_tokens: 400 },
+    });
+
+    expect(settled.monthly_credits_remaining).toBe(0);
+    expect(settled.topup_credits_balance).toBe(0);
+    expect(settled.actual_deducted).toBe(5);
+    expect(settled.clamped).toBe(true);
+
+    const ledger = await listLedger(op.client, workspaceId);
+    const usageRow = ledger.find((l) => l.action_type === "vision_copywriting")!;
+    expect(usageRow.credits_delta).toBe(-5);
+    expect(Number(usageRow.estimated_usd_cost)).toBeCloseTo(0.012);
+    expect(usageRow.metadata).toMatchObject({
+      requested_credits: 12,
+      actual_deducted: 5,
+      clamped: true,
+    });
+  });
+
+  it("allows service_role adminAdjustCredits with required reason and blocks authenticated operators", async () => {
+    const { op, workspaceId } = await setup();
+
+    // Non-service_role cannot call admin_adjust_credits
+    await expect(
+      adminAdjustCredits(op.client, workspaceId, {
+        creditsDelta: 1000,
+        reason: "Self-grant attempt",
+        adminEmail: "op@studio.local",
+      }),
+    ).rejects.toThrow();
+
+    // Empty reason is rejected
+    await expect(
+      adminAdjustCredits(adminClient(), workspaceId, {
+        creditsDelta: 1000,
+        reason: "   ",
+        adminEmail: "admin@studio.local",
+      }),
+    ).rejects.toThrow(/reason/i);
+
+    // Valid grant + partial deduction clamped to 0
+    const granted = await adminAdjustCredits(adminClient(), workspaceId, {
+      creditsDelta: 1000,
+      reason: "Beta tester $1 grant",
+      adminEmail: "admin@studio.local",
+    });
+    expect(granted.topup_credits_balance).toBe(1000);
+    expect(granted.applied_delta).toBe(1000);
+
+    const deducted = await adminAdjustCredits(adminClient(), workspaceId, {
+      creditsDelta: -1500,
+      reason: "Revoke remaining credits",
+      adminEmail: "admin@studio.local",
+    });
+    expect(deducted.topup_credits_balance).toBe(0);
+    expect(deducted.applied_delta).toBe(-1000);
   });
 });

@@ -14,12 +14,20 @@ export interface CreditWallet {
   updated_at: string;
 }
 
+export type LedgerActionType =
+  | "scene_generation"
+  | "vision_copywriting"
+  | "credit_topup"
+  | "monthly_reset"
+  | "admin_adjustment"
+  | "credit_refund";
+
 export interface LedgerEntry {
   id: string;
   workspace_id: string;
   operator_id: string | null;
   product_id: string | null;
-  action_type: "scene_generation" | "vision_copywriting" | "credit_topup" | "monthly_reset";
+  action_type: LedgerActionType;
   provider: string | null;
   credits_delta: number;
   estimated_usd_cost: number | string;
@@ -32,12 +40,29 @@ export interface Balances {
   topup_credits_balance: number;
 }
 
+export interface SettleResult extends Balances {
+  actual_deducted: number;
+  clamped: boolean;
+}
+
+export interface AdminAdjustResult extends Balances {
+  applied_delta: number;
+  ledger_id: string;
+}
+
 export interface DeductInput {
   amount: number;
   actionType: "scene_generation" | "vision_copywriting";
   provider?: string;
   productId?: string;
   estimatedUsdCost?: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface AdminAdjustInput {
+  creditsDelta: number;
+  reason: string;
+  adminEmail: string;
   metadata?: Record<string, unknown>;
 }
 
@@ -99,4 +124,48 @@ export async function topUpCredits(db: Db, workspaceId: string, credits: TopUpPa
   const { data, error } = await db.rpc("topup_credits", { p_workspace_id: workspaceId, p_credits: credits });
   if (error) throw mapRpcError(error);
   return toBalances(data);
+}
+
+/** Post-call atomic settlement: deducts monthly first then top-up, clamping at 0 while logging full USD cost. */
+export async function settleUsageCredits(db: Db, workspaceId: string, input: DeductInput): Promise<SettleResult> {
+  const { data, error } = await db.rpc("settle_usage_credits", {
+    p_workspace_id: workspaceId,
+    p_credits: input.amount,
+    p_action_type: input.actionType,
+    p_provider: input.provider ?? null,
+    p_product_id: input.productId ?? null,
+    p_estimated_usd_cost: input.estimatedUsdCost ?? 0,
+    p_metadata: input.metadata ?? {},
+  });
+  if (error) throw mapRpcError(error);
+  const row = (Array.isArray(data) ? data[0] : data) as SettleResult;
+  return {
+    monthly_credits_remaining: row.monthly_credits_remaining,
+    topup_credits_balance: row.topup_credits_balance,
+    actual_deducted: row.actual_deducted,
+    clamped: Boolean(row.clamped),
+  };
+}
+
+/** Platform Admin grant or adjustment (requires service_role DB client and non-empty reason). */
+export async function adminAdjustCredits(
+  serviceDb: Db,
+  workspaceId: string,
+  input: AdminAdjustInput
+): Promise<AdminAdjustResult> {
+  const { data, error } = await serviceDb.rpc("admin_adjust_credits", {
+    p_workspace_id: workspaceId,
+    p_credits_delta: input.creditsDelta,
+    p_reason: input.reason,
+    p_admin_email: input.adminEmail,
+    p_metadata: input.metadata ?? {},
+  });
+  if (error) throw mapRpcError(error);
+  const row = (Array.isArray(data) ? data[0] : data) as AdminAdjustResult;
+  return {
+    monthly_credits_remaining: row.monthly_credits_remaining,
+    topup_credits_balance: row.topup_credits_balance,
+    applied_delta: row.applied_delta,
+    ledger_id: row.ledger_id,
+  };
 }

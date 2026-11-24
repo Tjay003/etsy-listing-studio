@@ -4,6 +4,8 @@ import { actionLabel, creditsSpent, formatDelta } from "@/lib/ledger-format";
 describe("ledger formatting", () => {
   it("labels actions and signs deltas", () => {
     expect(actionLabel({ action_type: "credit_topup" })).toBe("Credit top-up");
+    expect(actionLabel({ action_type: "admin_adjustment" })).toBe("Admin credit grant");
+    expect(actionLabel({ action_type: "credit_refund" })).toBe("Credit refund");
     expect(formatDelta(2000)).toBe("+2,000");
     expect(formatDelta(-16)).toBe("−16");
   });

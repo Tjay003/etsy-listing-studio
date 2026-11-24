@@ -15,7 +15,10 @@ import {
   ArrowRight,
   RotateCcw,
   Trash2,
+  Puzzle,
 } from "lucide-react";
+import { useExtensionStatus } from "@/hooks/use-extension-status";
+import ExtensionSetupModal from "../_components/extension-setup-modal";
 import {
   STUDIO_QUEUE_MESSAGE_TYPES,
   buildHarvestBulkMessage,
@@ -55,6 +58,9 @@ export function HarvestClientView({
   const validCount = validAliLinks.length;
 
   // Live queue hydrated from the Chrome extension via studio-bridge.js
+  const { isConnected: extensionConnected, version: extensionVersion } =
+    useExtensionStatus();
+  const [setupModalOpen, setSetupModalOpen] = useState(false);
   const [queueItems, setQueueItems] = useState<QueueItemView[]>([]);
   const [extensionError, setExtensionError] = useState<string | null>(null);
 
@@ -169,6 +175,10 @@ export function HarvestClientView({
 
   function handleStartHarvest() {
     if (validCount === 0) return;
+    if (!extensionConnected) {
+      setSetupModalOpen(true);
+      return;
+    }
 
     setExtensionError(null);
     window.postMessage(buildHarvestBulkMessage(validAliLinks, queueCopy), "*");
@@ -216,6 +226,25 @@ export function HarvestClientView({
               </span>
             </div>
           </div>
+
+          {!extensionConnected && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border-2 border-line bg-bg-2 p-3 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-[#D97706]" />
+                <span className="font-semibold text-ink">
+                  Browser extension not detected. Install it to run Bulk Harvest.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSetupModalOpen(true)}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-control border-2 border-line bg-card px-2.5 font-display text-xs font-bold text-ink shadow-hard-xs hover:bg-bg cursor-pointer"
+              >
+                <Puzzle size={13} />
+                <span>Set up Extension</span>
+              </button>
+            </div>
+          )}
 
           <textarea
             value={pasteText}
@@ -579,6 +608,13 @@ export function HarvestClientView({
           </div>
         </form>
       </section>
+
+      <ExtensionSetupModal
+        open={setupModalOpen}
+        onClose={() => setSetupModalOpen(false)}
+        isConnected={extensionConnected}
+        version={extensionVersion}
+      />
     </div>
   );
 }

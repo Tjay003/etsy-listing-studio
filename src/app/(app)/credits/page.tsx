@@ -4,6 +4,7 @@ import { requireAppSession } from "@/lib/app-session";
 import { isBillingEnabled } from "@/lib/feature-flags";
 import { actionLabel, creditsSpent, formatDelta } from "@/lib/ledger-format";
 import { listLedger, totalAvailableCredits } from "@/services/credit-wallet-service";
+import { getDiscordConfig } from "@/services/discord-service";
 import { topUpAction } from "../actions";
 
 const PACKS = [
@@ -13,9 +14,9 @@ const PACKS = [
 ];
 
 const COSTS = [
-  ["Scene variant (each)", "4 cr"],
-  ["Vision copy, cloud API", "1 cr"],
-  ["Vision copy, CLI queue", "0 cr"],
+  ["Cloud AI copywriting", "Usage-based"],
+  ["Cloud AI scene variant", "Usage-based"],
+  ["Local CLI worker", "0 cr"],
   ["Metadata Cleaner", "0 cr"],
 ];
 
@@ -23,40 +24,11 @@ const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", 
 
 export default async function CreditsPage() {
   const { db, user, workspace, wallet } = await requireAppSession();
-
-  if (!isBillingEnabled()) {
-    return (
-      <div className="mx-auto max-w-[800px] space-y-6">
-        <div className="card p-6 space-y-4" data-testid="billing-disabled-state">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-[28px] leading-tight">Billing Disabled (Free Mode)</h1>
-            <span className="chip border bg-ok-bg text-ok-fg font-mono text-xs font-bold">
-              FREE MODE ACTIVE
-            </span>
-          </div>
-          <p className="text-sm text-muted">
-            Credit billing and top-up paywalls are currently turned off (<code>BILLING_ENABLED=false</code>). Copywriting and scene generation run without credit balance checks or deductions.
-          </p>
-          <p className="text-xs text-muted">
-            To restore the Credit Wallet, usage ledger, and top-up packages, set <code>BILLING_ENABLED=true</code> in your environment.
-          </p>
-          <div className="flex flex-wrap gap-3 pt-2">
-            <Link href="/catalog" className="btn-primary inline-flex items-center gap-2">
-              Go to Catalog &amp; Ingest <ArrowRight size={14} />
-            </Link>
-            <Link href="/studio" className="btn-secondary inline-flex items-center gap-2">
-              Open Studio
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const billingEnabled = isBillingEnabled();
+  const { inviteUrl: discordInviteUrl } = getDiscordConfig();
 
   const ledger = await listLedger(db, workspace.id, 100);
   const total = totalAvailableCredits(wallet);
-  const used = Math.max(wallet.monthly_credits_limit - wallet.monthly_credits_remaining, 0);
-  const pct = wallet.monthly_credits_limit ? Math.min(100, Math.round((used / wallet.monthly_credits_limit) * 100)) : 0;
   const spent = creditsSpent(ledger);
 
   return (
@@ -64,42 +36,25 @@ export default async function CreditsPage() {
       <div>
         <h1 className="text-[32px] leading-tight">Credit Wallet</h1>
         <p className="mt-1 text-muted">
-          <span data-testid="wallet-total">{total.toLocaleString("en-US")}</span> credits available. Monthly credits are spent first, then top-ups.
+          <span data-testid="wallet-total">{total.toLocaleString("en-US")}</span> credits remaining. Cloud AI tasks deduct credits based on usage; Local CLI worker runs at 0 credits.
         </p>
       </div>
 
-      <section className="grid gap-4 md:grid-cols-3" aria-label="Wallet summary">
+      <section className="grid gap-4 md:grid-cols-2" aria-label="Wallet summary">
         <div className="card p-5">
-          <p className="text-sm font-semibold text-muted">Monthly allowance left</p>
-          <p className="mt-2 font-display text-[40px] font-bold leading-none">
-            <span data-testid="monthly-remaining">{wallet.monthly_credits_remaining.toLocaleString("en-US")}</span>
-            <span className="ml-2 font-mono text-sm font-semibold text-muted">/ {wallet.monthly_credits_limit.toLocaleString("en-US")}</span>
-          </p>
-          <div
-            role="progressbar"
-            aria-label="Monthly allowance used"
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="mt-4 h-4 overflow-hidden rounded-full border bg-bg-2"
-          >
-            <div className="h-full border-r bg-accent" style={{ width: `${pct}%` }} />
-          </div>
-          <p className="mt-3 text-sm text-muted">{used.toLocaleString("en-US")} used this cycle</p>
-        </div>
-
-        <div className="card p-5">
-          <p className="text-sm font-semibold text-muted">Top-up balance</p>
+          <p className="text-sm font-semibold text-muted">Credits remaining</p>
           <p className="mt-2 font-display text-[40px] font-bold leading-none" data-testid="topup-balance">
-            {wallet.topup_credits_balance.toLocaleString("en-US")}
+            {total.toLocaleString("en-US")}
           </p>
-          <span className="chip mt-4 border bg-ok-bg text-ok-fg">NEVER EXPIRES</span>
+          <span className="chip mt-4 border bg-ok-bg text-ok-fg">
+            {total > 0 ? "CLOUD AI READY" : "0 CREDITS — GRANT OR LOCAL CLI"}
+          </span>
         </div>
 
         <div className="card p-5">
           <p className="text-sm font-semibold text-muted">Credits spent (recent)</p>
           <p className="mt-2 font-display text-[40px] font-bold leading-none">{spent.toLocaleString("en-US")}</p>
-          <p className="mt-4 text-sm text-muted">CLI-queue copywriting runs at 0 credits.</p>
+          <p className="mt-4 text-sm text-muted">Local CLI-queue copywriting runs at 0 credits.</p>
         </div>
       </section>
 
@@ -158,28 +113,58 @@ export default async function CreditsPage() {
         </section>
 
         <aside id="add-credits" className="space-y-3" aria-label="Add more credits">
-          <h2 className="text-lg">Add more credits</h2>
-          {PACKS.map((p) => (
-            <form key={p.credits} action={topUpAction}>
-              <input type="hidden" name="credits" value={p.credits} />
-              <button
-                type="submit"
-                className={`card flex w-full items-center justify-between gap-3 p-4 text-left transition-transform active:translate-x-[2px] active:translate-y-[2px] ${p.featured ? "bg-accent text-accent-on" : ""}`}
-              >
-                <span>
-                  <span className="font-display text-2xl font-bold">+{p.credits.toLocaleString("en-US")}</span>
-                  {p.featured && <span className="chip ml-2 border bg-ink text-bg">MOST PICKED</span>}
-                  <span className="block text-sm">about {p.products} products with 4 scenes each</span>
-                </span>
-                <span className="text-right font-mono text-sm font-semibold">
-                  [PRICE]
-                  <span className="mt-1 flex items-center justify-end gap-1 font-sans font-bold">Buy <ArrowRight size={14} /></span>
-                </span>
-              </button>
-            </form>
-          ))}
+          {billingEnabled ? (
+            <>
+              <h2 className="text-lg">Add more credits</h2>
+              {PACKS.map((p) => (
+                <form key={p.credits} action={topUpAction}>
+                  <input type="hidden" name="credits" value={p.credits} />
+                  <button
+                    type="submit"
+                    className={`card flex w-full items-center justify-between gap-3 p-4 text-left transition-transform active:translate-x-[2px] active:translate-y-[2px] ${p.featured ? "bg-accent text-accent-on" : ""}`}
+                  >
+                    <span>
+                      <span className="font-display text-2xl font-bold">+{p.credits.toLocaleString("en-US")}</span>
+                      {p.featured && <span className="chip ml-2 border bg-ink text-bg">MOST PICKED</span>}
+                      <span className="block text-sm">about {p.products} products with 4 scenes each</span>
+                    </span>
+                    <span className="text-right font-mono text-sm font-semibold">
+                      [PRICE]
+                      <span className="mt-1 flex items-center justify-end gap-1 font-sans font-bold">Buy <ArrowRight size={14} /></span>
+                    </span>
+                  </button>
+                </form>
+              ))}
+            </>
+          ) : (
+            <div className="card p-4 space-y-3" data-testid="request-credits-card">
+              <h2 className="text-lg">Need more credits?</h2>
+              <p className="text-sm text-muted">
+                Cloud AI credits are granted manually by an admin. You can also connect your{" "}
+                <strong>Local Subscription Worker</strong> in Settings to run unlimited copywriting at 0 credits.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {discordInviteUrl && (
+                  <a
+                    href={discordInviteUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-primary text-xs inline-flex items-center gap-1.5"
+                  >
+                    Request Credits on Discord <ArrowRight size={13} />
+                  </a>
+                )}
+                <Link
+                  href="/settings#worker-tutorial"
+                  className="btn-secondary text-xs inline-flex items-center gap-1.5"
+                >
+                  Use Local CLI Worker ($0)
+                </Link>
+              </div>
+            </div>
+          )}
           <div className="rounded-card border border-dashed p-4">
-            <h3 className="mb-2 text-sm">What costs credits</h3>
+            <h3 className="mb-2 text-sm">What uses credits</h3>
             <dl className="space-y-1 text-sm">
               {COSTS.map(([k, v]) => (
                 <div key={k} className="flex justify-between">

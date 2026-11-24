@@ -422,6 +422,11 @@ export function SceneStudioPane({
 
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 402) {
+          throw new Error(
+            "0 credits remaining in your Credit Wallet. Request a Credit Grant in Settings or use the Free I2I Prompt Pack ($0)."
+          );
+        }
         throw new Error(data.error || "Scene generation failed");
       }
 

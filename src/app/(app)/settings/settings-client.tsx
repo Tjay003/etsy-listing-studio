@@ -30,6 +30,8 @@ interface SettingsClientProps {
   profile: UserProfile | null;
   initialTokens: WorkerTokenRecord[];
   discordInviteUrl: string | null;
+  creditBalance: number;
+  billingEnabled: boolean;
 }
 
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
@@ -50,6 +52,8 @@ export default function SettingsClient({
   profile,
   initialTokens,
   discordInviteUrl,
+  creditBalance,
+  billingEnabled,
 }: SettingsClientProps) {
   const [mode, setMode] = useState<Workspace["copywriting_mode"]>(
     workspace.copywriting_mode
@@ -75,10 +79,6 @@ export default function SettingsClient({
     caption: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const used = workspace.trial_listings_used ?? 0;
-  const limit = workspace.trial_listings_limit ?? 10;
-  const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
 
   const origin =
     typeof window !== "undefined" ? window.location.origin : "https://your-app.vercel.app";
@@ -263,35 +263,65 @@ export default function SettingsClient({
         </div>
       </section>
 
-      {/* 2. Cloud Trial Meter */}
+      {/* 2. Cloud Credit Balance */}
       <section className="rounded-card border-2 border-line bg-card p-6 shadow-hard-md space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Sparkles size={20} />
-            <h2 className="text-xl font-bold">Cloud Trial Meter</h2>
+            <h2 className="text-xl font-bold">Cloud Credit Balance</h2>
           </div>
-          <span className="chip border bg-bg-2 text-ink" data-testid="trial-meter-count">
-            {used} / {limit} LISTINGS USED
+          <span
+            className={`chip border font-mono font-bold ${
+              creditBalance > 0
+                ? "bg-ok-bg text-ok-fg"
+                : "bg-bg-2 text-ink"
+            }`}
+            data-testid="credit-balance-count"
+          >
+            {creditBalance.toLocaleString("en-US")} CREDITS REMAINING
           </span>
         </div>
 
-        <div
-          role="progressbar"
-          aria-label="Cloud trial listings used"
-          aria-valuenow={pct}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          className="h-4 overflow-hidden rounded-full border-2 border-line bg-bg-2"
-        >
-          <div
-            className="h-full border-r-2 border-line bg-accent transition-all"
-            style={{ width: `${pct}%` }}
-          />
-        </div>
-
         <p className="text-sm text-muted">
-          Every workspace includes <strong>{limit} free Google AI Pro cloud listings</strong>. Once your cloud trial is exhausted, switch to <strong>Local Subscription Worker</strong> below to run unlimited listings using your own Claude or Antigravity CLI subscription.
+          Cloud AI actions deduct usage-based credits proportional to each task. Your{" "}
+          <strong>Local Subscription Worker</strong> runs unlimited listings at{" "}
+          <strong>0 credits</strong> using your own Claude or Antigravity CLI subscription.
         </p>
+
+        {creditBalance <= 0 && (
+          <div
+            className="rounded-control border-2 border-line bg-bg-2 p-4 flex flex-wrap items-center justify-between gap-3"
+            data-testid="zero-credit-guidance"
+          >
+            <div className="space-y-1">
+              <p className="text-sm font-bold text-ink">
+                0 credits remaining for Cloud AI
+              </p>
+              <p className="text-xs text-muted">
+                {billingEnabled
+                  ? "Top up your Credit Wallet or switch to Local Subscription Worker below."
+                  : "Request a Credit Grant from an admin to unlock Cloud AI, or connect your free Local Subscription Worker below."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {!billingEnabled && discordInviteUrl && (
+                <a
+                  href={discordInviteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary text-xs"
+                >
+                  Request Credits on Discord
+                </a>
+              )}
+              {billingEnabled && (
+                <a href="/credits#add-credits" className="btn-primary text-xs">
+                  Add Credits
+                </a>
+              )}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* 3. AI Execution Mode Switcher */}
@@ -322,9 +352,9 @@ export default function SettingsClient({
                 : "bg-card text-ink hover:bg-bg-2"
             }`}
           >
-            <span className="font-bold">Cloud Trial</span>
+            <span className="font-bold">Cloud AI (Credits)</span>
             <span className={`text-xs ${mode === "direct_api" ? "text-accent-on/90" : "text-muted"}`}>
-              Runs instantly in the cloud using your {limit} free Google AI Pro listings.
+              Runs instantly in the cloud using your workspace Credit Wallet.
             </span>
           </button>
 

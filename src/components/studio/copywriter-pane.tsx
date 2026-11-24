@@ -235,10 +235,13 @@ export function CopywriterPane({
   // Helper: handle enqueue/tweak error responses uniformly
   const handleJobEnqueueError = async (res: Response, fallbackMsg: string) => {
     const err = await res.json().catch(() => ({}));
-    if (res.status === 402 || err.code === "TRIAL_QUOTA_EXCEEDED") {
+    if (
+      res.status === 402 ||
+      err.code === "INSUFFICIENT_CREDITS" ||
+      err.code === "TRIAL_QUOTA_EXCEEDED"
+    ) {
       setTrialExceededBanner(
-        err.error ||
-          "Free 10-listing cloud trial reached. Connect your local Claude or Antigravity worker in Settings to continue at $0."
+        "0 credits remaining in your Credit Wallet. Request a Credit Grant or connect your Local Subscription Worker in Settings to continue at $0."
       );
       return;
     }

@@ -92,13 +92,18 @@ describe("SceneGenerationService (Seam 2)", () => {
     return { op, workspaceId, shop, product: ingestRes.product };
   }
 
-  it("deducts 4 credits per scene, generates, scrubs metadata, and persists to scene_variants", async () => {
-    process.env.BILLING_ENABLED = "true";
+  it("deducts usage-based credits per scene, generates, scrubs metadata, and persists to scene_variants", async () => {
     const { op, workspaceId, product } = await createFixture();
+    await adminClient().rpc("admin_adjust_credits", {
+      p_workspace_id: workspaceId,
+      p_credits_delta: 200,
+      p_reason: "Scene test grant",
+      p_admin_email: "admin@studio.local",
+    });
 
     const startWallet = await getWallet(op.client, workspaceId);
 
-    // Request generation of 2 scenes (4 * 2 = 8 credits)
+    // Request generation of 2 scenes (2 * $0.041 = $0.082 -> 82 credits)
     const variants = await generateScenesForProduct(op.client, {
       workspaceId,
       productId: product.id,
@@ -116,10 +121,10 @@ describe("SceneGenerationService (Seam 2)", () => {
     expect(variants[0].preset_key).toBe("marble_wood_hero");
     expect(variants[0].approved).toBe(false);
 
-    // Verify credits deducted: 8 credits
+    // Verify usage-based credits deducted: 82 credits
     const endWallet = await getWallet(op.client, workspaceId);
-    expect(endWallet.monthly_credits_remaining).toBe(
-      startWallet.monthly_credits_remaining - 8
+    expect(endWallet.topup_credits_balance).toBe(
+      startWallet.topup_credits_balance - 82
     );
 
     // Verify scrub audit and clean buffer stored in R2
@@ -135,18 +140,10 @@ describe("SceneGenerationService (Seam 2)", () => {
     expect(inspection.hasXmp).toBe(false);
   });
 
-  it("blocks generation and throws InsufficientCreditsError when wallet balance is lower than cost", async () => {
-    process.env.BILLING_ENABLED = "true";
+  it("blocks generation and throws InsufficientCreditsError when wallet has 0 credits even if BILLING_ENABLED is false", async () => {
+    delete process.env.BILLING_ENABLED;
     const { op, workspaceId, product } = await createFixture();
 
-    const admin = adminClient();
-    // Set balance to 3 credits directly
-    await admin
-      .from("credit_wallets")
-      .update({ monthly_credits_remaining: 3, topup_credits_balance: 0 })
-      .eq("workspace_id", workspaceId);
-
-    // Request 1 scene (requires 4 credits)
     await expect(
       generateScenesForProduct(op.client, {
         workspaceId,
@@ -156,29 +153,6 @@ describe("SceneGenerationService (Seam 2)", () => {
       })
     ).rejects.toBeInstanceOf(InsufficientCreditsError);
 
-    // Verify wallet still has 3 credits (not deducted)
-    const walletAfter = await getWallet(op.client, workspaceId);
-    expect(walletAfter.monthly_credits_remaining).toBe(3);
-  });
-
-  it("bypasses credit deduction and InsufficientCreditsError when BILLING_ENABLED is false", async () => {
-    delete process.env.BILLING_ENABLED;
-    const { op, workspaceId, product } = await createFixture();
-
-    const admin = adminClient();
-    await admin
-      .from("credit_wallets")
-      .update({ monthly_credits_remaining: 0, topup_credits_balance: 0 })
-      .eq("workspace_id", workspaceId);
-
-    const variants = await generateScenesForProduct(op.client, {
-      workspaceId,
-      productId: product.id,
-      provider: "openai-gpt-image",
-      count: 2,
-    });
-
-    expect(variants).toHaveLength(2);
     const walletAfter = await getWallet(op.client, workspaceId);
     expect(walletAfter.monthly_credits_remaining).toBe(0);
     expect(walletAfter.topup_credits_balance).toBe(0);
@@ -186,6 +160,12 @@ describe("SceneGenerationService (Seam 2)", () => {
 
   it("toggling variant approval updates variant and source_products.edited_photos_ready", async () => {
     const { op, workspaceId, product } = await createFixture();
+    await adminClient().rpc("admin_adjust_credits", {
+      p_workspace_id: workspaceId,
+      p_credits_delta: 100,
+      p_reason: "Approval test grant",
+      p_admin_email: "admin@studio.local",
+    });
 
     const [variant] = await generateScenesForProduct(op.client, {
       workspaceId,

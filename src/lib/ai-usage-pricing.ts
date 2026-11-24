@@ -1,0 +1,71 @@
+export interface TokenRatePerMillion {
+  inputUsdPer1M: number;
+  outputUsdPer1M: number;
+}
+
+export interface TokenUsageInput {
+  promptTokens: number;
+  outputTokens: number;
+  thinkingTokens?: number;
+}
+
+const DEFAULT_GEMINI_COPY_MODEL = "gemini-2.5-flash";
+const DEFAULT_CREDITS_PER_USD = 1000;
+
+/**
+ * USD pricing per 1M tokens for supported cloud copywriting models.
+ * Thinking/reasoning tokens are billed at the output token rate.
+ */
+const MODEL_TOKEN_RATES: Record<string, TokenRatePerMillion> = {
+  "gemini-2.5-flash": { inputUsdPer1M: 0.3, outputUsdPer1M: 2.5 },
+  "gemini-2.5-flash-preview": { inputUsdPer1M: 0.3, outputUsdPer1M: 2.5 },
+  "gemini-3-flash-preview": { inputUsdPer1M: 0.5, outputUsdPer1M: 3.0 },
+  "gemini-3.5-flash-lite": { inputUsdPer1M: 0.3, outputUsdPer1M: 2.5 },
+  "gemini-2.5-pro": { inputUsdPer1M: 1.25, outputUsdPer1M: 10.0 },
+  "gpt-4.1-mini": { inputUsdPer1M: 0.4, outputUsdPer1M: 1.6 },
+  "gpt-4.1": { inputUsdPer1M: 2.0, outputUsdPer1M: 8.0 },
+};
+
+const FALLBACK_FLASH_RATE: TokenRatePerMillion = {
+  inputUsdPer1M: 0.5,
+  outputUsdPer1M: 3.0,
+};
+
+export function getGeminiCopyModel(): string {
+  return process.env.GEMINI_COPY_MODEL?.trim() || DEFAULT_GEMINI_COPY_MODEL;
+}
+
+export function getCreditsPerUsd(): number {
+  const raw = Number(process.env.CREDITS_PER_USD);
+  return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_CREDITS_PER_USD;
+}
+
+export function getModelTokenRates(model: string): TokenRatePerMillion {
+  const normalized = model.trim().toLowerCase();
+  return MODEL_TOKEN_RATES[normalized] ?? FALLBACK_FLASH_RATE;
+}
+
+export function calculateTokenUsdCost(
+  model: string,
+  usage: TokenUsageInput
+): number {
+  const rates = getModelTokenRates(model);
+  const prompt = Math.max(0, usage.promptTokens || 0);
+  const output = Math.max(0, usage.outputTokens || 0);
+  const thinking = Math.max(0, usage.thinkingTokens || 0);
+
+  const inputCost = (prompt / 1_000_000) * rates.inputUsdPer1M;
+  const outputCost = ((output + thinking) / 1_000_000) * rates.outputUsdPer1M;
+  return Number((inputCost + outputCost).toFixed(6));
+}
+
+/**
+ * Converts actual provider USD cost into integer credits.
+ * Always rounds up and enforces a minimum of 1 credit per cloud call.
+ */
+export function usdToCredits(usdCost: number): number {
+  if (!Number.isFinite(usdCost) || usdCost <= 0) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(usdCost * getCreditsPerUsd()));
+}

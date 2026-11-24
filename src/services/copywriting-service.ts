@@ -1,5 +1,5 @@
 import type { Db } from "./errors";
-import { NotFoundError, TrialQuotaExceededError } from "./errors";
+import { InsufficientCreditsError, NotFoundError, TrialQuotaExceededError } from "./errors";
 import {
   type CopywritingResultDraftV1,
   type ImageRole,
@@ -9,8 +9,16 @@ import {
   validateCopywritingDraft,
 } from "@/lib/domain/contracts";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
-import { deductCredits } from "./credit-wallet-service";
-import { isBillingEnabled } from "@/lib/feature-flags";
+import {
+  getWallet,
+  settleUsageCredits,
+  totalAvailableCredits,
+} from "./credit-wallet-service";
+import {
+  calculateTokenUsdCost,
+  getGeminiCopyModel,
+  usdToCredits,
+} from "@/lib/ai-usage-pricing";
 import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
 import { fetchImageBuffer } from "@/lib/image-fetch";
 
@@ -128,6 +136,13 @@ export async function consumeWorkspaceTrialQuota(
   return { allowed: true, used: used + 1, limit };
 }
 
+async function ensurePositiveCreditBalance(db: Db, workspaceId: string): Promise<void> {
+  const wallet = await getWallet(db, workspaceId);
+  if (totalAvailableCredits(wallet) <= 0) {
+    throw new InsufficientCreditsError();
+  }
+}
+
 export async function enqueueCopywritingJob(
   db: Db,
   workspaceId: string,
@@ -160,8 +175,8 @@ export async function enqueueCopywritingJob(
   const targetFields = params.targetFields || [];
   const parentDraftId = params.parentDraftId || null;
 
-  if (workspace.copywriting_mode === "direct_api" && !isBillingEnabled()) {
-    await consumeWorkspaceTrialQuota(db, workspaceId);
+  if (workspace.copywriting_mode === "direct_api") {
+    await ensurePositiveCreditBalance(db, workspaceId);
   }
 
   const { data: job, error: jobErr } = await db
@@ -574,8 +589,8 @@ export async function executeDirectApiJob(
   jobId: string,
   options?: { skipTrialCheck?: boolean }
 ): Promise<{ draft: ListingDraftRecord; job: JobRecord }> {
-  if (!isBillingEnabled() && !options?.skipTrialCheck) {
-    await consumeWorkspaceTrialQuota(db, workspaceId);
+  if (!options?.skipTrialCheck) {
+    await ensurePositiveCreditBalance(db, workspaceId);
   }
 
   // Claim the job first
@@ -594,18 +609,6 @@ export async function executeDirectApiJob(
 
   const context = await getJobContext(db, jobId);
 
-  // Deduct 1 credit from workspace Credit Wallet when billing is enabled
-  if (isBillingEnabled()) {
-    await deductCredits(db, workspaceId, {
-      amount: 1,
-      actionType: "vision_copywriting",
-      productId: context.product.id,
-      provider: "gemini-2.5-flash",
-      estimatedUsdCost: 0.0034,
-      metadata: { job_id: jobId },
-    });
-  }
-
   // Advance progress to synthesis
   await updateJobProgress(
     db,
@@ -615,8 +618,24 @@ export async function executeDirectApiJob(
     "Writing SEO title, tags & story"
   );
 
-  // Generate draft
-  const generatedDraft = await generateCopywritingDraftWithVision(context);
+  // Generate draft (if provider fails, 0 credits are deducted)
+  const { draft: generatedDraft, usage } = await generateCopywritingDraftWithVision(context);
+
+  const creditsUsed = usdToCredits(usage.estimatedUsdCost);
+  await settleUsageCredits(db, workspaceId, {
+    amount: creditsUsed,
+    actionType: "vision_copywriting",
+    productId: context.product.id,
+    provider: usage.model,
+    estimatedUsdCost: usage.estimatedUsdCost,
+    metadata: {
+      job_id: jobId,
+      model: usage.model,
+      prompt_tokens: usage.promptTokens,
+      output_tokens: usage.outputTokens,
+      thinking_tokens: usage.thinkingTokens,
+    },
+  });
 
   // Advance progress to validation
   await updateJobProgress(
@@ -641,17 +660,31 @@ function parseDraftJson(text: string): CopywritingResultDraftV1 {
   return parsed as CopywritingResultDraftV1;
 }
 
+type VisionUsage = {
+  model: string;
+  promptTokens: number;
+  outputTokens: number;
+  thinkingTokens: number;
+  estimatedUsdCost: number;
+};
+
+type VisionGenerationResult = {
+  draft: CopywritingResultDraftV1;
+  usage: VisionUsage;
+};
+
 async function callGeminiVision(
   apiKey: string,
   prompt: string,
   images: VisionImage[]
-): Promise<CopywritingResultDraftV1> {
+): Promise<VisionGenerationResult> {
+  const model = getGeminiCopyModel();
   const parts: any[] = [
     { text: prompt },
     ...images.map((i) => ({ inlineData: { mimeType: i.mimeType, data: i.data } })),
   ];
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -666,14 +699,31 @@ async function callGeminiVision(
   const json = await response.json();
   const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
   if (!text) throw new Error("Empty response.");
-  return parseDraftJson(text);
+  const meta = json.usageMetadata ?? {};
+  const promptTokens = Number(meta.promptTokenCount ?? 0);
+  const outputTokens = Number(meta.candidatesTokenCount ?? 0);
+  const thinkingTokens = Number(meta.thoughtsTokenCount ?? 0);
+  return {
+    draft: parseDraftJson(text),
+    usage: {
+      model,
+      promptTokens,
+      outputTokens,
+      thinkingTokens,
+      estimatedUsdCost: calculateTokenUsdCost(model, {
+        promptTokens,
+        outputTokens,
+        thinkingTokens,
+      }),
+    },
+  };
 }
 
 async function callOpenAiVision(
   apiKey: string,
   prompt: string,
   images: VisionImage[]
-): Promise<CopywritingResultDraftV1> {
+): Promise<VisionGenerationResult> {
   const model = process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini";
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
     method: "POST",
@@ -701,12 +751,27 @@ async function callOpenAiVision(
   const json = await response.json();
   const text = json.choices?.[0]?.message?.content;
   if (!text) throw new Error("Empty response.");
-  return parseDraftJson(text);
+  const usage = json.usage ?? {};
+  const promptTokens = Number(usage.prompt_tokens ?? 0);
+  const outputTokens = Number(usage.completion_tokens ?? 0);
+  return {
+    draft: parseDraftJson(text),
+    usage: {
+      model,
+      promptTokens,
+      outputTokens,
+      thinkingTokens: 0,
+      estimatedUsdCost: calculateTokenUsdCost(model, {
+        promptTokens,
+        outputTokens,
+      }),
+    },
+  };
 }
 
 async function generateCopywritingDraftWithVision(
   context: JobContext
-): Promise<CopywritingResultDraftV1> {
+): Promise<VisionGenerationResult> {
   const productTitle = context.product.title || "Handmade Artisan Product";
   const specs = context.product.specs || {};
   const isTweak = context.job.kind === "copywriting.tweak";
@@ -730,7 +795,9 @@ async function generateCopywritingDraftWithVision(
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   const openaiKey = process.env.OPENAI_API_KEY;
   const isTest = process.env.NODE_ENV === "test";
-  const allowMock = isTest || process.env.ALLOW_MOCK_COPY === "true";
+  const allowMock =
+    (isTest && process.env.VITEST_MOCK_FETCH !== "true") ||
+    process.env.ALLOW_MOCK_COPY === "true";
 
   if (!geminiKey && !openaiKey && !allowMock) {
     throw new Error(
@@ -738,7 +805,7 @@ async function generateCopywritingDraftWithVision(
     );
   }
 
-  if ((geminiKey || openaiKey) && !isTest) {
+  if ((geminiKey || openaiKey) && (!isTest || process.env.VITEST_MOCK_FETCH === "true")) {
     const prompt = buildCopywritingPrompt({
       productTitle,
       specs,
@@ -819,42 +886,58 @@ async function generateCopywritingDraftWithVision(
     "etsy find",
   ];
 
+  const mockModel = getGeminiCopyModel();
+  const mockPromptTokens = 1200;
+  const mockOutputTokens = 450;
+
   return {
-    listing: {
-      title: generatedTitle,
-      description:
-        `Discover this carefully crafted ${productTitle}.\n\n` +
-        `- Made with authentic care and high quality materials.\n` +
-        `- Perfect addition for your daily home aesthetic.\n` +
-        `- Ideal for gifting to someone special.\n\n` +
-        (context.shopProfile?.policy_footer && context.shopProfile?.require_policy_footer
-          ? `\n${context.shopProfile.policy_footer}`
-          : ""),
-      tags: generatedTags,
-      category: "Home & Living > Home Decor",
-      price: null,
+    draft: {
+      listing: {
+        title: generatedTitle,
+        description:
+          `Discover this carefully crafted ${productTitle}.\n\n` +
+          `- Made with authentic care and high quality materials.\n` +
+          `- Perfect addition for your daily home aesthetic.\n` +
+          `- Ideal for gifting to someone special.\n\n` +
+          (context.shopProfile?.policy_footer && context.shopProfile?.require_policy_footer
+            ? `\n${context.shopProfile.policy_footer}`
+            : ""),
+        tags: generatedTags,
+        category: "Home & Living > Home Decor",
+        price: null,
+      },
+      evidence: [
+        {
+          id: "ev-auto-1",
+          field: "product_title",
+          value: productTitle,
+          kind: "supplier_fact",
+          source_path: "source_product",
+          excerpt: `Title: ${productTitle}`,
+        },
+      ],
+      inspected_images: [
+        {
+          relative_path: "contact-sheet",
+          role: "main",
+          purpose: "Multi-angle visual inspection",
+        },
+      ],
+      conflicts: [],
+      omitted_fields: [],
+      warnings: [],
+      notes: "Generated via vision copywriting engine",
     },
-    evidence: [
-      {
-        id: "ev-auto-1",
-        field: "product_title",
-        value: productTitle,
-        kind: "supplier_fact",
-        source_path: "source_product",
-        excerpt: `Title: ${productTitle}`,
-      },
-    ],
-    inspected_images: [
-      {
-        relative_path: "contact-sheet",
-        role: "main",
-        purpose: "Multi-angle visual inspection",
-      },
-    ],
-    conflicts: [],
-    omitted_fields: [],
-    warnings: [],
-    notes: "Generated via vision copywriting engine",
+    usage: {
+      model: mockModel,
+      promptTokens: mockPromptTokens,
+      outputTokens: mockOutputTokens,
+      thinkingTokens: 0,
+      estimatedUsdCost: calculateTokenUsdCost(mockModel, {
+        promptTokens: mockPromptTokens,
+        outputTokens: mockOutputTokens,
+      }),
+    },
   };
 }
 

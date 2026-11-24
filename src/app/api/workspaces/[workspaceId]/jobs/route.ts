@@ -4,7 +4,10 @@ import {
   enqueueCopywritingJob,
   listJobs,
 } from "@/services/copywriting-service";
-import { TrialQuotaExceededError } from "@/services/errors";
+import {
+  InsufficientCreditsError,
+  TrialQuotaExceededError,
+} from "@/services/errors";
 import type { JobStatus } from "@/lib/domain/contracts";
 
 export async function POST(
@@ -32,6 +35,19 @@ export async function POST(
 
     return NextResponse.json({ ok: true, job });
   } catch (err: unknown) {
+    if (
+      err instanceof InsufficientCreditsError ||
+      (err instanceof Error && err.name === "InsufficientCreditsError")
+    ) {
+      return NextResponse.json(
+        {
+          error: "Insufficient credits",
+          code: "INSUFFICIENT_CREDITS",
+          settingsUrl: "/settings",
+        },
+        { status: 402 }
+      );
+    }
     if (
       err instanceof TrialQuotaExceededError ||
       (err instanceof Error && err.name === "TrialQuotaExceededError")

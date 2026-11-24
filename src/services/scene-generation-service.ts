@@ -2,20 +2,21 @@ import crypto from "node:crypto";
 import type { Db } from "./errors";
 import { NotFoundError } from "./errors";
 import {
-  deductCredits,
+  getWallet,
   InsufficientCreditsError,
+  settleUsageCredits,
+  totalAvailableCredits,
 } from "./credit-wallet-service";
 import {
   getImageProvider,
   SCENE_PRESETS,
   PROVIDER_UNIT_COSTS,
-  CREDITS_PER_SCENE,
   type ImageProviderId,
   type GeneratedVariantResult,
 } from "./image-provider-adapter";
 import { getStorageService } from "./storage-service";
 import { fetchImageBuffer } from "@/lib/image-fetch";
-import { isBillingEnabled } from "@/lib/feature-flags";
+import { usdToCredits } from "@/lib/ai-usage-pricing";
 import {
   sanitizeImageBuffer,
   type ScrubAudit,
@@ -147,31 +148,16 @@ export async function generateScenesForProduct(
     prompt = SCENE_PRESETS.marble_wood_hero.prompt;
   }
 
-  // 5. Calculate and atomically deduct credits when billing is enabled
-  if (isBillingEnabled()) {
-    const creditsNeeded = count * CREDITS_PER_SCENE;
-    const unitCost = PROVIDER_UNIT_COSTS[provider] ?? 0.041;
-    const estimatedUsdCost = count * unitCost;
-
-    await deductCredits(db, workspaceId, {
-      amount: creditsNeeded,
-      actionType: "scene_generation",
-      provider,
-      productId,
-      estimatedUsdCost,
-      metadata: {
-        preset_key: params.presetKey ?? null,
-        strict_product_lock: strictLock,
-        count,
-      },
-    });
+  // 5. Pre-flight Credit Wallet gate (always-on for cloud scene generation)
+  const wallet = await getWallet(db, workspaceId);
+  if (totalAvailableCredits(wallet) <= 0) {
+    throw new InsufficientCreditsError();
   }
 
-  // 6. Call provider adapter
+  // 6. Call provider adapter (if this fails, 0 credits are deducted)
   const adapter = getImageProvider(provider);
-  let generatedVariants: GeneratedVariantResult[];
-  try {
-    generatedVariants = await adapter.generateSceneVariants({
+  const generatedVariants: GeneratedVariantResult[] =
+    await adapter.generateSceneVariants({
       provider,
       prompt,
       referenceImage: refBuffer,
@@ -180,10 +166,24 @@ export async function generateScenesForProduct(
       strictProductLock: strictLock,
       count,
     });
-  } catch (err) {
-    // Note: in a production refund workflow we could refund credits here if generation failed.
-    throw err;
-  }
+
+  // 6b. Post-call clamped settlement based on actual generated scenes
+  const unitCost = PROVIDER_UNIT_COSTS[provider] ?? 0.041;
+  const estimatedUsdCost = generatedVariants.length * unitCost;
+  const creditsUsed = usdToCredits(estimatedUsdCost);
+
+  await settleUsageCredits(db, workspaceId, {
+    amount: creditsUsed,
+    actionType: "scene_generation",
+    provider,
+    productId,
+    estimatedUsdCost,
+    metadata: {
+      preset_key: params.presetKey ?? null,
+      strict_product_lock: strictLock,
+      count: generatedVariants.length,
+    },
+  });
 
   // 7. Scrub metadata and upload each variant to Cloudflare R2
   const storage = getStorageService();

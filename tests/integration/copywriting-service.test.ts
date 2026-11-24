@@ -210,11 +210,18 @@ describe("CopywritingService (Seam 1)", () => {
     expect(approved.review_note).toBe("Approved for Etsy export");
   });
 
-  it("handles direct_api mode: executes vision copywriting, deducts credit, and saves completed draft", async () => {
-    process.env.BILLING_ENABLED = "true";
+  it("handles direct_api mode: executes vision copywriting, deducts usage-based credits, and saves completed draft", async () => {
     const op = await createOperator();
     const { workspaceId } = await ensureWorkspace(op.client);
     const [shop] = await listShopProfiles(op.client, workspaceId);
+
+    // Grant credits to zero-start workspace
+    await adminClient().rpc("admin_adjust_credits", {
+      p_workspace_id: workspaceId,
+      p_credits_delta: 100,
+      p_reason: "Integration test grant",
+      p_admin_email: "admin@studio.local",
+    });
 
     // Set workspace to direct_api mode
     await setCopywritingMode(op.client, workspaceId, "direct_api");
@@ -254,24 +261,20 @@ describe("CopywritingService (Seam 1)", () => {
     expect(drafts[0].tags.length).toBeGreaterThanOrEqual(1);
     expect(drafts[0].tags.length).toBeLessThanOrEqual(13);
 
-    // Verify 1 credit deducted from wallet
+    // Verify usage-based credits were deducted from wallet
     const updatedWallet = await getWallet(op.client, workspaceId);
     expect(
-      initialWallet.monthly_credits_remaining - updatedWallet.monthly_credits_remaining
-    ).toBe(1);
+      initialWallet.topup_credits_balance - updatedWallet.topup_credits_balance
+    ).toBeGreaterThanOrEqual(1);
   });
 
-  it("handles direct_api mode without deducting credits when BILLING_ENABLED is false", async () => {
+  it("blocks direct_api mode with InsufficientCreditsError when wallet has 0 credits even if BILLING_ENABLED is false", async () => {
     delete process.env.BILLING_ENABLED;
     const op = await createOperator();
     const { workspaceId } = await ensureWorkspace(op.client);
     const [shop] = await listShopProfiles(op.client, workspaceId);
 
     await setCopywritingMode(op.client, workspaceId, "direct_api");
-    await adminClient()
-      .from("credit_wallets")
-      .update({ monthly_credits_remaining: 0, topup_credits_balance: 0 })
-      .eq("workspace_id", workspaceId);
 
     const ingest = await ingestAliExpressProduct(op.client, {
       workspaceId,
@@ -282,13 +285,14 @@ describe("CopywritingService (Seam 1)", () => {
       mainImages: ["https://ae01.alicdn.com/kf/Smacrame1.jpg"],
     });
 
-    const job = await enqueueCopywritingJob(op.client, workspaceId, {
-      productId: ingest.product.id,
-      kind: "copywriting.create",
-      instruction: "Write warm bohemian home decor copy",
-    });
+    await expect(
+      enqueueCopywritingJob(op.client, workspaceId, {
+        productId: ingest.product.id,
+        kind: "copywriting.create",
+        instruction: "Write warm bohemian home decor copy",
+      })
+    ).rejects.toThrow(/insufficient credits/i);
 
-    expect(job.status).toBe("completed");
     const walletAfter = await getWallet(op.client, workspaceId);
     expect(walletAfter.monthly_credits_remaining).toBe(0);
     expect(walletAfter.topup_credits_balance).toBe(0);

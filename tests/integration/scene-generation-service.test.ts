@@ -210,6 +210,12 @@ describe("SceneGenerationService (Seam 2)", () => {
 
   it("can list and delete a variant from storage and database", async () => {
     const { op, workspaceId, product } = await createFixture();
+    await adminClient().rpc("admin_adjust_credits", {
+      p_workspace_id: workspaceId,
+      p_credits_delta: 100,
+      p_reason: "Delete test grant",
+      p_admin_email: "admin@studio.local",
+    });
 
     const [variant] = await generateScenesForProduct(op.client, {
       workspaceId,

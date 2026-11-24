@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import sharp from "sharp";
-import { createOperator } from "../helpers/operators";
+import { adminClient, createOperator } from "../helpers/operators";
 import { ensureWorkspace } from "@/services/workspace-service";
 import { createShopProfile } from "@/services/shop-profile-service";
 import { ingestAliExpressProduct } from "@/services/ingest-service";
@@ -84,6 +84,13 @@ describe("Scene API Routes (Seam 3)", () => {
       data: { session },
     } = await op.client.auth.getSession();
     const token = session?.access_token;
+
+    await adminClient().rpc("admin_adjust_credits", {
+      p_workspace_id: workspaceId,
+      p_credits_delta: 200,
+      p_reason: "Scene API test grant",
+      p_admin_email: "admin@studio.local",
+    });
 
     return { op, workspaceId, product: ingest.product, token };
   }

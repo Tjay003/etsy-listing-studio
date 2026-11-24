@@ -206,6 +206,8 @@ describe("Scene API Routes (Seam 3)", () => {
     vi.stubEnv("OPENAI_API_KEY", "");
     vi.stubEnv("GEMINI_API_KEY", "");
     vi.stubEnv("GOOGLE_API_KEY", "");
+    vi.stubEnv("GEMINI_IMAGE_API_KEY", "");
+    vi.stubEnv("AI_SCENES_ENABLED", "");
     vi.stubEnv("ENABLE_MOCK_SCENES", "");
 
     const postReq = new Request(
@@ -227,7 +229,7 @@ describe("Scene API Routes (Seam 3)", () => {
     expect(postRes.status).toBe(503);
     const data = await postRes.json();
     expect(data.error).toBe(
-      "AI Scene Generation is currently disabled. Add OPENAI_API_KEY or GEMINI_API_KEY to enable."
+      "AI Scene Generation is currently disabled. Add OPENAI_API_KEY, GEMINI_IMAGE_API_KEY, or AI_SCENES_ENABLED=true to enable."
     );
   });
 });

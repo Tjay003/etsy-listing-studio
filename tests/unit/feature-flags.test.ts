@@ -6,6 +6,8 @@ const ENV_KEYS = [
   "OPENAI_API_KEY",
   "GEMINI_API_KEY",
   "GOOGLE_API_KEY",
+  "GEMINI_IMAGE_API_KEY",
+  "AI_SCENES_ENABLED",
   "ENABLE_MOCK_SCENES",
 ] as const;
 
@@ -80,17 +82,38 @@ describe("feature-flags", () => {
       });
     });
 
-    it("enables NanoBanana scenes and copywriting API when GEMINI_API_KEY or GOOGLE_API_KEY is set", () => {
+    it("enables copywriting API only (without scenes) when GEMINI_API_KEY or GOOGLE_API_KEY is set alone", () => {
       process.env.GEMINI_API_KEY = "gem-test";
       expect(getAiCapabilities()).toEqual({
-        scenesEnabled: true,
+        scenesEnabled: false,
         openaiScenesEnabled: false,
-        nanobananaScenesEnabled: true,
+        nanobananaScenesEnabled: false,
         copywritingApiEnabled: true,
       });
 
       delete process.env.GEMINI_API_KEY;
       process.env.GOOGLE_API_KEY = "goog-test";
+      expect(getAiCapabilities()).toEqual({
+        scenesEnabled: false,
+        openaiScenesEnabled: false,
+        nanobananaScenesEnabled: false,
+        copywritingApiEnabled: true,
+      });
+    });
+
+    it("enables NanoBanana scenes when GEMINI_IMAGE_API_KEY is set", () => {
+      process.env.GEMINI_IMAGE_API_KEY = "gem-img-test";
+      expect(getAiCapabilities()).toEqual({
+        scenesEnabled: true,
+        openaiScenesEnabled: false,
+        nanobananaScenesEnabled: true,
+        copywritingApiEnabled: false,
+      });
+    });
+
+    it("enables NanoBanana scenes when AI_SCENES_ENABLED=true with a Gemini key", () => {
+      process.env.AI_SCENES_ENABLED = "true";
+      process.env.GEMINI_API_KEY = "gem-test";
       expect(getAiCapabilities()).toEqual({
         scenesEnabled: true,
         openaiScenesEnabled: false,

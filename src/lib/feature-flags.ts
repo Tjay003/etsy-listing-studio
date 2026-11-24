@@ -15,19 +15,25 @@ export function isBillingEnabled(): boolean {
 
 /**
  * Inspects environment variables to determine which AI capabilities are enabled.
- * Scene generation is enabled when OPENAI_API_KEY, GEMINI_API_KEY/GOOGLE_API_KEY,
- * or ENABLE_MOCK_SCENES="true" is set.
+ * GEMINI_API_KEY / GOOGLE_API_KEY alone enables Cloud Trial copywriting.
+ * Scene image generation requires OPENAI_API_KEY, GEMINI_IMAGE_API_KEY,
+ * AI_SCENES_ENABLED="true" (with a Gemini key), or ENABLE_MOCK_SCENES="true".
  */
 export function getAiCapabilities(): AiCapabilities {
   const hasOpenAiKey = Boolean(process.env.OPENAI_API_KEY?.trim());
   const hasGeminiKey = Boolean(
     process.env.GEMINI_API_KEY?.trim() || process.env.GOOGLE_API_KEY?.trim()
   );
+  const hasGeminiImageKey = Boolean(process.env.GEMINI_IMAGE_API_KEY?.trim());
+  const explicitScenesEnabled = process.env.AI_SCENES_ENABLED === "true";
   const mockScenesEnabled = process.env.ENABLE_MOCK_SCENES === "true";
 
   const openaiScenesEnabled = hasOpenAiKey || mockScenesEnabled;
-  const nanobananaScenesEnabled = hasGeminiKey || mockScenesEnabled;
-  const scenesEnabled = hasOpenAiKey || hasGeminiKey || mockScenesEnabled;
+  const nanobananaScenesEnabled =
+    hasGeminiImageKey ||
+    (explicitScenesEnabled && hasGeminiKey) ||
+    mockScenesEnabled;
+  const scenesEnabled = openaiScenesEnabled || nanobananaScenesEnabled;
   const copywritingApiEnabled = hasOpenAiKey || hasGeminiKey;
 
   return {

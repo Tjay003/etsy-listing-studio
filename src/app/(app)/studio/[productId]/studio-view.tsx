@@ -121,9 +121,9 @@ export function StudioView({
   };
 
   return (
-    <div className="flex flex-col min-h-[calc(100vh-65px)] bg-bg">
+    <div className="flex flex-col min-h-[calc(100vh-130px)] bg-bg">
       {/* Top Studio Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-line bg-card px-4 py-3 sm:px-8">
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-card border-2 border-line bg-card px-4 py-3 sm:px-8 shadow-hard-sm mb-4">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <Link
             href="/catalog"
@@ -201,12 +201,12 @@ export function StudioView({
       </header>
 
       {/* Main Studio Area: Collapsible 250px Listing Rail + Two-Column Studio Body */}
-      <div className="flex-1 flex min-w-0 items-stretch">
+      <div className="flex-1 flex min-w-0 items-stretch gap-4">
         {/* Desktop Collapsible Rail (xl+) */}
         {desktopRailOpen && (
           <aside
             aria-label="Studio listings rail"
-            className="hidden xl:flex w-[250px] shrink-0 flex-col border-r-2 border-line bg-card"
+            className="hidden xl:flex w-[250px] shrink-0 flex-col rounded-card border-2 border-line bg-card shadow-hard-xs overflow-clip"
           >
             <ListingRailContent
               products={railProducts}
@@ -239,7 +239,7 @@ export function StudioView({
         )}
 
         {/* Main Studio Body: Two Columns */}
-        <div className="flex-1 min-w-0 grid grid-cols-1 lg:grid-cols-12 gap-6 p-4 sm:p-6 lg:p-8 items-start">
+        <div className="flex-1 min-w-0 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Pane: Visual Assets & Scene Studio (cols 1 to 7) */}
           <section
             aria-label="Visual assets"

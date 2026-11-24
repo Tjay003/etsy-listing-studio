@@ -88,6 +88,13 @@
   --sidebar-w: 248px;
   --rail-w: 72px;         /* collapsed sidebar, used in the Studio workbench */
   --control-h: 44px;      /* minimum touch target */
+
+  /* Motion (Operate mode: tactile, fast, exponential deceleration) */
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-quick: cubic-bezier(0.4, 0, 1, 1);
+  --dur-fast: 130ms;
+  --dur-mid: 220ms;
+  --dur-panel: 260ms;
 }
 
 /* ---------------------------------------------------------------------------

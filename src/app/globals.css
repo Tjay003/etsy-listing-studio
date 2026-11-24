@@ -14,6 +14,8 @@
   h1, h2, h3 { font-family: var(--font-display); font-weight: 700; letter-spacing: -0.01em; }
   *, ::before, ::after { border-color: var(--line); }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  ::selection { background: var(--accent-soft); color: var(--ink); }
+  input, textarea { caret-color: var(--accent); }
 }
 
 @layer components {
@@ -26,4 +28,86 @@
   .label { @apply mb-1 block text-sm font-semibold; }
   .mono-head { @apply font-mono text-[11px] font-semibold uppercase tracking-[0.06em] text-muted; }
   .chip { @apply inline-flex items-center gap-1 rounded-full border-chip px-2 py-0.5 font-mono text-[11px] font-semibold; }
+}
+
+.motion-dock-pill {
+  transition: transform var(--dur-panel) var(--ease-out-expo);
+}
+
+.motion-backdrop {
+  transition: opacity 180ms ease-out;
+}
+
+.motion-sheet {
+  transform-origin: bottom center;
+  transition: transform var(--dur-panel) var(--ease-out-expo), opacity 180ms ease-out;
+}
+.motion-sheet[data-state="closed"] {
+  opacity: 0;
+  transform: translateY(12px) scale(0.97);
+  transition: transform 160ms var(--ease-in-quick), opacity 140ms ease-in;
+}
+.motion-sheet[data-state="open"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.motion-popover {
+  transform-origin: top right;
+  transition: transform 180ms var(--ease-out-expo), opacity 150ms ease-out;
+}
+.motion-popover[data-state="closed"] {
+  opacity: 0;
+  transform: translateY(-6px) scale(0.97);
+  transition: transform 130ms var(--ease-in-quick), opacity 110ms ease-in;
+}
+.motion-popover[data-state="open"] {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+}
+
+.motion-sheet-item {
+  transition:
+    transform var(--dur-mid) var(--ease-out-expo),
+    opacity 180ms ease-out,
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease;
+}
+.motion-sheet[data-state="closed"] .motion-sheet-item {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.motion-sheet[data-state="open"] .motion-sheet-item {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.motion-accordion {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-mid) var(--ease-out-expo),
+    opacity 180ms ease-out;
+}
+.motion-accordion[data-state="open"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.motion-accordion > div {
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-dock-pill {
+    transition-duration: 0.01ms;
+  }
+  .motion-accordion {
+    transition: opacity 150ms ease;
+  }
+  .motion-sheet[data-state="closed"],
+  .motion-popover[data-state="closed"],
+  .motion-sheet[data-state="closed"] .motion-sheet-item {
+    transform: none;
+  }
 }

@@ -16,6 +16,7 @@ import {
   Copy,
   Upload,
   Terminal,
+  ChevronDown,
 } from "lucide-react";
 import {
   ForensicsAuditModal,
@@ -160,6 +161,7 @@ export function SceneStudioPane({
   const [promptMode, setPromptMode] = useState<"flow" | "separate">("flow");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [promptFlowModalOpen, setPromptFlowModalOpen] = useState<boolean>(false);
+  const [visualConclusionOpen, setVisualConclusionOpen] = useState<boolean>(false);
 
   // Batch Drop Generated Scenes State
   const [isDraggingFiles, setIsDraggingFiles] = useState<boolean>(false);
@@ -611,14 +613,57 @@ export function SceneStudioPane({
         ) : (
           <div className="flex flex-col gap-3.5">
             {promptPack.analysis && (
-              <div className="rounded-control border bg-bg-2 p-3 text-xs">
-                <div className="flex flex-wrap items-center gap-2 font-bold text-ink">
-                  <span>Visual Conclusion:</span>
-                  <span className="font-mono text-[11px] font-semibold text-muted">
-                    {promptPack.analysis.productType} · {promptPack.analysis.scaleAndSetting}
+              <div className="overflow-hidden rounded-control border-2 border-line bg-bg-2 text-xs">
+                <button
+                  type="button"
+                  data-testid="visual-conclusion-toggle"
+                  aria-expanded={visualConclusionOpen}
+                  onClick={() => setVisualConclusionOpen((prev) => !prev)}
+                  className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-bg/60 cursor-pointer"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 font-display font-bold text-ink">
+                      Visual Conclusion
+                    </span>
+                    {!visualConclusionOpen && promptPack.analysis.productType && (
+                      <span className="truncate font-mono text-[11px] font-medium text-muted">
+                        · {promptPack.analysis.productType}
+                      </span>
+                    )}
+                  </div>
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[11px] font-semibold text-muted">
+                    <span>{visualConclusionOpen ? "Hide" : "Show"}</span>
+                    <ChevronDown
+                      size={14}
+                      aria-hidden
+                      className={`transition-transform duration-200 ${
+                        visualConclusionOpen ? "rotate-180" : ""
+                      }`}
+                    />
                   </span>
+                </button>
+
+                <div
+                  data-state={visualConclusionOpen ? "open" : "closed"}
+                  aria-hidden={!visualConclusionOpen}
+                  className="motion-accordion"
+                >
+                  <div>
+                    <div className="space-y-2 border-t border-hair px-3 py-2.5">
+                      <p className="font-mono text-[11px] font-semibold leading-relaxed text-ink">
+                        {promptPack.analysis.productType}
+                        {promptPack.analysis.scaleAndSetting
+                          ? ` · ${promptPack.analysis.scaleAndSetting}`
+                          : ""}
+                      </p>
+                      {promptPack.analysis.rationale && (
+                        <p className="leading-relaxed text-muted">
+                          {promptPack.analysis.rationale}
+                        </p>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <p className="mt-1 text-muted">{promptPack.analysis.rationale}</p>
               </div>
             )}
 
@@ -904,7 +949,8 @@ export function SceneStudioPane({
         )}
       </div>
 
-      {/* Generator Workbench Card */}
+      {/* Generator Workbench Card (only shown when AI image-gen keys are configured) */}
+      {scenesEnabled && (
       <div className="card flex flex-col gap-4 p-4 sm:p-5">
             {/* Step 1: Reference Photo Carousel */}
             <div className="flex flex-col gap-2.5">
@@ -1156,6 +1202,7 @@ export function SceneStudioPane({
               )}
             </div>
           </div>
+      )}
 
           {/* Scene Variants Gallery Card */}
           <div className="card flex flex-col gap-3.5 p-4 sm:p-5">
@@ -1175,7 +1222,9 @@ export function SceneStudioPane({
               <div className="flex flex-col items-center justify-center gap-2 rounded-control border border-dashed py-12 text-center text-muted">
                 <Wand2 size={32} className="opacity-40" />
                 <p className="text-sm font-medium">
-                  No scene variants generated yet. Pick a preset and hit Generate above.
+                  {scenesEnabled
+                    ? "No scene variants generated yet. Pick a preset and hit Generate above."
+                    : "No clean scenes yet. Drop generated images into Batch Drop above to auto-scrub EXIF/C2PA and save them here."}
                 </p>
               </div>
             ) : (

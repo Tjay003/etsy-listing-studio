@@ -43,7 +43,7 @@ export async function POST(
       return NextResponse.json(
         {
           error:
-            "AI Scene Generation is currently disabled. Add OPENAI_API_KEY or GEMINI_API_KEY to enable.",
+            "AI Scene Generation is currently disabled. Add OPENAI_API_KEY, GEMINI_IMAGE_API_KEY, or AI_SCENES_ENABLED=true to enable.",
         },
         { status: 503 }
       );

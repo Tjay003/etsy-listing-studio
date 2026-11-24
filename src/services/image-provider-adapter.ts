@@ -401,7 +401,12 @@ export class GoogleNanoBananaProvider implements ImageProviderAdapter {
   private readonly modelId: string;
 
   constructor(config: ProviderConfig & { modelId?: string } = {}) {
-    this.apiKey = config.apiKey || process.env.GEMINI_API_KEY || "";
+    this.apiKey =
+      config.apiKey ||
+      process.env.GEMINI_IMAGE_API_KEY ||
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      "";
     this.fetchFn = config.fetchFn || fetch;
     this.modelId = config.modelId || "gemini-2.5-flash-image";
   }
@@ -506,7 +511,11 @@ export function getImageProvider(providerId: ImageProviderId): ImageProviderAdap
 
   const isDevOrTest = process.env.NODE_ENV !== "production";
   const hasOpenAiKey = Boolean(process.env.OPENAI_API_KEY);
-  const hasGeminiKey = Boolean(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY);
+  const hasGeminiKey = Boolean(
+    process.env.GEMINI_IMAGE_API_KEY ||
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY
+  );
 
   // Fall back gracefully to FakeImageProvider when offline / missing API keys
   if (providerId === "openai-gpt-image") {
@@ -522,10 +531,10 @@ export function getImageProvider(providerId: ImageProviderId): ImageProviderAdap
   }
 
   if (providerId === "google-nanobanana") {
-    if (!hasGeminiKey || (isDevOrTest && !process.env.GEMINI_API_KEY && !process.env.GOOGLE_API_KEY)) {
+    if (!hasGeminiKey) {
       if (process.env.NODE_ENV !== "test") {
         console.info(
-          `[image-provider] GEMINI_API_KEY is not configured. Falling back to FakeImageProvider for offline/dev generation.`
+          `[image-provider] GEMINI_IMAGE_API_KEY / GEMINI_API_KEY is not configured. Falling back to FakeImageProvider for offline/dev generation.`
         );
       }
       return new FakeImageProvider();

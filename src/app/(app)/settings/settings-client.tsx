@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import {
+  AlertTriangle,
   BookOpen,
   Check,
   ChevronDown,
@@ -412,6 +413,26 @@ export default function SettingsClient({
                   {copiedField === "token" ? <Check size={14} /> : <Copy size={14} />}
                   {copiedField === "token" ? "Copied Token" : "Copy Token"}
                 </button>
+              </div>
+            </div>
+
+            <div
+              data-testid="worker-token-save-warning"
+              className="flex items-start gap-2.5 rounded-control border-2 border-line bg-warn-bg p-3 text-xs text-warn-fg"
+            >
+              <AlertTriangle size={16} className="mt-0.5 shrink-0" aria-hidden />
+              <div className="space-y-0.5">
+                <p className="font-display font-bold">
+                  Save this token somewhere safe right now
+                </p>
+                <p className="leading-relaxed">
+                  Paste it into a password manager (Bitwarden, 1Password,
+                  Apple/Google Passwords) or a private note. We only keep a
+                  scrambled copy, so once you refresh or leave this page you
+                  can&apos;t see it again. If you lose it, revoke it below and
+                  generate a new one. Never share it or post it in Discord:
+                  anyone with it can run jobs on your workspace.
+                </p>
               </div>
             </div>
 

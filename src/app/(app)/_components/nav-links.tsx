@@ -12,6 +12,7 @@ import {
   Wallet,
   Store,
   Settings,
+  Shield,
   Loader2,
   type LucideIcon,
 } from "lucide-react";
@@ -34,18 +35,24 @@ export const NAV_ITEMS: NavItem[] = [
   { href: "/settings", label: "Settings", subtitle: "Worker & auth", icon: Settings },
 ];
 
-export function getVisibleNavItems(billingEnabled: boolean): NavItem[] {
-  return billingEnabled
-    ? NAV_ITEMS
-    : NAV_ITEMS.filter((item) => item.href !== "/credits");
+const ADMIN_NAV_ITEM: NavItem = {
+  href: "/admin",
+  label: "Admin",
+  subtitle: "Credits & spend",
+  icon: Shield,
+};
+
+export function getVisibleNavItems(isPlatformAdmin = false): NavItem[] {
+  return isPlatformAdmin ? [...NAV_ITEMS, ADMIN_NAV_ITEM] : NAV_ITEMS;
 }
 
 export default function NavLinks({
-  billingEnabled = false,
+  isPlatformAdmin = false,
   collapsed = false,
   onNavigate,
 }: {
   billingEnabled?: boolean;
+  isPlatformAdmin?: boolean;
   collapsed?: boolean;
   onNavigate?: () => void;
 }) {
@@ -57,7 +64,7 @@ export default function NavLinks({
   }, [pathname]);
 
   const effectivePath = pendingHref ?? pathname;
-  const visibleItems = getVisibleNavItems(billingEnabled);
+  const visibleItems = getVisibleNavItems(isPlatformAdmin);
 
   return (
     <nav aria-label="Primary" className="flex flex-col gap-2">

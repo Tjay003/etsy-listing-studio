@@ -1,4 +1,5 @@
 import { requireAppSession } from "@/lib/app-session";
+import { isPlatformAdminEmail } from "@/lib/admin-auth";
 import { isBillingEnabled } from "@/lib/feature-flags";
 import { totalAvailableCredits } from "@/services/credit-wallet-service";
 import { getDiscordConfig } from "@/services/discord-service";
@@ -10,6 +11,7 @@ export const dynamic = "force-dynamic";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const { db, user, workspace, shopProfiles, activeShop, wallet } = await requireAppSession();
   const billingEnabled = isBillingEnabled();
+  const isPlatformAdmin = isPlatformAdminEmail(user.email);
   const total = totalAvailableCredits(wallet);
   const { inviteUrl: discordInviteUrl } = getDiscordConfig();
   const profile = await getUserProfile(db, user.id).catch(() => null);
@@ -23,6 +25,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       shopProfiles={shopProfiles}
       activeShopId={activeShop.id}
       billingEnabled={billingEnabled}
+      isPlatformAdmin={isPlatformAdmin}
       creditTotal={total}
       discordInviteUrl={discordInviteUrl}
     >

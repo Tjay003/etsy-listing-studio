@@ -30,6 +30,7 @@ interface AppShellProps {
   shopProfiles: ShopItem[];
   activeShopId: string;
   billingEnabled: boolean;
+  isPlatformAdmin?: boolean;
   creditTotal: number;
   discordInviteUrl?: string | null;
   children: React.ReactNode;
@@ -45,6 +46,7 @@ export default function AppShell({
   shopProfiles,
   activeShopId,
   billingEnabled,
+  isPlatformAdmin = false,
   creditTotal,
   discordInviteUrl = null,
   children,
@@ -132,7 +134,11 @@ export default function AppShell({
         </div>
 
         {!collapsed && <div className="mono-head hidden lg:block">Studio</div>}
-        <NavLinks billingEnabled={billingEnabled} collapsed={collapsed} />
+        <NavLinks
+          billingEnabled={billingEnabled}
+          isPlatformAdmin={isPlatformAdmin}
+          collapsed={collapsed}
+        />
       </aside>
 
       <div className="min-w-0">
@@ -190,26 +196,29 @@ export default function AppShell({
                   <span>Join Discord</span>
                 </a>
               )}
-              {billingEnabled && (
-                <div
-                  className="hidden md:flex overflow-hidden rounded-control border shadow-hard-sm"
-                  data-testid="credit-pill"
+              <div
+                className="hidden md:flex overflow-hidden rounded-control border shadow-hard-sm"
+                data-testid="credit-pill"
+              >
+                <Link
+                  href="/credits"
+                  className="flex items-center gap-2 whitespace-nowrap bg-card px-3 py-2 font-mono text-sm font-semibold hover:bg-bg-2"
                 >
-                  <span className="flex items-center gap-2 whitespace-nowrap bg-card px-3 py-2 font-mono text-sm font-semibold">
-                    <Zap size={16} aria-hidden />
-                    <span data-testid="credit-total">
-                      {creditTotal.toLocaleString("en-US")}
-                    </span>{" "}
-                    left
-                  </span>
+                  <Zap size={16} aria-hidden />
+                  <span data-testid="credit-total">
+                    {creditTotal.toLocaleString("en-US")}
+                  </span>{" "}
+                  credits
+                </Link>
+                {billingEnabled && (
                   <Link
                     href="/credits#add-credits"
                     className="whitespace-nowrap border-l bg-accent px-3 py-2 text-sm font-bold text-accent-on"
                   >
                     Top up
                   </Link>
-                </div>
-              )}
+                )}
+              </div>
               <div className="relative" ref={userMenuRef}>
                 <button
                   type="button"
@@ -314,41 +323,40 @@ export default function AppShell({
               <ShopSwitcher shops={shopProfiles} activeId={activeShopId} />
             </div>
 
-            {(discordInviteUrl || billingEnabled) && (
-              <div className="flex shrink-0 items-center gap-1.5 md:hidden">
-                {discordInviteUrl && (
-                  <a
-                    href={discordInviteUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex h-8 items-center gap-1 rounded-control border-2 border-line bg-card px-2 text-[11px] font-semibold text-ink shadow-hard-xs whitespace-nowrap"
-                  >
-                    <MessageSquare
-                      size={13}
-                      className="shrink-0 text-muted"
-                      aria-hidden
-                    />
-                    <span>Discord</span>
-                  </a>
-                )}
-                {billingEnabled && (
-                  <Link
-                    href="/credits#add-credits"
-                    className="inline-flex h-8 items-center gap-1 rounded-control border-2 border-line bg-accent px-2 font-mono text-[11px] font-bold text-accent-on shadow-hard-xs whitespace-nowrap"
-                  >
-                    <Zap size={12} aria-hidden />
-                    <span>{creditTotal.toLocaleString("en-US")}</span>
-                  </Link>
-                )}
-              </div>
-            )}
+            <div className="flex shrink-0 items-center gap-1.5 md:hidden">
+              {discordInviteUrl && (
+                <a
+                  href={discordInviteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1 rounded-control border-2 border-line bg-card px-2 text-[11px] font-semibold text-ink shadow-hard-xs whitespace-nowrap"
+                >
+                  <MessageSquare
+                    size={13}
+                    className="shrink-0 text-muted"
+                    aria-hidden
+                  />
+                  <span>Discord</span>
+                </a>
+              )}
+              <Link
+                href="/credits"
+                className="inline-flex h-8 items-center gap-1 rounded-control border-2 border-line bg-accent px-2 font-mono text-[11px] font-bold text-accent-on shadow-hard-xs whitespace-nowrap"
+              >
+                <Zap size={12} aria-hidden />
+                <span>{creditTotal.toLocaleString("en-US")}</span>
+              </Link>
+            </div>
           </div>
         </header>
 
         <main className="p-4 pb-24 sm:p-8 sm:pb-24 lg:pb-8">{children}</main>
       </div>
 
-      <MobileBottomDock billingEnabled={billingEnabled} />
+      <MobileBottomDock
+        billingEnabled={billingEnabled}
+        isPlatformAdmin={isPlatformAdmin}
+      />
     </div>
   );
 }

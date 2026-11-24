@@ -14,9 +14,10 @@ function isRouteActive(pathname: string | null, href: string): boolean {
 }
 
 export default function MobileBottomDock({
-  billingEnabled = false,
+  isPlatformAdmin = false,
 }: {
   billingEnabled?: boolean;
+  isPlatformAdmin?: boolean;
 }) {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
@@ -39,7 +40,7 @@ export default function MobileBottomDock({
   }, [moreOpen]);
 
   const effectivePath = pendingHref ?? pathname;
-  const visibleItems = getVisibleNavItems(billingEnabled);
+  const visibleItems = getVisibleNavItems(isPlatformAdmin);
   const primaryItems = PRIMARY_DOCK_HREFS.map((href) =>
     visibleItems.find((item) => item.href === href)
   ).filter((item): item is NonNullable<typeof item> => Boolean(item));

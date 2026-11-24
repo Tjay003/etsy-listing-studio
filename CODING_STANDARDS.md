@@ -9,4 +9,6 @@ Read during `/code-review`. Keep rules concise and judgement-based; mechanical s
 - Use only the semantic status color pairs defined in [`src/app/tokens.css`](src/app/tokens.css) (`bg-ok-bg text-ok-fg`, `bg-warn-bg text-warn-fg`, `bg-info-bg text-info-fg`, `bg-danger-bg text-danger-fg`). Do not invent ad-hoc classes like `bg-err-bg`.
 
 ## 3. Postgres `SECURITY DEFINER` RPCs
-- Every `SECURITY DEFINER` function must set `search_path = public`, enforce tenant membership (`public.is_workspace_member(...)` or `public.is_workspace_owner(...)`), and explicitly `revoke execute ... from public, anon`.
+- Every `SECURITY DEFINER` function must set `search_path = public`.
+- **Tenant-scoped RPCs** must enforce tenant membership (`public.is_workspace_member(...)` or `public.is_workspace_owner(...)`) and `revoke execute ... from public, anon`.
+- **Credit-granting & admin RPCs** (such as `admin_adjust_credits` and `topup_credits`) must require `auth.role() = 'service_role'` and `revoke execute ... from public, anon, authenticated` (granting only to `service_role`).

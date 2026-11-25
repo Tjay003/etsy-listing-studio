@@ -17,6 +17,8 @@ import {
   Upload,
   Terminal,
   ChevronDown,
+  ExternalLink,
+  Film,
 } from "lucide-react";
 import {
   ForensicsAuditModal,
@@ -27,6 +29,10 @@ import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ImageProviderId } from "@/services/image-provider-adapter";
 import type { AiCapabilities } from "@/lib/feature-flags";
+import {
+  buildFlowAgentBrief,
+  type PromptPackExportMode,
+} from "@/lib/scene-flow-agent";
 
 export interface StudioProductImage {
   id: string;
@@ -158,7 +164,7 @@ export function SceneStudioPane({
   const [isLoadingPrompts, setIsLoadingPrompts] = useState<boolean>(false);
   const [isSuggestingPrompts, setIsSuggestingPrompts] = useState<boolean>(false);
   const [promptError, setPromptError] = useState<string | null>(null);
-  const [promptMode, setPromptMode] = useState<"flow" | "separate">("flow");
+  const [promptMode, setPromptMode] = useState<PromptPackExportMode>("flow-agent");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [promptFlowModalOpen, setPromptFlowModalOpen] = useState<boolean>(false);
   const [visualConclusionOpen, setVisualConclusionOpen] = useState<boolean>(false);
@@ -522,6 +528,14 @@ export function SceneStudioPane({
   const flowRefImage =
     images.find((i) => i.id === promptPack?.flow_reference_image_id) || images[0];
 
+  const flowAgentBrief = promptPack
+    ? buildFlowAgentBrief({
+        productTitle: product.title,
+        analysis: promptPack.analysis,
+        prompts: promptPack.prompts,
+      })
+    : null;
+
   return (
     <div className="flex flex-col gap-4 min-w-0">
       {/* Free I2I Prompt Pack ($0) Card */}
@@ -682,15 +696,28 @@ export function SceneStudioPane({
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={promptMode === "flow-agent"}
+                  onClick={() => setPromptMode("flow-agent")}
+                  className={`h-9 px-3 font-display text-xs font-bold transition-colors cursor-pointer ${
+                    promptMode === "flow-agent"
+                      ? "bg-ink text-bg"
+                      : "bg-card text-ink hover:bg-bg-2"
+                  }`}
+                >
+                  Flow Agent (1-Paste Batch)
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={promptMode === "flow"}
                   onClick={() => setPromptMode("flow")}
-                  className={`h-9 px-3 font-display text-xs font-bold transition-colors cursor-pointer ${
+                  className={`h-9 px-3 font-display text-xs font-bold border-l-2 border-line transition-colors cursor-pointer ${
                     promptMode === "flow"
                       ? "bg-ink text-bg"
                       : "bg-card text-ink hover:bg-bg-2"
                   }`}
                 >
-                  Google Flow (1 Image → 4 Scenes)
+                  Single Scene (4x)
                 </button>
                 <button
                   type="button"
@@ -714,14 +741,163 @@ export function SceneStudioPane({
               >
                 <Download size={14} />
                 <span>
-                  {promptMode === "flow"
+                  {promptMode === "flow-agent"
+                    ? "Download Agent Pack (.zip)"
+                    : promptMode === "flow"
                     ? "Download Pack (.zip)"
                     : "Download All (.zip)"}
                 </span>
               </a>
             </div>
 
-            {promptMode === "flow" ? (
+            {promptMode === "flow-agent" && flowAgentBrief ? (
+              <div className="flex flex-col gap-3 rounded-control border-2 border-line bg-bg p-3.5 sm:flex-row">
+                <div className="flex shrink-0 flex-col gap-2 sm:w-40">
+                  <div className="aspect-square w-28 overflow-hidden rounded-control border-2 border-line bg-card shadow-hard-xs sm:w-full">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={getImageUrl(flowRefImage)}
+                      alt="Google Flow Agent main ingredient"
+                      className="h-full w-full object-cover"
+                    />
+                  </div>
+                  <select
+                    aria-label="Swap Image for Google Flow Agent"
+                    value={promptPack.flow_reference_image_id || flowRefImage?.id || ""}
+                    onChange={(e) => handleSwapFlowImage(e.target.value)}
+                    disabled={images.length === 0}
+                    className="h-8 w-full rounded-control border border-line bg-card px-2 font-mono text-[11px] font-bold text-ink outline-none"
+                  >
+                    {images.map((img, idx) => (
+                      <option key={img.id} value={img.id}>
+                        Swap Image: {getImageOptionLabel(img, idx)}
+                      </option>
+                    ))}
+                  </select>
+                  <a
+                    href="https://labs.google/fx/tools/flow"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn-secondary min-h-[34px] justify-center px-2.5 text-xs"
+                  >
+                    <ExternalLink size={13} />
+                    <span>Open Google Flow</span>
+                  </a>
+                </div>
+
+                <div className="flex flex-1 flex-col gap-2.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-display text-xs font-bold text-ink">
+                      1-Paste Agent Batch Brief (4 Distinct Shots)
+                    </span>
+                    <span className="font-mono text-[10px] font-semibold text-muted">
+                      Toggle Agent Mode in Flow
+                    </span>
+                  </div>
+                  <textarea
+                    readOnly
+                    value={flowAgentBrief.batchPrompt}
+                    aria-label="Google Flow Agent batch brief"
+                    className="min-h-[160px] w-full flex-1 rounded-control border-2 border-line bg-card p-3 font-mono text-xs leading-relaxed text-ink outline-none"
+                  />
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyPrompt("flow-agent-batch", flowAgentBrief.batchPrompt)
+                      }
+                      className="btn-primary min-h-[34px] px-3 text-xs"
+                    >
+                      {copiedKey === "flow-agent-batch" ? (
+                        <>
+                          <Check size={14} />
+                          <span>Copied!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy size={14} />
+                          <span>Copy Agent Brief</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <details className="rounded-control border-2 border-line bg-card p-2.5 text-xs">
+                    <summary className="cursor-pointer select-none font-display font-bold text-ink">
+                      Agent Instructions (Identity Lock) &amp; Veo 3.1 Video Prompt
+                    </summary>
+                    <div className="mt-2.5 flex flex-col gap-3 border-t border-hair pt-2.5">
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-[11px] font-bold text-ink">
+                            Project Agent Instructions (paste once)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyPrompt(
+                                "flow-agent-instructions",
+                                flowAgentBrief.agentInstructions
+                              )
+                            }
+                            className="btn-secondary min-h-[28px] px-2 text-[11px]"
+                          >
+                            {copiedKey === "flow-agent-instructions" ? (
+                              <>
+                                <Check size={12} className="text-accent" />
+                                <span>Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={12} />
+                                <span>Copy Instructions</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <pre className="whitespace-pre-wrap rounded-control border border-line/50 bg-bg p-2.5 font-mono text-[11px] leading-relaxed text-ink">
+                          {flowAgentBrief.agentInstructions}
+                        </pre>
+                      </div>
+
+                      <div className="flex flex-col gap-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 font-display text-[11px] font-bold text-ink">
+                            <Film size={12} />
+                            <span>Veo 3.1 Etsy Video Prompt (Frames to Video)</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyPrompt(
+                                "flow-agent-video",
+                                flowAgentBrief.videoPrompt
+                              )
+                            }
+                            className="btn-secondary min-h-[28px] px-2 text-[11px]"
+                          >
+                            {copiedKey === "flow-agent-video" ? (
+                              <>
+                                <Check size={12} className="text-accent" />
+                                <span>Copied!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy size={12} />
+                                <span>Copy Video Prompt</span>
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <pre className="whitespace-pre-wrap rounded-control border border-line/50 bg-bg p-2.5 font-mono text-[11px] leading-relaxed text-ink">
+                          {flowAgentBrief.videoPrompt}
+                        </pre>
+                      </div>
+                    </div>
+                  </details>
+                </div>
+              </div>
+            ) : promptMode === "flow" ? (
               <div className="flex flex-col gap-3 rounded-control border-2 border-line bg-bg p-3.5 sm:flex-row">
                 <div className="flex shrink-0 flex-col gap-2 sm:w-36">
                   <div className="aspect-square w-28 overflow-hidden rounded-control border-2 border-line bg-card shadow-hard-xs sm:w-full">

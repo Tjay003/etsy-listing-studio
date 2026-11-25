@@ -14,6 +14,10 @@ import {
   type ScenePromptPackItem,
   type ScenePromptPackPayload,
 } from "@/lib/domain/contracts";
+import {
+  buildFlowAgentBrief,
+  type PromptPackExportMode,
+} from "@/lib/scene-flow-agent";
 
 export interface PromptPackImageSource {
   id: string;
@@ -416,8 +420,9 @@ function slugifyLabel(value: string): string {
 export async function buildPromptPackZip(
   pack: ScenePromptPackPayload,
   imagesById: Map<string, PromptPackImageSource>,
-  mode: "flow" | "separate",
-  fetchImage: typeof fetchImageBuffer = fetchImageBuffer
+  mode: PromptPackExportMode,
+  fetchImage: typeof fetchImageBuffer = fetchImageBuffer,
+  options?: { productTitle?: string | null }
 ): Promise<{ zipBuffer: Buffer; filename: string }> {
   const zip = new JSZip();
   const warnings: string[] = [];
@@ -439,6 +444,73 @@ export async function buildPromptPackZip(
       );
       return null;
     }
+  }
+
+  if (mode === "flow-agent") {
+    const brief = buildFlowAgentBrief({
+      productTitle: options?.productTitle,
+      analysis: pack.analysis,
+      prompts: pack.prompts,
+    });
+
+    const primaryRefId =
+      pack.flow_reference_image_id || pack.prompts[0]?.referenceImageId || null;
+    const primarySource = primaryRefId ? imagesById.get(primaryRefId) : undefined;
+    if (primaryRefId && primarySource) {
+      const fetched = await tryFetchImage(primaryRefId, primarySource);
+      if (fetched) {
+        const ext = extFromContentType(fetched.contentType);
+        zip.file(`00-reference-main.${ext}`, fetched.buffer);
+      }
+    }
+
+    // Include up to 2 distinct secondary reference angles from the 4 prompts
+    const secondaryIds: string[] = [];
+    for (const item of pack.prompts) {
+      const refId = item.referenceImageId;
+      if (!refId || refId === primaryRefId || secondaryIds.includes(refId)) continue;
+      secondaryIds.push(refId);
+      if (secondaryIds.length >= 2) break;
+    }
+
+    for (let i = 0; i < secondaryIds.length; i += 1) {
+      const refId = secondaryIds[i];
+      const refSource = imagesById.get(refId);
+      if (!refSource) continue;
+      const fetched = await tryFetchImage(refId, refSource);
+      if (fetched) {
+        const ext = extFromContentType(fetched.contentType);
+        zip.file(`0${i + 1}-reference-angle.${ext}`, fetched.buffer);
+      }
+    }
+
+    zip.file("01-agent-instructions.txt", brief.agentInstructions);
+    zip.file("02-agent-batch-prompt.txt", brief.batchPrompt);
+    zip.file("03-veo-video-prompt.txt", brief.videoPrompt);
+    zip.file(
+      "README-FLOW-AGENT.txt",
+      [
+        "Google Flow Agent Mode — 1-Paste Batch Guide",
+        "============================================",
+        "",
+        "1. Open Google Flow: https://labs.google/fx/tools/flow and create/open a project.",
+        "2. Upload 00-reference-main (and any 01/02-reference-angle images) into your project library as Ingredients.",
+        "3. Toggle 'Agent' mode in the prompt box. Paste 01-agent-instructions.txt into Agent Instructions (once per project).",
+        "4. Paste 02-agent-batch-prompt.txt into the Agent chat (with your reference image attached/@mentioned) to generate all 4 standalone Etsy scenes in one go.",
+        "5. (Optional) Use your best generated Hero image as the First Frame in 'Frames to Video' with 03-veo-video-prompt.txt to render a 5s Etsy listing video.",
+        "",
+      ].join("\n")
+    );
+
+    if (warnings.length > 0) {
+      zip.file("IMAGE_FETCH_NOTES.txt", warnings.join("\n"));
+    }
+
+    const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
+    return {
+      zipBuffer,
+      filename: "scene-prompts-flow-agent.zip",
+    };
   }
 
   if (mode === "flow") {

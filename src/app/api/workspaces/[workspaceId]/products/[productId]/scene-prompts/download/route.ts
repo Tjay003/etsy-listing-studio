@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
+import type { PromptPackExportMode } from "@/lib/scene-flow-agent";
 import {
   buildPromptPackZip,
   getLatestScenePromptPack,
@@ -14,8 +15,12 @@ export async function GET(
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const url = new URL(request.url);
     const modeParam = url.searchParams.get("mode");
-    const mode: "flow" | "separate" =
-      modeParam === "separate" ? "separate" : "flow";
+    const mode: PromptPackExportMode =
+      modeParam === "flow-agent"
+        ? "flow-agent"
+        : modeParam === "separate"
+        ? "separate"
+        : "flow";
 
     const pack = await getLatestScenePromptPack(
       authCtx.client,
@@ -29,22 +34,32 @@ export async function GET(
       );
     }
 
-    const { data: imgRows, error: imgErr } = await authCtx.client
-      .from("product_images")
-      .select("id, storage_kind, remote_url, r2_key")
-      .eq("workspace_id", params.workspaceId)
-      .eq("product_id", params.productId);
+    const [imgRes, prodRes] = await Promise.all([
+      authCtx.client
+        .from("product_images")
+        .select("id, storage_kind, remote_url, r2_key")
+        .eq("workspace_id", params.workspaceId)
+        .eq("product_id", params.productId),
+      authCtx.client
+        .from("source_products")
+        .select("title")
+        .eq("workspace_id", params.workspaceId)
+        .eq("id", params.productId)
+        .maybeSingle(),
+    ]);
 
-    if (imgErr) {
-      throw new Error(imgErr.message);
+    if (imgRes.error) {
+      throw new Error(imgRes.error.message);
     }
 
     const imagesById = new Map<string, PromptPackImageSource>();
-    for (const row of imgRows || []) {
+    for (const row of imgRes.data || []) {
       imagesById.set(row.id, row as PromptPackImageSource);
     }
 
-    const result = await buildPromptPackZip(pack, imagesById, mode);
+    const result = await buildPromptPackZip(pack, imagesById, mode, undefined, {
+      productTitle: prodRes.data?.title ?? null,
+    });
 
     return new Response(new Uint8Array(result.zipBuffer), {
       status: 200,

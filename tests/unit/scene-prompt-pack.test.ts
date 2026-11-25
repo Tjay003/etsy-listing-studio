@@ -7,6 +7,7 @@ import {
   resolveTileToImageId,
   type PromptPackImageSource,
 } from "@/services/scene-prompt-service";
+import { buildFlowAgentBrief } from "@/lib/scene-flow-agent";
 import type { ScenePromptPackPayload } from "@/lib/domain/contracts";
 
 const validOutput = {
@@ -192,6 +193,81 @@ describe("buildPromptPackZip", () => {
     const loaded = await JSZip.loadAsync(result.zipBuffer);
     expect(Object.keys(loaded.files)).toContain("prompt.txt");
     expect(Object.keys(loaded.files)).toContain("IMAGE_FETCH_NOTES.txt");
+  });
+
+  it("builds flow-agent mode ZIP with main/angle references, agent brief, instructions, video prompt, and README", async () => {
+    const fetchMock = vi.fn(async (src: { remoteUrl?: string | null }) => {
+      if (src.remoteUrl?.endsWith(".png")) {
+        return { buffer: Buffer.from("b-bytes"), contentType: "image/png" };
+      }
+      if (src.remoteUrl?.endsWith(".webp")) {
+        return { buffer: Buffer.from("c-bytes"), contentType: "image/webp" };
+      }
+      return { buffer: Buffer.from("a-bytes"), contentType: "image/jpeg" };
+    });
+
+    const packWithAnalysis: ScenePromptPackPayload = {
+      ...pack,
+      analysis: {
+        productType: "Handcrafted ceramic mug with floral glaze",
+        scaleAndSetting: "Standard 12oz mug for kitchen counter or desk",
+        rationale: "Lifestyle surfaces highlight scale and glaze texture.",
+      },
+    };
+
+    const { zipBuffer, filename } = await buildPromptPackZip(
+      packWithAnalysis,
+      imagesById,
+      "flow-agent",
+      fetchMock,
+      { productTitle: "Floral Ceramic Mug" }
+    );
+
+    expect(filename).toBe("scene-prompts-flow-agent.zip");
+    // Primary img-b + 2 unique secondary angles (img-a, img-c) = 3 fetches
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+
+    const zip = await JSZip.loadAsync(zipBuffer);
+    const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir);
+
+    expect(names).toContain("00-reference-main.png");
+    expect(names).toContain("01-reference-angle.jpg");
+    expect(names).toContain("02-reference-angle.webp");
+    expect(names).toContain("01-agent-instructions.txt");
+    expect(names).toContain("02-agent-batch-prompt.txt");
+    expect(names).toContain("03-veo-video-prompt.txt");
+    expect(names).toContain("README-FLOW-AGENT.txt");
+
+    const batchPrompt = await zip.file("02-agent-batch-prompt.txt")?.async("string");
+    expect(batchPrompt).toContain("Floral Ceramic Mug");
+    expect(batchPrompt).toContain("1. [Hero Marble Counter]");
+    expect(batchPrompt).toContain("4. [Minimalist Flatlay]");
+  });
+});
+
+describe("buildFlowAgentBrief", () => {
+  it("builds identity-locked instructions, 4-shot batch prompt, and Veo 3.1 video prompt", () => {
+    const brief = buildFlowAgentBrief({
+      productTitle: "Floral Ceramic Mug",
+      analysis: {
+        productType: "Handcrafted ceramic mug",
+        scaleAndSetting: "12oz mug on tabletop",
+        rationale: "Tabletop context fits daily drinkware.",
+      },
+      prompts: validOutput.prompts,
+    });
+
+    expect(brief.agentInstructions).toContain("Handcrafted ceramic mug");
+    expect(brief.agentInstructions).toContain("12oz mug on tabletop");
+    expect(brief.agentInstructions).toContain("NEVER combine shots into a grid, collage");
+
+    expect(brief.batchPrompt).toContain("4 separate full-frame standalone Etsy listing photos");
+    for (const p of validOutput.prompts) {
+      expect(brief.batchPrompt).toContain(`[${p.label}] ${p.prompt}`);
+    }
+
+    expect(brief.videoPrompt).toContain("5-second tabletop dolly-in");
+    expect(brief.videoPrompt).toContain("Handcrafted ceramic mug");
   });
 });
 

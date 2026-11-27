@@ -498,6 +498,7 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
         specs: context.product.specs || {},
         supplierDescription: context.product.description_text,
         sceneDesignTheme: context.shopProfile?.scene_design_theme,
+        sceneSlots: context.shopProfile?.scene_slots,
         sheetPath,
       });
       const promptPath = path.join(dir, "prompt.md");

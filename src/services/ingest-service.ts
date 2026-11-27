@@ -76,6 +76,7 @@ export interface IngestResult {
   product: SourceProductRecord;
   itemNumber: string;
   isDuplicate: boolean;
+  wasRestored?: boolean;
   imageCounts: {
     main: number;
     variation: number;
@@ -127,7 +128,7 @@ export async function ingestAliExpressProduct(
     .eq("source_key", sourceKey)
     .maybeSingle();
 
-  if (existing && !params.overwriteIfExists) {
+  if (existing && !existing.trashed_at && !params.overwriteIfExists) {
     const { count: mainCount } = await db
       .from("product_images")
       .select("*", { count: "exact", head: true })
@@ -153,6 +154,154 @@ export async function ingestAliExpressProduct(
         variation: varCount || 0,
         description: descCount || 0,
       },
+    };
+  }
+
+  if (existing && existing.trashed_at) {
+    const restoreImageRows: Array<{
+      product_id: string;
+      workspace_id: string;
+      role: "main" | "variation" | "description";
+      sort_index: number;
+      storage_kind: "remote_cdn";
+      remote_url: string;
+      r2_key: null;
+      variation_name: string | null;
+    }> = [];
+
+    mainImages.forEach((url, i) => {
+      restoreImageRows.push({
+        product_id: existing.id,
+        workspace_id: workspaceId,
+        role: "main",
+        sort_index: i,
+        storage_kind: "remote_cdn",
+        remote_url: url,
+        r2_key: null,
+        variation_name: null,
+      });
+    });
+
+    variationImages.forEach((v, i) => {
+      restoreImageRows.push({
+        product_id: existing.id,
+        workspace_id: workspaceId,
+        role: "variation",
+        sort_index: mainImages.length + i,
+        storage_kind: "remote_cdn",
+        remote_url: v.url,
+        r2_key: null,
+        variation_name: v.name || null,
+      });
+    });
+
+    descriptionImages.forEach((url, i) => {
+      restoreImageRows.push({
+        product_id: existing.id,
+        workspace_id: workspaceId,
+        role: "description",
+        sort_index: mainImages.length + variationImages.length + i,
+        storage_kind: "remote_cdn",
+        remote_url: url,
+        r2_key: null,
+        variation_name: null,
+      });
+    });
+
+    let restoredRefImageId: string | null = null;
+
+    if (restoreImageRows.length > 0) {
+      await db
+        .from("source_products")
+        .update({ reference_image_id: null })
+        .eq("id", existing.id);
+
+      const deleteOldImages = await db
+        .from("product_images")
+        .delete()
+        .eq("product_id", existing.id)
+        .eq("storage_kind", "remote_cdn");
+
+      if (deleteOldImages.error) {
+        throw new Error(`Failed to clear trashed remote images: ${deleteOldImages.error.message}`);
+      }
+
+      const insertRestoredImages = await db
+        .from("product_images")
+        .insert(restoreImageRows)
+        .select();
+
+      if (insertRestoredImages.error) {
+        throw new Error(`Failed to insert restored product images: ${insertRestoredImages.error.message}`);
+      }
+
+      const firstMain = (insertRestoredImages.data as ProductImageRecord[]).find(
+        (img) => img.role === "main"
+      );
+      restoredRefImageId = firstMain?.id || insertRestoredImages.data[0]?.id || null;
+    }
+
+    const updateFields: Record<string, unknown> = {
+      trashed_at: null,
+      status: "draft",
+      title: title || existing.title,
+      source_url: canonicalUrl || existing.source_url,
+      supplier_price: supplierPrice || existing.supplier_price,
+      specs: Object.keys(specs).length > 0 ? specs : existing.specs,
+      description_text: descriptionText || existing.description_text,
+    };
+    if (restoredRefImageId) {
+      updateFields.reference_image_id = restoredRefImageId;
+    }
+
+    const restoredUpdate = await db
+      .from("source_products")
+      .update(updateFields)
+      .eq("id", existing.id)
+      .select()
+      .single();
+
+    if (restoredUpdate.error || !restoredUpdate.data) {
+      throw new Error(`Failed to restore trashed product: ${restoredUpdate.error?.message}`);
+    }
+
+    let finalCounts = {
+      main: mainImages.length,
+      variation: variationImages.length,
+      description: descriptionImages.length,
+    };
+
+    if (restoreImageRows.length === 0) {
+      const [{ count: mainCount }, { count: varCount }, { count: descCount }] = await Promise.all([
+        db
+          .from("product_images")
+          .select("*", { count: "exact", head: true })
+          .eq("product_id", existing.id)
+          .eq("role", "main"),
+        db
+          .from("product_images")
+          .select("*", { count: "exact", head: true })
+          .eq("product_id", existing.id)
+          .eq("role", "variation"),
+        db
+          .from("product_images")
+          .select("*", { count: "exact", head: true })
+          .eq("product_id", existing.id)
+          .eq("role", "description"),
+      ]);
+      finalCounts = {
+        main: mainCount || 0,
+        variation: varCount || 0,
+        description: descCount || 0,
+      };
+    }
+
+    return {
+      product: restoredUpdate.data as SourceProductRecord,
+      itemNumber: formatItemNumber(existing.item_number),
+      isDuplicate: false,
+      wasRestored: true,
+      imageCounts: finalCounts,
     };
   }
 

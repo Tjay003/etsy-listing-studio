@@ -18,6 +18,10 @@ import {
   buildFlowAgentBrief,
   type PromptPackExportMode,
 } from "@/lib/scene-flow-agent";
+import {
+  resolveEffectiveSceneSlots,
+  type SceneSlotConfig,
+} from "@/lib/scene-blueprint";
 
 export interface PromptPackImageSource {
   id: string;
@@ -139,7 +143,11 @@ export async function updateScenePromptPackSelections(
   packId: string,
   updates: {
     flowReferenceImageId?: string | null;
-    promptSelections?: Array<{ id: string; referenceImageId: string | null }>;
+    promptSelections?: Array<{
+      id: string;
+      referenceImageId?: string | null;
+      prompt?: string;
+    }>;
   }
 ): Promise<ScenePromptPackPayload> {
   const { data: existing, error: loadErr } = await db
@@ -163,13 +171,23 @@ export async function updateScenePromptPackSelections(
   let nextPrompts = Array.isArray(currentPack.prompts) ? [...currentPack.prompts] : [];
   if (updates.promptSelections && updates.promptSelections.length > 0) {
     const selectionMap = new Map(
-      updates.promptSelections.map((s) => [s.id, s.referenceImageId])
+      updates.promptSelections.map((s) => [s.id, s])
     );
-    nextPrompts = nextPrompts.map((item) =>
-      selectionMap.has(item.id)
-        ? { ...item, referenceImageId: selectionMap.get(item.id) ?? null }
-        : item
-    );
+    nextPrompts = nextPrompts.map((item) => {
+      const patch = selectionMap.get(item.id);
+      if (!patch) return item;
+      return {
+        ...item,
+        referenceImageId:
+          patch.referenceImageId !== undefined
+            ? patch.referenceImageId
+            : item.referenceImageId,
+        prompt:
+          typeof patch.prompt === "string" && patch.prompt.trim().length > 0
+            ? patch.prompt
+            : item.prompt,
+      };
+    });
   }
 
   const { data: updated, error: updateErr } = await db
@@ -207,6 +225,7 @@ export function buildScenePromptPackInstruction(params: {
   specs?: Record<string, unknown>;
   supplierDescription?: string | null;
   sceneDesignTheme?: string | null;
+  sceneSlots?: SceneSlotConfig[] | null;
   sheetPath: string;
 }): string {
   const specsText =
@@ -214,9 +233,22 @@ export function buildScenePromptPackInstruction(params: {
       ? JSON.stringify(params.specs, null, 2)
       : "{}";
   const trimmedTheme = params.sceneDesignTheme?.trim() ?? "";
+  const effectiveSlots = resolveEffectiveSceneSlots(params.sceneSlots);
+  const slotLines = effectiveSlots.map((slot, idx) => {
+    const custom = slot.mode === "custom" ? slot.prompt.trim() : "";
+    return custom
+      ? `   ${idx + 1}. id="${slot.id}", label="${slot.label}" -> CUSTOM DIRECTION (adapt to this product's exact geometry & analysis): ${custom}`
+      : `   ${idx + 1}. id="${slot.id}", label="${slot.label}" -> AUTO: invent a product-appropriate setting/angle matching this label and \`analysis\`.`;
+  });
+  const examplePrompts = effectiveSlots
+    .map(
+      (slot, idx) =>
+        `{"id":${JSON.stringify(slot.id)},"label":${JSON.stringify(slot.label)},"prompt":"...","tileNumber":${idx + 1}}`
+    )
+    .join(",");
 
   return [
-    "You are an Etsy product photography director preparing Image-to-Image (I2I) prompts for external free AI generators (Google Flow, Gemini, ChatGPT).",
+    "You are an Etsy product photography director preparing Image-to-Image (I2I) prompts for external free AI generators (Google Flow, Gemini, ChatGPT) and Cloud I2I generators.",
     `Inspect the 48-tile product contact sheet image at: ${params.sheetPath}`,
     "Each tile is labeled with a 1-based badge (#1, #2, etc.).",
     "",
@@ -237,9 +269,11 @@ export function buildScenePromptPackInstruction(params: {
     "2. Base ALL prompts on that `analysis` conclusion (and the shop theme baseline if provided above).",
     "3. Select the single cleanest, unobstructed product tile number for `flowTileNumber`.",
     "4. Write `flowPrompt`: 1-2 crisp sentences for batch I2I generation (where the tool outputs 4 separate single-image variations from one prompt). It MUST describe ONE full-frame standalone Etsy lifestyle scene tailored to `analysis` (never a numbered list of multiple scenes, never a grid, collage, or split-panel image) and explicitly instruct the model to preserve the exact product geometry, text, labels, colors, and proportions in a single full-bleed photo.",
-    "5. Write `prompts`: an array of 4 objects (`id`, `label`, `prompt`, `tileNumber`), each a short, crisp natural-language I2I instruction for ONE standalone full-frame photo (no grid or collage) paired with the best matching 1-based `tileNumber` from the contact sheet. Choose 4 distinct, product-appropriate angles/settings derived from `analysis`. Every prompt must explicitly preserve the product's exact geometry, printed text, labels, and finish.",
+    `5. Write \`prompts\`: an array of exactly ${effectiveSlots.length} objects (\`id\`, \`label\`, \`prompt\`, \`tileNumber\`) matching these configured Shop Scene Slots in order:`,
+    ...slotLines,
+    "   Each prompt must be a short, crisp natural-language I2I instruction for ONE standalone full-frame photo (no grid or collage) paired with the best matching 1-based `tileNumber` from the contact sheet, and must explicitly preserve the product's exact geometry, printed text, labels, and finish.",
     "6. Respond with ONLY a strict raw JSON object matching this exact schema (no markdown fences, no commentary):",
-    '{"analysis":{"productType":"...","scaleAndSetting":"...","rationale":"..."},"flowPrompt":"...","flowTileNumber":1,"prompts":[{"id":"scene-1","label":"...","prompt":"...","tileNumber":1},{"id":"scene-2","label":"...","prompt":"...","tileNumber":2},{"id":"scene-3","label":"...","prompt":"...","tileNumber":3},{"id":"scene-4","label":"...","prompt":"...","tileNumber":4}]}',
+    `{"analysis":{"productType":"...","scaleAndSetting":"...","rationale":"..."},"flowPrompt":"...","flowTileNumber":1,"prompts":[${examplePrompts}]}`,
   ]
     .filter(Boolean)
     .join("\n");
@@ -417,12 +451,111 @@ function slugifyLabel(value: string): string {
   return slug || "scene";
 }
 
+const UI_ICON_PATH_REGEX = /\/\d{1,2}x\d{1,2}\.(png|webp|avif|gif|svg)/i;
+
+export function isUiIconUrl(url?: string | null): boolean {
+  if (!url) return false;
+  return UI_ICON_PATH_REGEX.test(url);
+}
+
+function isUsableRefImage(
+  id: string | null | undefined,
+  imagesById: Map<string, PromptPackImageSource>
+): id is string {
+  if (!id) return false;
+  const source = imagesById.get(id);
+  if (!source) return false;
+  return !isUiIconUrl(source.remote_url);
+}
+
+function resolvePromptItemRefId(
+  item: ScenePromptPackPayload["prompts"][number],
+  imagesById: Map<string, PromptPackImageSource>,
+  orderedImageIds?: string[]
+): string | null {
+  if (isUsableRefImage(item.referenceImageId, imagesById)) {
+    return item.referenceImageId;
+  }
+  const tileNum = (item as { tileNumber?: unknown }).tileNumber;
+  if (
+    typeof tileNum === "number" &&
+    Number.isInteger(tileNum) &&
+    tileNum >= 1 &&
+    orderedImageIds &&
+    tileNum <= orderedImageIds.length
+  ) {
+    const mappedId = orderedImageIds[tileNum - 1];
+    if (isUsableRefImage(mappedId, imagesById)) {
+      return mappedId;
+    }
+  }
+  return null;
+}
+
+function resolvePrimaryRefId(
+  pack: ScenePromptPackPayload,
+  imagesById: Map<string, PromptPackImageSource>,
+  fallbackRefId?: string | null,
+  orderedImageIds?: string[]
+): string | null {
+  const candidates: Array<string | null | undefined> = [
+    pack.flow_reference_image_id,
+    ...pack.prompts.map((p) => resolvePromptItemRefId(p, imagesById, orderedImageIds)),
+    fallbackRefId,
+    ...(orderedImageIds ?? []),
+    ...Array.from(imagesById.keys()),
+  ];
+  for (const id of candidates) {
+    if (isUsableRefImage(id, imagesById)) {
+      return id;
+    }
+  }
+  return null;
+}
+
+function collectSecondaryRefIds(
+  pack: ScenePromptPackPayload,
+  imagesById: Map<string, PromptPackImageSource>,
+  primaryRefId: string | null,
+  limit = 2,
+  orderedImageIds?: string[]
+): string[] {
+  const secondaryIds: string[] = [];
+  for (const item of pack.prompts) {
+    const refId = resolvePromptItemRefId(item, imagesById, orderedImageIds);
+    if (!refId || refId === primaryRefId || secondaryIds.includes(refId)) {
+      continue;
+    }
+    secondaryIds.push(refId);
+    if (secondaryIds.length >= limit) return secondaryIds;
+  }
+  const fallbackPool = orderedImageIds?.length
+    ? orderedImageIds
+    : Array.from(imagesById.keys());
+  for (const refId of fallbackPool) {
+    if (
+      refId === primaryRefId ||
+      secondaryIds.includes(refId) ||
+      !isUsableRefImage(refId, imagesById)
+    ) {
+      continue;
+    }
+    secondaryIds.push(refId);
+    if (secondaryIds.length >= limit) break;
+  }
+  return secondaryIds;
+}
+
 export async function buildPromptPackZip(
   pack: ScenePromptPackPayload,
   imagesById: Map<string, PromptPackImageSource>,
   mode: PromptPackExportMode,
   fetchImage: typeof fetchImageBuffer = fetchImageBuffer,
-  options?: { productTitle?: string | null }
+  options?: {
+    productTitle?: string | null;
+    fallbackReferenceImageId?: string | null;
+    orderedImageIds?: string[];
+  }
 ): Promise<{ zipBuffer: Buffer; filename: string }> {
   const zip = new JSZip();
   const warnings: string[] = [];
@@ -453,8 +586,12 @@ export async function buildPromptPackZip(
       prompts: pack.prompts,
     });
 
-    const primaryRefId =
-      pack.flow_reference_image_id || pack.prompts[0]?.referenceImageId || null;
+    const primaryRefId = resolvePrimaryRefId(
+      pack,
+      imagesById,
+      options?.fallbackReferenceImageId,
+      options?.orderedImageIds
+    );
     const primarySource = primaryRefId ? imagesById.get(primaryRefId) : undefined;
     if (primaryRefId && primarySource) {
       const fetched = await tryFetchImage(primaryRefId, primarySource);
@@ -464,14 +601,14 @@ export async function buildPromptPackZip(
       }
     }
 
-    // Include up to 2 distinct secondary reference angles from the 4 prompts
-    const secondaryIds: string[] = [];
-    for (const item of pack.prompts) {
-      const refId = item.referenceImageId;
-      if (!refId || refId === primaryRefId || secondaryIds.includes(refId)) continue;
-      secondaryIds.push(refId);
-      if (secondaryIds.length >= 2) break;
-    }
+    // Include up to 2 distinct secondary reference angles
+    const secondaryIds = collectSecondaryRefIds(
+      pack,
+      imagesById,
+      primaryRefId,
+      2,
+      options?.orderedImageIds
+    );
 
     for (let i = 0; i < secondaryIds.length; i += 1) {
       const refId = secondaryIds[i];
@@ -515,7 +652,12 @@ export async function buildPromptPackZip(
 
   if (mode === "flow") {
     zip.file("prompt.txt", pack.flow_prompt);
-    const refId = pack.flow_reference_image_id;
+    const refId = resolvePrimaryRefId(
+      pack,
+      imagesById,
+      options?.fallbackReferenceImageId,
+      options?.orderedImageIds
+    );
     const refSource = refId ? imagesById.get(refId) : undefined;
     if (refId && refSource) {
       const fetched = await tryFetchImage(refId, refSource);
@@ -622,5 +764,155 @@ export async function buildCleanScenesZip(
   return {
     zipBuffer,
     filename: `clean-scenes-${productId.slice(0, 8)}.zip`,
+  };
+}
+
+export interface BatchFlowAgentZipEntry {
+  productId: string;
+  itemNumber: string;
+  title: string;
+  fallbackReferenceImageId?: string | null;
+  orderedImageIds?: string[];
+  pack: ScenePromptPackPayload | null;
+  imagesById: Map<string, PromptPackImageSource>;
+}
+
+export async function buildBatchFlowAgentZip(
+  entries: BatchFlowAgentZipEntry[],
+  fetchImage: typeof fetchImageBuffer = fetchImageBuffer
+): Promise<{
+  zipBuffer: Buffer;
+  filename: string;
+  includedCount: number;
+  skippedItems: string[];
+}> {
+  const zip = new JSZip();
+  const includedLines: string[] = [];
+  const skippedItems: string[] = [];
+  const includedItemNumbers: string[] = [];
+
+  for (const entry of entries) {
+    if (!entry.pack || !Array.isArray(entry.pack.prompts) || entry.pack.prompts.length === 0) {
+      skippedItems.push(`#${entry.itemNumber} — ${entry.title}`);
+      continue;
+    }
+
+    const pack = entry.pack;
+    const folder = `${entry.itemNumber}-${slugifyLabel(entry.title).slice(0, 36)}`;
+    const warnings: string[] = [];
+    const brief = buildFlowAgentBrief({
+      productTitle: entry.title,
+      analysis: pack.analysis,
+      prompts: pack.prompts,
+    });
+
+    async function tryFetchBatchImage(
+      refId: string,
+      refSource: PromptPackImageSource
+    ): Promise<{ buffer: Buffer; contentType: string } | null> {
+      try {
+        return await fetchImage({
+          storageKind: refSource.storage_kind || "remote_cdn",
+          remoteUrl: refSource.remote_url,
+          r2Key: refSource.r2_key,
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to fetch image";
+        warnings.push(
+          `Could not include image ${refId} (${refSource.remote_url || refSource.r2_key || "unknown"}): ${msg}`
+        );
+        return null;
+      }
+    }
+
+    const primaryRefId = resolvePrimaryRefId(
+      pack,
+      entry.imagesById,
+      entry.fallbackReferenceImageId,
+      entry.orderedImageIds
+    );
+    const primarySource = primaryRefId ? entry.imagesById.get(primaryRefId) : undefined;
+    if (primaryRefId && primarySource) {
+      const fetched = await tryFetchBatchImage(primaryRefId, primarySource);
+      if (fetched) {
+        const ext = extFromContentType(fetched.contentType);
+        zip.file(`${folder}/${entry.itemNumber}-ref-main.${ext}`, fetched.buffer);
+      }
+    }
+
+    const secondaryIds = collectSecondaryRefIds(
+      pack,
+      entry.imagesById,
+      primaryRefId,
+      2,
+      entry.orderedImageIds
+    );
+
+    for (let i = 0; i < secondaryIds.length; i += 1) {
+      const refId = secondaryIds[i];
+      const refSource = entry.imagesById.get(refId);
+      if (!refSource) continue;
+      const fetched = await tryFetchBatchImage(refId, refSource);
+      if (fetched) {
+        const ext = extFromContentType(fetched.contentType);
+        zip.file(`${folder}/${entry.itemNumber}-ref-angle-${i + 1}.${ext}`, fetched.buffer);
+      }
+    }
+
+    zip.file(`${folder}/01-agent-instructions.txt`, brief.agentInstructions);
+    zip.file(`${folder}/02-agent-batch-prompt.txt`, brief.batchPrompt);
+    zip.file(`${folder}/03-veo-video-prompt.txt`, brief.videoPrompt);
+
+    if (warnings.length > 0) {
+      zip.file(`${folder}/IMAGE_FETCH_NOTES.txt`, warnings.join("\n"));
+    }
+
+    includedItemNumbers.push(entry.itemNumber);
+    includedLines.push(
+      `- ${folder}/ (${pack.prompts.length} scenes) — ${entry.title}`
+    );
+  }
+
+  const checklistLines = [
+    "Google Flow Agent — Batch Export Checklist",
+    "==========================================",
+    "",
+    `Included products (${includedLines.length}):`,
+    ...(includedLines.length > 0 ? includedLines : ["(none)"]),
+    "",
+  ];
+
+  if (skippedItems.length > 0) {
+    checklistLines.push(
+      `Skipped products without I2I prompt packs (${skippedItems.length}):`,
+      ...skippedItems.map((s) => `- ${s}`),
+      ""
+    );
+  }
+
+  checklistLines.push(
+    "4-Step Google Flow Agent Workflow (Zero Product Bleed):",
+    "1. Open a fresh Google Flow project/tab per product folder: https://labs.google/fx/tools/flow",
+    "2. Drag the folder's *-ref-*.jpg files into Ingredients.",
+    "3. Toggle Agent mode -> paste 01-agent-instructions.txt once -> paste 02-agent-batch-prompt.txt to generate all scenes.",
+    "4. (Optional) Use your best Hero image + 03-veo-video-prompt.txt in Frames to Video, then drop outputs into Studio's Batch Drop Generated Scenes.",
+    ""
+  );
+
+  zip.file("00-BATCH-CHECKLIST.txt", checklistLines.join("\n"));
+
+  const firstItem = includedItemNumbers[0] || "empty";
+  const lastItem = includedItemNumbers[includedItemNumbers.length - 1] || firstItem;
+  const filename =
+    includedItemNumbers.length >= 2
+      ? `flow-batch-${firstItem}-to-${lastItem}.zip`
+      : `flow-batch-${firstItem}.zip`;
+
+  const zipBuffer = await zip.generateAsync({ type: "nodebuffer" });
+  return {
+    zipBuffer,
+    filename,
+    includedCount: includedLines.length,
+    skippedItems,
   };
 }

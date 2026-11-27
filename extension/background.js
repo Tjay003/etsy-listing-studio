@@ -19,6 +19,88 @@ function extractAliExpressId(urlStr) {
   return match ? match[1] : "";
 }
 
+function isAllowedAliDomain(urlStr) {
+  try {
+    const hostname = new URL(urlStr).hostname.toLowerCase();
+    return (
+      hostname.endsWith("aliexpress.com") ||
+      hostname.endsWith("aliexpress.us") ||
+      hostname.endsWith("alicdn.com") ||
+      hostname.endsWith("aliexpress-media.com")
+    );
+  } catch (e) {
+    return false;
+  }
+}
+
+function cleanDescImageUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== "string") return "";
+  let imgUrl = rawUrl
+    .replace(/\\u002F/gi, "/")
+    .replace(/\\\//g, "/")
+    .trim();
+
+  imgUrl = imgUrl
+    .replace(/_\d+x\d+[^.]*\.(jpg|png|jpeg|webp)/i, ".$1")
+    .replace(/_\d+x\d+.*$/, "")
+    .replace(/_Q\d+.*$/, "")
+    .replace(/_\.webp$/i, "");
+
+  if (imgUrl.startsWith("//")) {
+    imgUrl = "https:" + imgUrl;
+  }
+
+  const lower = imgUrl.toLowerCase();
+  if (
+    !imgUrl.startsWith("http") ||
+    lower.includes(".svg") ||
+    lower.includes(".gif") ||
+    lower.includes("avatar") ||
+    lower.includes("icon") ||
+    lower.includes("1x1")
+  ) {
+    return "";
+  }
+
+  return imgUrl;
+}
+
+function extractImagesFromDescHtml(html) {
+  if (!html || typeof html !== "string") return [];
+  const normalizedHtml = html.replace(/\\u002F/gi, "/").replace(/\\\//g, "/");
+  const regex =
+    /(?:https?:)?\/\/[^\s"'<>\\]*?(?:alicdn\.com|aliexpress-media\.com)[^\s"'<>\\]*?(?:\.(?:jpg|png|jpeg|webp)|\/kf\/[a-zA-Z0-9_-]+)[^\s"'<>\\]*/gi;
+  const images = new Set();
+  let m;
+  while ((m = regex.exec(normalizedHtml)) !== null) {
+    const cleaned = cleanDescImageUrl(m[0]);
+    if (cleaned) {
+      images.add(cleaned);
+    }
+  }
+  return Array.from(images);
+}
+
+async function cacheInterceptedDescImages(tabId, cleanTabUrl, imgArray) {
+  if (!tabId || !Array.isArray(imgArray) || imgArray.length === 0) return;
+  const cacheKey = `desc_${tabId}`;
+  const existing = await chrome.storage.session.get([cacheKey]);
+  const cacheData = existing[cacheKey] || {};
+  let mergedImages;
+  if (cacheData.tabUrl === cleanTabUrl) {
+    mergedImages = new Set([...(cacheData.images || []), ...imgArray]);
+  } else {
+    mergedImages = new Set(imgArray);
+  }
+  await chrome.storage.session.set({
+    [cacheKey]: {
+      tabUrl: cleanTabUrl,
+      images: Array.from(mergedImages),
+      timestamp: Date.now(),
+    },
+  });
+}
+
 // ------------------------------------------
 // 1. XHR DESCRIPTION IMAGE INTERCEPTION
 // ------------------------------------------
@@ -45,18 +127,7 @@ chrome.webRequest.onCompleted.addListener(
       realDescUrl.includes("description");
 
     if (!isDescUrl) return;
-
-    try {
-      const hostname = new URL(realDescUrl).hostname;
-      const isAllowedDomain =
-        hostname.endsWith("aliexpress.com") ||
-        hostname.endsWith("aliexpress.us") ||
-        hostname.endsWith("alicdn.com") ||
-        hostname.endsWith("aliexpress-media.com");
-      if (!isAllowedDomain) return;
-    } catch (e) {
-      return;
-    }
+    if (!isAllowedAliDomain(realDescUrl)) return;
 
     chrome.tabs.get(tabId, (tab) => {
       if (chrome.runtime.lastError || !tab || !tab.url) return;
@@ -64,9 +135,6 @@ chrome.webRequest.onCompleted.addListener(
 
       fetch(realDescUrl, {
         headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-          Referer: "https://www.aliexpress.us/",
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         },
       })
@@ -75,37 +143,9 @@ chrome.webRequest.onCompleted.addListener(
           return res.text();
         })
         .then((html) => {
-          const regex =
-            /(?:https?:)?\/\/[^\s"'<>]*?(?:alicdn\.com|aliexpress-media\.com)[^\s"'<>]*?(?:\.(?:jpg|png|jpeg|webp)|\/kf\/[a-zA-Z0-9_-]+)[^\s"'<>]*/gi;
-          const images = new Set();
-          let m;
-          while ((m = regex.exec(html)) !== null) {
-            let imgUrl = m[0];
-            imgUrl = imgUrl
-              .replace(/_\d+x\d+[^.]*\.(jpg|png|jpeg|webp)/, ".$1")
-              .replace(/_\.webp$/, "");
-            if (imgUrl.startsWith("//")) imgUrl = "https:" + imgUrl;
-            images.add(imgUrl);
-          }
-          const imgArray = Array.from(images);
+          const imgArray = extractImagesFromDescHtml(html);
           if (imgArray.length > 0) {
-            const cacheKey = `desc_${tabId}`;
-            chrome.storage.session.get([cacheKey], (existing) => {
-              const cacheData = existing[cacheKey] || {};
-              let mergedImages = new Set();
-              if (cacheData.tabUrl === cleanTabUrl) {
-                mergedImages = new Set([...(cacheData.images || []), ...imgArray]);
-              } else {
-                mergedImages = new Set(imgArray);
-              }
-              chrome.storage.session.set({
-                [cacheKey]: {
-                  tabUrl: cleanTabUrl,
-                  images: Array.from(mergedImages),
-                  timestamp: Date.now(),
-                },
-              });
-            });
+            return cacheInterceptedDescImages(tabId, cleanTabUrl, imgArray);
           }
         })
         .catch((err) => {
@@ -331,8 +371,8 @@ async function processQueueItemOnce() {
       chrome.tabs.onUpdated.addListener(listener);
     });
 
-    // Wait 1200ms for client hydration
-    await new Promise((r) => setTimeout(r, 1200));
+    // Wait 2200ms for client hydration (SKU variants & gallery thumbnails)
+    await new Promise((r) => setTimeout(r, 2200));
 
     item.status = "scraping";
     await setQueueState(queue);
@@ -396,6 +436,37 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     getInterceptedDescImages(tabId, request.tabUrl).then((images) => {
       sendResponse({ images });
     });
+    return true;
+  }
+
+  if (request.action === "FETCH_DESC_URL") {
+    (async () => {
+      try {
+        const rawUrl = request.url;
+        if (!rawUrl || !isAllowedAliDomain(rawUrl)) {
+          sendResponse({ success: false, images: [], error: "Unsupported description URL domain" });
+          return;
+        }
+        const res = await fetch(rawUrl, {
+          headers: {
+            Accept: "text/html,application/json,*/*",
+          },
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const html = await res.text();
+        const imgArray = extractImagesFromDescHtml(html);
+        const tabId = request.tabId ?? sender.tab?.id;
+        const cleanTabUrl = getCleanUrlPath(request.tabUrl || sender.tab?.url || "");
+        if (imgArray.length > 0 && tabId) {
+          await cacheInterceptedDescImages(tabId, cleanTabUrl, imgArray);
+        }
+        sendResponse({ success: true, images: imgArray });
+      } catch (err) {
+        sendResponse({ success: false, images: [], error: err.message });
+      }
+    })();
     return true;
   }
 

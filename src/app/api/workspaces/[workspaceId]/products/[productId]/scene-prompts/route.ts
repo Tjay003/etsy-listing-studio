@@ -98,7 +98,8 @@ export async function PATCH(
           body.flowReferenceImageId !== undefined
             ? body.flowReferenceImageId
             : body.flow_reference_image_id,
-        promptSelections: body.promptSelections ?? body.prompt_selections,
+        promptSelections:
+          body.promptSelections ?? body.prompt_selections ?? body.prompts,
       }
     );
 

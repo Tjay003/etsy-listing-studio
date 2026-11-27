@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { ingestAliExpressProduct } from "@/services/ingest-service";
 
@@ -39,11 +40,15 @@ export async function POST(
       overwriteIfExists: Boolean(body.overwriteIfExists),
     });
 
+    revalidatePath("/catalog");
+    revalidatePath("/studio");
+
     return NextResponse.json({
       ok: true,
       product: result.product,
       itemNumber: result.itemNumber,
       isDuplicate: result.isDuplicate,
+      wasRestored: Boolean(result.wasRestored),
       imageCounts: result.imageCounts,
     });
   } catch (err: unknown) {

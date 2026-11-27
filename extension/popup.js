@@ -154,7 +154,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     chrome.runtime.sendMessage({ action: "HARVEST_ACTIVE_TAB" }, async (res) => {
       btnSendActive.disabled = false;
       if (res && res.success) {
-        btnSendActive.textContent = `✓ Saved as ${res.itemNumber}!`;
+        btnSendActive.textContent = res.wasRestored
+          ? `✓ Restored ${res.itemNumber}!`
+          : `✓ Saved as ${res.itemNumber}!`;
         // Advance next item target in UI
         if (currentSession?.activeShop) {
           currentSession.activeShop.next_item_number =

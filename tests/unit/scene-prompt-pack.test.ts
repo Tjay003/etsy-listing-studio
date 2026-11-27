@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
 import {
+  buildBatchFlowAgentZip,
   buildPromptPackZip,
   buildScenePromptPackInstruction,
   parseScenePromptOutput,
@@ -8,6 +9,11 @@ import {
   type PromptPackImageSource,
 } from "@/services/scene-prompt-service";
 import { buildFlowAgentBrief } from "@/lib/scene-flow-agent";
+import {
+  DEFAULT_SCENE_SLOTS,
+  ETSY_6_SCENE_SLOTS,
+  resolveEffectiveSceneSlots,
+} from "@/lib/scene-blueprint";
 import type { ScenePromptPackPayload } from "@/lib/domain/contracts";
 
 const validOutput = {
@@ -70,7 +76,18 @@ describe("parseScenePromptOutput", () => {
     ).toThrow(/cli failure/);
     expect(() =>
       parseScenePromptOutput(
-        JSON.stringify({ ...validOutput, prompts: validOutput.prompts.slice(0, 2) })
+        JSON.stringify({ ...validOutput, prompts: [] })
+      )
+    ).toThrow();
+    expect(() =>
+      parseScenePromptOutput(
+        JSON.stringify({
+          ...validOutput,
+          prompts: Array.from({ length: 11 }, (_, i) => ({
+            ...validOutput.prompts[0],
+            id: `scene-${i + 1}`,
+          })),
+        })
       )
     ).toThrow();
   });
@@ -271,6 +288,54 @@ describe("buildFlowAgentBrief", () => {
   });
 });
 
+describe("resolveEffectiveSceneSlots & blueprint instruction", () => {
+  it("falls back to DEFAULT_SCENE_SLOTS when null, empty, or all disabled", () => {
+    expect(resolveEffectiveSceneSlots(null)).toEqual(DEFAULT_SCENE_SLOTS);
+    expect(resolveEffectiveSceneSlots([])).toEqual(DEFAULT_SCENE_SLOTS);
+    expect(
+      resolveEffectiveSceneSlots(
+        DEFAULT_SCENE_SLOTS.map((s) => ({ ...s, enabled: false }))
+      )
+    ).toEqual(DEFAULT_SCENE_SLOTS);
+  });
+
+  it("filters disabled slots and caps at 10 active slots", () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => ({
+      id: `s-${i + 1}`,
+      label: `Scene ${i + 1}`,
+      mode: "auto" as const,
+      prompt: "",
+      enabled: i !== 1, // disable index 1
+    }));
+    const effective = resolveEffectiveSceneSlots(twelve);
+    expect(effective).toHaveLength(10);
+    expect(effective.some((s) => s.id === "s-2")).toBe(false);
+  });
+
+  it("injects 6-slot blueprint and custom slot directions into buildScenePromptPackInstruction", () => {
+    const customSlots = ETSY_6_SCENE_SLOTS.map((slot, idx) =>
+      idx === 4
+        ? {
+            ...slot,
+            mode: "custom" as const,
+            prompt: "Lamp switched ON at dusk against textured plaster wall.",
+          }
+        : slot
+    );
+    const instruction = buildScenePromptPackInstruction({
+      productTitle: "Bauhaus Lamp",
+      sheetPath: "/tmp/sheet.png",
+      sceneSlots: customSlots,
+    });
+
+    expect(instruction).toContain("an array of exactly 6 objects");
+    expect(instruction).toContain("Warm Evening / Mood");
+    expect(instruction).toContain(
+      "CUSTOM DIRECTION (adapt to this product's exact geometry & analysis): Lamp switched ON at dusk against textured plaster wall."
+    );
+  });
+});
+
 describe("buildScenePromptPackInstruction", () => {
   it("injects Shop Scene Design Theme / Inspo Baseline when provided", () => {
     const instruction = buildScenePromptPackInstruction({
@@ -299,5 +364,196 @@ describe("buildScenePromptPackInstruction", () => {
 
     expect(omitted).not.toContain("Shop Scene Design Theme / Inspo Baseline");
     expect(blank).not.toContain("Shop Scene Design Theme / Inspo Baseline");
+  });
+});
+
+describe("buildBatchFlowAgentZip", () => {
+  it("bundles numbered product folders, checklist, and skips items without prompt packs", async () => {
+    const pack7: ScenePromptPackPayload = {
+      id: "pack-7",
+      workspace_id: "ws-1",
+      product_id: "prod-7",
+      job_id: "job-7",
+      analysis: {
+        productType: "Bauhaus Sling Chair",
+        scaleAndSetting: "Lounge chair in sunlit living room",
+        rationale: "Shows tubular steel frame.",
+      },
+      flow_prompt: "Flow prompt",
+      flow_reference_image_id: "img-main",
+      prompts: validOutput.prompts.map((p) => ({
+        ...p,
+        referenceImageId: "img-main",
+      })),
+      created_at: "2026-11-27T00:00:00.000Z",
+      updated_at: "2026-11-27T00:00:00.000Z",
+    };
+
+    const imagesById = new Map<string, PromptPackImageSource>([
+      ["img-main", { id: "img-main", storage_kind: "remote_cdn", remote_url: "https://cdn.example.com/main.jpg", r2_key: null }],
+      ["img-2", { id: "img-2", storage_kind: "remote_cdn", remote_url: "https://cdn.example.com/angle2.png", r2_key: null }],
+    ]);
+
+    const fakeFetch = vi.fn(async ({ remoteUrl }: { remoteUrl?: string | null }) => ({
+      buffer: Buffer.from(`img:${remoteUrl}`),
+      contentType: remoteUrl?.endsWith(".png") ? "image/png" : "image/jpeg",
+    }));
+
+    const result = await buildBatchFlowAgentZip(
+      [
+        {
+          productId: "prod-7",
+          itemNumber: "007",
+          title: "Bauhaus Tubular Sling Chair",
+          pack: pack7,
+          imagesById,
+        },
+        {
+          productId: "prod-8",
+          itemNumber: "008",
+          title: "Pending Lamp",
+          pack: null,
+          imagesById: new Map(),
+        },
+      ],
+      fakeFetch
+    );
+
+    expect(result.includedCount).toBe(1);
+    expect(result.skippedItems).toEqual(["#008 — Pending Lamp"]);
+    expect(result.filename).toBe("flow-batch-007.zip");
+
+    const zip = await JSZip.loadAsync(result.zipBuffer);
+    const names = Object.keys(zip.files);
+    expect(names).toContain("00-BATCH-CHECKLIST.txt");
+    expect(names).toContain("007-bauhaus-tubular-sling-chair/007-ref-main.jpg");
+    expect(names).toContain("007-bauhaus-tubular-sling-chair/01-agent-instructions.txt");
+    expect(names).toContain("007-bauhaus-tubular-sling-chair/02-agent-batch-prompt.txt");
+    expect(names).toContain("007-bauhaus-tubular-sling-chair/03-veo-video-prompt.txt");
+
+    const checklist = await zip.file("00-BATCH-CHECKLIST.txt")?.async("string");
+    expect(checklist).toContain("Included products (1):");
+    expect(checklist).toContain("#008 — Pending Lamp");
+  });
+
+  it("falls back to fallbackReferenceImageId and imagesById when pack reference IDs are null", async () => {
+    const nullRefPack: ScenePromptPackPayload = {
+      id: "pack-4",
+      workspace_id: "ws-1",
+      product_id: "prod-4",
+      job_id: "job-4",
+      analysis: {
+        productType: "Console Table",
+        scaleAndSetting: "Entryway console table",
+        rationale: "Fits foyer wall.",
+      },
+      flow_prompt: "Flow prompt",
+      flow_reference_image_id: null,
+      prompts: validOutput.prompts.map((p) => ({
+        ...p,
+        referenceImageId: null,
+      })),
+      created_at: "2026-11-27T00:00:00.000Z",
+      updated_at: "2026-11-27T00:00:00.000Z",
+    };
+
+    const imagesById = new Map<string, PromptPackImageSource>([
+      ["img-1", { id: "img-1", storage_kind: "remote_cdn", remote_url: "https://cdn.example.com/1.jpg", r2_key: null }],
+      ["img-2", { id: "img-2", storage_kind: "remote_cdn", remote_url: "https://cdn.example.com/2.png", r2_key: null }],
+      ["img-3", { id: "img-3", storage_kind: "remote_cdn", remote_url: "https://cdn.example.com/3.jpg", r2_key: null }],
+    ]);
+
+    const fakeFetch = vi.fn(async ({ remoteUrl }: { remoteUrl?: string | null }) => ({
+      buffer: Buffer.from(`img:${remoteUrl}`),
+      contentType: remoteUrl?.endsWith(".png") ? "image/png" : "image/jpeg",
+    }));
+
+    const result = await buildBatchFlowAgentZip(
+      [
+        {
+          productId: "prod-4",
+          itemNumber: "004",
+          title: "Rustic Wood Console Table",
+          fallbackReferenceImageId: "img-1",
+          pack: nullRefPack,
+          imagesById,
+        },
+      ],
+      fakeFetch
+    );
+
+    const zip = await JSZip.loadAsync(result.zipBuffer);
+    const names = Object.keys(zip.files);
+    expect(names).toContain("004-rustic-wood-console-table/004-ref-main.jpg");
+    expect(names).toContain("004-rustic-wood-console-table/004-ref-angle-1.png");
+    expect(names).toContain("004-rustic-wood-console-table/004-ref-angle-2.jpg");
+  });
+
+  it("resolves AI tileNumber via orderedImageIds and skips /48x48.png UI icon paths", async () => {
+    const tileOnlyPack: ScenePromptPackPayload = {
+      id: "pack-7-tiles",
+      workspace_id: "ws-1",
+      product_id: "prod-7",
+      job_id: "job-7",
+      analysis: {
+        productType: "Bauhaus Chair",
+        scaleAndSetting: "Living room armchair",
+        rationale: "Shows chrome frame.",
+      },
+      flow_prompt: "Flow prompt",
+      flow_reference_image_id: null,
+      prompts: [
+        { ...validOutput.prompts[0], tileNumber: 3, referenceImageId: null },
+        { ...validOutput.prompts[1], tileNumber: 1, referenceImageId: null },
+        { ...validOutput.prompts[2], tileNumber: 4, referenceImageId: null },
+        { ...validOutput.prompts[3], tileNumber: 3, referenceImageId: null },
+      ] as ScenePromptPackPayload["prompts"],
+      created_at: "2026-11-27T00:00:00.000Z",
+      updated_at: "2026-11-27T00:00:00.000Z",
+    };
+
+    const imagesById = new Map<string, PromptPackImageSource>([
+      ["img-1", { id: "img-1", storage_kind: "remote_cdn", remote_url: "https://cdn.example.com/hero.jpg", r2_key: null }],
+      ["img-icon", { id: "img-icon", storage_kind: "remote_cdn", remote_url: "https://ae-pic-a1.aliexpress-media.com/kf/S4d3b/48x48.png_.avif", r2_key: null }],
+      ["img-3", { id: "img-3", storage_kind: "remote_cdn", remote_url: "https://cdn.example.com/angle3.png", r2_key: null }],
+      ["img-4", { id: "img-4", storage_kind: "remote_cdn", remote_url: "https://cdn.example.com/detail4.jpg", r2_key: null }],
+    ]);
+
+    const fetchedUrls: string[] = [];
+    const fakeFetch = vi.fn(async ({ remoteUrl }: { remoteUrl?: string | null }) => {
+      if (remoteUrl) fetchedUrls.push(remoteUrl);
+      return {
+        buffer: Buffer.from(`img:${remoteUrl}`),
+        contentType: remoteUrl?.endsWith(".png") ? "image/png" : "image/jpeg",
+      };
+    });
+
+    const result = await buildBatchFlowAgentZip(
+      [
+        {
+          productId: "prod-7",
+          itemNumber: "007",
+          title: "Bauhaus Chair",
+          fallbackReferenceImageId: "img-1",
+          orderedImageIds: ["img-1", "img-icon", "img-3", "img-4"],
+          pack: tileOnlyPack,
+          imagesById,
+        },
+      ],
+      fakeFetch
+    );
+
+    expect(fetchedUrls).not.toContain("https://ae-pic-a1.aliexpress-media.com/kf/S4d3b/48x48.png_.avif");
+    expect(fetchedUrls).toEqual([
+      "https://cdn.example.com/angle3.png",
+      "https://cdn.example.com/hero.jpg",
+      "https://cdn.example.com/detail4.jpg",
+    ]);
+
+    const zip = await JSZip.loadAsync(result.zipBuffer);
+    const names = Object.keys(zip.files);
+    expect(names).toContain("007-bauhaus-chair/007-ref-main.png");
+    expect(names).toContain("007-bauhaus-chair/007-ref-angle-1.jpg");
+    expect(names).toContain("007-bauhaus-chair/007-ref-angle-2.jpg");
   });
 });

@@ -25,10 +25,28 @@ export interface BatchQueueModalProps {
 }
 
 type BatchFilter = "all" | "active" | "completed" | "failed";
+type KindFilter = "all" | "copy" | "i2i";
 
-interface BatchItem {
-  job: JobRecord;
+interface ProductQueueGroup {
+  productId: string;
   product: ProductWithDetails | null;
+  copyJob: JobRecord | null;
+  i2iJob: JobRecord | null;
+  sortRank: number;
+  latestCreatedAt: number;
+}
+
+function matchesStatusFilter(job: JobRecord, filter: BatchFilter): boolean {
+  if (filter === "active") {
+    return job.status === "queued" || job.status === "processing";
+  }
+  if (filter === "completed") {
+    return job.status === "completed";
+  }
+  if (filter === "failed") {
+    return job.status === "failed";
+  }
+  return true;
 }
 
 function getStatusSortRank(status: JobRecord["status"]): number {
@@ -78,6 +96,7 @@ export function BatchQueueModal({
   onCancelJob,
 }: BatchQueueModalProps) {
   const [filter, setFilter] = useState<BatchFilter>("all");
+  const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [cancellingJobId, setCancellingJobId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -97,43 +116,64 @@ export function BatchQueueModal({
     return map;
   }, [products]);
 
-  const batchItems = useMemo<BatchItem[]>(() => {
-    const latestByProduct = new Map<string, JobRecord>();
+  const { allJobs, productGroups } = useMemo(() => {
+    const latestByKey = new Map<string, JobRecord>();
     for (const job of jobs) {
       if (
         job.kind !== "copywriting.create" &&
-        job.kind !== "copywriting.tweak"
+        job.kind !== "copywriting.tweak" &&
+        job.kind !== "scene.prompts"
       ) {
         continue;
       }
-      const existing = latestByProduct.get(job.product_id);
+      const kindKey = job.kind === "scene.prompts" ? "i2i" : "copy";
+      const key = `${job.product_id}:${kindKey}`;
+      const existing = latestByKey.get(key);
       if (
         !existing ||
         new Date(job.created_at).getTime() >
           new Date(existing.created_at).getTime()
       ) {
-        latestByProduct.set(job.product_id, job);
+        latestByKey.set(key, job);
       }
     }
 
-    const items: BatchItem[] = Array.from(latestByProduct.values()).map(
-      (job) => ({
-        job,
-        product: productMap.get(job.product_id) ?? null,
-      })
-    );
+    const dedupedJobs = Array.from(latestByKey.values());
+    const groupsMap = new Map<string, ProductQueueGroup>();
 
-    items.sort((a, b) => {
-      const rankDiff =
-        getStatusSortRank(a.job.status) - getStatusSortRank(b.job.status);
-      if (rankDiff !== 0) return rankDiff;
-      return (
-        new Date(b.job.created_at).getTime() -
-        new Date(a.job.created_at).getTime()
-      );
+    for (const job of dedupedJobs) {
+      const createdAt = new Date(job.created_at).getTime();
+      const rank = getStatusSortRank(job.status);
+      const existingGroup = groupsMap.get(job.product_id);
+      if (!existingGroup) {
+        groupsMap.set(job.product_id, {
+          productId: job.product_id,
+          product: productMap.get(job.product_id) ?? null,
+          copyJob: job.kind === "scene.prompts" ? null : job,
+          i2iJob: job.kind === "scene.prompts" ? job : null,
+          sortRank: rank,
+          latestCreatedAt: createdAt,
+        });
+      } else {
+        if (job.kind === "scene.prompts") {
+          existingGroup.i2iJob = job;
+        } else {
+          existingGroup.copyJob = job;
+        }
+        existingGroup.sortRank = Math.min(existingGroup.sortRank, rank);
+        existingGroup.latestCreatedAt = Math.max(
+          existingGroup.latestCreatedAt,
+          createdAt
+        );
+      }
+    }
+
+    const groups = Array.from(groupsMap.values()).sort((a, b) => {
+      if (a.sortRank !== b.sortRank) return a.sortRank - b.sortRank;
+      return b.latestCreatedAt - a.latestCreatedAt;
     });
 
-    return items;
+    return { allJobs: dedupedJobs, productGroups: groups };
   }, [jobs, productMap]);
 
   const counts = useMemo(() => {
@@ -142,9 +182,14 @@ export function BatchQueueModal({
     let completed = 0;
     let failed = 0;
     let cancelled = 0;
+    let copyCount = 0;
+    let i2iCount = 0;
     let progressSum = 0;
 
-    for (const { job } of batchItems) {
+    for (const job of allJobs) {
+      if (job.kind === "scene.prompts") i2iCount++;
+      else copyCount++;
+
       if (job.status === "queued") queued++;
       else if (job.status === "processing") running++;
       else if (job.status === "completed") completed++;
@@ -159,34 +204,42 @@ export function BatchQueueModal({
     }
 
     const overallPercent =
-      batchItems.length > 0 ? Math.round(progressSum / batchItems.length) : 0;
+      allJobs.length > 0 ? Math.round(progressSum / allJobs.length) : 0;
 
     return {
-      total: batchItems.length,
+      listings: productGroups.length,
+      total: allJobs.length,
       queued,
       running,
       active: queued + running,
       completed,
       failed,
       cancelled,
+      copyCount,
+      i2iCount,
       overallPercent,
     };
-  }, [batchItems]);
+  }, [allJobs, productGroups.length]);
 
-  const filteredItems = useMemo(() => {
-    return batchItems.filter(({ job }) => {
-      if (filter === "active") {
-        return job.status === "queued" || job.status === "processing";
-      }
-      if (filter === "completed") {
-        return job.status === "completed";
-      }
-      if (filter === "failed") {
-        return job.status === "failed";
-      }
-      return true;
-    });
-  }, [batchItems, filter]);
+  const filteredGroups = useMemo(() => {
+    return productGroups
+      .map((group) => {
+        const copyVisible =
+          group.copyJob &&
+          (kindFilter === "all" || kindFilter === "copy") &&
+          matchesStatusFilter(group.copyJob, filter)
+            ? group.copyJob
+            : null;
+        const i2iVisible =
+          group.i2iJob &&
+          (kindFilter === "all" || kindFilter === "i2i") &&
+          matchesStatusFilter(group.i2iJob, filter)
+            ? group.i2iJob
+            : null;
+        return { group, copyVisible, i2iVisible };
+      })
+      .filter((entry) => Boolean(entry.copyVisible || entry.i2iVisible));
+  }, [productGroups, filter, kindFilter]);
 
   if (!open) return null;
 
@@ -226,8 +279,7 @@ export function BatchQueueModal({
                 Batch Queue Overview
               </h2>
               <p className="font-mono text-[11px] text-muted">
-                {counts.total} {counts.total === 1 ? "listing" : "listings"} in
-                copywriting queue · click any item to inspect its 6-stage flow
+                {counts.listings} {counts.listings === 1 ? "listing" : "listings"} · {counts.total} {counts.total === 1 ? "job" : "jobs"} in queue · click Inspect flow for stage details
               </p>
             </div>
           </div>
@@ -243,9 +295,9 @@ export function BatchQueueModal({
         </div>
 
         {/* Summary Bar & Filters */}
-        <div className="border-b-2 border-line bg-bg p-5 space-y-4">
+        <div className="border-b-2 border-line bg-bg p-5 space-y-3.5">
           {/* Overall Progress */}
-          <div className="rounded-control border-2 border-line bg-card p-4 space-y-3 shadow-hard-xs">
+          <div className="rounded-control border-2 border-line bg-card p-3.5 space-y-2.5 shadow-hard-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-mono text-xs font-bold uppercase tracking-wider text-muted">
                 Overall Batch Progress
@@ -255,7 +307,7 @@ export function BatchQueueModal({
               </span>
             </div>
 
-            <div className="h-3 w-full rounded-full border-2 border-line bg-bg-2 overflow-hidden">
+            <div className="h-2.5 w-full rounded-full border-2 border-line bg-bg-2 overflow-hidden">
               <div
                 className="h-full bg-accent transition-all duration-300"
                 style={{ width: `${counts.overallPercent}%` }}
@@ -264,195 +316,239 @@ export function BatchQueueModal({
           </div>
 
           {/* Filter Pills */}
-          <div className="flex flex-wrap items-center gap-2">
-            {(
-              [
-                { key: "all", label: "All", count: counts.total },
-                {
-                  key: "active",
-                  label: "Pending / Running",
-                  count: counts.active,
-                },
-                {
-                  key: "completed",
-                  label: "Completed",
-                  count: counts.completed,
-                },
-                { key: "failed", label: "Failed", count: counts.failed },
-              ] as const
-            ).map((pill) => {
-              const isActive = filter === pill.key;
-              return (
-                <button
-                  key={pill.key}
-                  type="button"
-                  onClick={() => setFilter(pill.key)}
-                  className={`inline-flex items-center gap-1.5 rounded-full border-2 border-line px-3 py-1 font-mono text-xs font-bold transition cursor-pointer ${
-                    isActive
-                      ? "bg-ink text-bg shadow-hard-xs"
-                      : "bg-card text-ink hover:bg-bg-2"
-                  }`}
-                >
-                  <span>{pill.label}</span>
-                  <span
-                    className={`rounded-full px-1.5 py-0.2 text-[10px] ${
-                      isActive ? "bg-accent text-white" : "bg-bg-2 text-muted"
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { key: "all", label: "All", count: counts.total },
+                  {
+                    key: "active",
+                    label: "Pending / Running",
+                    count: counts.active,
+                  },
+                  {
+                    key: "completed",
+                    label: "Completed",
+                    count: counts.completed,
+                  },
+                  { key: "failed", label: "Failed", count: counts.failed },
+                ] as const
+              ).map((pill) => {
+                const isActive = filter === pill.key;
+                return (
+                  <button
+                    key={pill.key}
+                    type="button"
+                    onClick={() => setFilter(pill.key)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border-2 border-line px-3 py-1 font-mono text-xs font-bold transition cursor-pointer ${
+                      isActive
+                        ? "bg-ink text-bg shadow-hard-xs"
+                        : "bg-card text-ink hover:bg-bg-2"
                     }`}
                   >
-                    {pill.count}
-                  </span>
-                </button>
-              );
-            })}
+                    <span>{pill.label}</span>
+                    <span
+                      className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                        isActive ? "bg-accent text-white" : "bg-bg-2 text-muted"
+                      }`}
+                    >
+                      {pill.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Kind Segmented Filter (All / Copy / I2I) */}
+            <div className="inline-flex rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs">
+              {(
+                [
+                  { key: "all", label: "All Types", activeClass: "bg-ink text-bg" },
+                  { key: "copy", label: `Copy (${counts.copyCount})`, activeClass: "bg-[#0369A1] text-white" },
+                  { key: "i2i", label: `I2I (${counts.i2iCount})`, activeClass: "bg-[#6D28D9] text-white" },
+                ] as const
+              ).map((tab, idx) => {
+                const isActive = kindFilter === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setKindFilter(tab.key)}
+                    className={`px-2.5 py-1 font-mono text-[11px] font-bold transition cursor-pointer ${
+                      idx > 0 ? "border-l-2 border-line" : ""
+                    } ${
+                      isActive ? tab.activeClass : "bg-card text-ink hover:bg-bg-2"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* Scrollable Job List */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-2.5 bg-card">
-          {filteredItems.length === 0 ? (
+        {/* Scrollable Grouped Job List */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-card">
+          {filteredGroups.length === 0 ? (
             <div className="rounded-control border-2 border-dashed border-line bg-bg-2 p-10 text-center">
               <p className="font-display text-sm font-bold text-ink">
                 {counts.total === 0
-                  ? "No copywriting jobs in queue yet"
+                  ? "No jobs in queue yet"
                   : "No jobs match this filter"}
               </p>
               <p className="mt-1 font-mono text-xs text-muted">
                 {counts.total === 0
-                  ? "Select products in the catalog and click Batch Generate Copy to start."
+                  ? "Select products in the catalog and click Copy + I2I ($0) to start."
                   : "Try switching filter pills above to inspect other jobs."}
               </p>
             </div>
           ) : (
-            filteredItems.map(({ job, product }) => {
-              const pct =
-                job.status === "completed"
-                  ? 100
-                  : Math.max(0, Math.min(100, job.progress_percent ?? 0));
-              const isQueued = job.status === "queued";
-              const isRunning = job.status === "processing";
-              const isCompleted = job.status === "completed";
-              const isFailed = job.status === "failed";
-              const isCancelled = job.status === "cancelled";
-              const canCancel = Boolean(onCancelJob) && (isQueued || isRunning);
-
-              const badgeClass = isCompleted
-                ? "bg-ok-bg text-ok-fg border-line"
-                : isRunning || isQueued
-                ? "bg-warn-bg text-warn-fg border-line"
-                : isFailed
-                ? "bg-danger-bg text-danger-fg border-line"
-                : "bg-bg-2 text-muted border-line";
-
-              const statusText = isCompleted
-                ? "Completed"
-                : isRunning
-                ? "Running"
-                : isQueued
-                ? "Queued"
-                : isFailed
-                ? "Failed"
-                : "Cancelled";
+            filteredGroups.map(({ group, copyVisible, i2iVisible }) => {
+              const tracks = [copyVisible, i2iVisible].filter(
+                (j): j is JobRecord => Boolean(j)
+              );
 
               return (
                 <div
-                  key={job.id}
-                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-control border-2 border-line bg-bg-2 p-3.5 shadow-hard-xs transition hover:bg-bg"
+                  key={group.productId}
+                  className="rounded-control border-2 border-line bg-bg-2 p-3.5 shadow-hard-xs space-y-2.5"
                 >
-                  <div className="flex min-w-0 flex-1 items-start gap-3">
-                    {product?.thumbnailUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={product.thumbnailUrl}
-                        alt=""
-                        className="h-12 w-12 shrink-0 rounded-lg border-2 border-line object-cover bg-card"
-                      />
-                    ) : (
-                      <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg border-2 border-line bg-card font-mono text-[11px] font-bold text-muted">
-                        IMG
-                      </div>
-                    )}
-
-                    <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xs font-extrabold text-ink">
-                          {product?.itemNumberFormatted ?? "#---"}
-                        </span>
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${badgeClass}`}
-                        >
-                          {isCompleted ? (
-                            <Check size={10} className="stroke-[3]" />
-                          ) : isRunning ? (
-                            <Loader2 size={10} className="animate-spin" />
-                          ) : isQueued ? (
-                            <Clock size={10} />
-                          ) : isFailed ? (
-                            <AlertTriangle size={10} />
-                          ) : (
-                            <Ban size={10} />
-                          )}
-                          <span>{statusText}</span>
-                        </span>
-                        <span className="font-mono text-[11px] font-bold text-ink">
-                          {pct}%
-                        </span>
-                      </div>
-
-                      <span className="truncate font-display text-sm font-bold text-ink">
-                        {product?.title || "Untitled Product"}
-                      </span>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-[11px] text-muted truncate">
-                          {job.error
-                            ? `Error: ${job.error}`
-                            : parseProgressMessage(job.progress_message).summary ||
-                              formatStageLabel(job.progress_stage)}
-                        </span>
-                      </div>
-
-                      <div className="mt-0.5 h-1.5 w-full max-w-md rounded-full border border-line bg-card overflow-hidden">
-                        <div
-                          className={`h-full transition-all duration-300 ${
-                            isFailed
-                              ? "bg-danger-fg"
-                              : isCancelled
-                              ? "bg-muted"
-                              : isCompleted
-                              ? "bg-ok-fg"
-                              : "bg-accent"
-                          }`}
-                          style={{ width: `${pct}%` }}
+                  {/* Product Header Row */}
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      {group.product?.thumbnailUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={group.product.thumbnailUrl}
+                          alt=""
+                          className="h-10 w-10 shrink-0 rounded-lg border-2 border-line object-cover bg-card"
                         />
+                      ) : (
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border-2 border-line bg-card font-mono text-[10px] font-bold text-muted">
+                          IMG
+                        </div>
+                      )}
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-extrabold text-ink shrink-0">
+                            {group.product?.itemNumberFormatted ?? "#---"}
+                          </span>
+                          <span className="truncate font-display text-sm font-bold text-ink">
+                            {group.product?.title || "Untitled Product"}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  </div>
-
-                  <div className="flex shrink-0 items-center gap-2 self-end sm:self-center">
-                    {canCancel && (
-                      <button
-                        type="button"
-                        onClick={() => handleCancel(job.id)}
-                        disabled={cancellingJobId === job.id}
-                        className="inline-flex items-center gap-1 h-9 px-3 rounded-control border-2 border-line bg-danger-bg text-danger-fg font-display text-xs font-bold shadow-hard-xs hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
-                      >
-                        <Ban size={12} />
-                        <span>
-                          {cancellingJobId === job.id
-                            ? "Cancelling..."
-                            : "Cancel"}
-                        </span>
-                      </button>
-                    )}
 
                     <button
                       type="button"
-                      onClick={() => onInspectProduct(job.product_id)}
-                      className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-accent hover:text-white transition whitespace-nowrap cursor-pointer"
+                      onClick={() => onInspectProduct(group.productId)}
+                      className="inline-flex shrink-0 items-center gap-1.5 h-8 px-3 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-accent hover:text-white transition whitespace-nowrap cursor-pointer"
                     >
                       <span>Inspect flow</span>
                       <ArrowRight size={13} />
                     </button>
+                  </div>
+
+                  {/* Sub-tracks (COPY / I2I) */}
+                  <div className="rounded-control border border-line/25 bg-card divide-y divide-hair overflow-hidden">
+                    {tracks.map((job) => {
+                      const isI2I = job.kind === "scene.prompts";
+                      const pct =
+                        job.status === "completed"
+                          ? 100
+                          : Math.max(0, Math.min(100, job.progress_percent ?? 0));
+                      const isQueued = job.status === "queued";
+                      const isRunning = job.status === "processing";
+                      const isCompleted = job.status === "completed";
+                      const isFailed = job.status === "failed";
+                      const canCancel = Boolean(onCancelJob) && (isQueued || isRunning);
+
+                      const badgeClass = isCompleted
+                        ? "bg-ok-bg text-ok-fg border-line"
+                        : isRunning || isQueued
+                        ? "bg-warn-bg text-warn-fg border-line"
+                        : isFailed
+                        ? "bg-danger-bg text-danger-fg border-line"
+                        : "bg-bg-2 text-muted border-line";
+
+                      const statusText = isCompleted
+                        ? "Done"
+                        : isRunning
+                        ? `Running ${pct}%`
+                        : isQueued
+                        ? "Queued"
+                        : isFailed
+                        ? "Failed"
+                        : "Cancelled";
+
+                      const kindBadgeClass = isI2I
+                        ? "bg-[#F3E8FF] text-[#6D28D9] border-[#6D28D9]/40"
+                        : "bg-[#E0F2FE] text-[#0369A1] border-[#0369A1]/40";
+
+                      return (
+                        <div key={job.id} className="px-3 py-2 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <span
+                                className={`inline-flex shrink-0 items-center justify-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wide ${kindBadgeClass}`}
+                              >
+                                {isI2I ? "I2I" : "COPY"}
+                              </span>
+
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${badgeClass}`}
+                              >
+                                {isCompleted ? (
+                                  <Check size={10} className="stroke-[3]" />
+                                ) : isRunning ? (
+                                  <Loader2 size={10} className="animate-spin" />
+                                ) : isQueued ? (
+                                  <Clock size={10} />
+                                ) : isFailed ? (
+                                  <AlertTriangle size={10} />
+                                ) : (
+                                  <Ban size={10} />
+                                )}
+                                <span>{statusText}</span>
+                              </span>
+
+                              <span className="min-w-0 truncate font-mono text-[11px] text-muted">
+                                {job.error
+                                  ? `Error: ${job.error}`
+                                  : parseProgressMessage(job.progress_message).summary ||
+                                    formatStageLabel(job.progress_stage)}
+                              </span>
+                            </div>
+
+                            {canCancel && (
+                              <button
+                                type="button"
+                                onClick={() => handleCancel(job.id)}
+                                disabled={cancellingJobId === job.id}
+                                className="inline-flex shrink-0 items-center gap-1 h-7 px-2.5 rounded-control border border-line bg-danger-bg text-danger-fg font-display text-[11px] font-bold hover:opacity-90 disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                              >
+                                <Ban size={11} />
+                                <span>
+                                  {cancellingJobId === job.id ? "Cancelling..." : "Cancel"}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+
+                          {isRunning && (
+                            <div className="h-1.5 w-full rounded-full border border-line bg-bg-2 overflow-hidden">
+                              <div
+                                className="h-full bg-accent transition-all duration-300"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               );

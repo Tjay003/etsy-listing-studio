@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { type Db, NotFoundError } from "./errors";
+import { SceneSlotsSchema, type SceneSlotConfig } from "@/lib/scene-blueprint";
 
 export interface ShopProfile {
   id: string;
@@ -16,6 +17,7 @@ export interface ShopProfile {
   require_policy_footer: boolean;
   google_sheets_webhook_url: string;
   scene_design_theme: string;
+  scene_slots?: SceneSlotConfig[];
   next_item_number: number;
   created_at: string;
 }
@@ -38,6 +40,7 @@ const shopProfileInput = z.object({
   require_policy_footer: z.boolean(),
   google_sheets_webhook_url: webhookUrl,
   scene_design_theme: z.string().max(4000),
+  scene_slots: SceneSlotsSchema.optional(),
   next_item_number: z.number().int().min(1),
 });
 

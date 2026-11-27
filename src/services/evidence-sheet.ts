@@ -48,6 +48,32 @@ export interface EvidenceSheetResult {
   };
 }
 
+const EVIDENCE_ROLE_PRIORITY: Record<string, number> = {
+  description: 0,
+  main: 1,
+  variation: 2,
+};
+
+export function sortImagesForEvidenceSheet<
+  T extends { id: string; role?: string | null; sort_index?: number | null }
+>(images: T[], referenceImageId?: string | null): T[] {
+  return [...images]
+    .sort((a, b) => {
+      const aIsRef = Boolean(referenceImageId) && a.id === referenceImageId;
+      const bIsRef = Boolean(referenceImageId) && b.id === referenceImageId;
+      if (aIsRef && !bIsRef) return -1;
+      if (!aIsRef && bIsRef) return 1;
+
+      const prioDiff =
+        (EVIDENCE_ROLE_PRIORITY[a.role ?? ""] ?? 99) -
+        (EVIDENCE_ROLE_PRIORITY[b.role ?? ""] ?? 99);
+      if (prioDiff !== 0) return prioDiff;
+
+      return (a.sort_index ?? 0) - (b.sort_index ?? 0);
+    })
+    .slice(0, 48);
+}
+
 export async function prepareEvidenceSheet(
   options: PrepareEvidenceSheetOptions
 ): Promise<EvidenceSheetResult> {
@@ -91,27 +117,7 @@ export async function prepareEvidenceSheet(
     }));
   }
 
-  // Role priority: description (0), main (1), variation (2)
-  const rolePriority: Record<ImageRole, number> = {
-    description: 0,
-    main: 1,
-    variation: 2,
-  };
-
-  const sortedImages = [...images]
-    .sort((a, b) => {
-      const aIsRef = a.id === refId;
-      const bIsRef = b.id === refId;
-      if (aIsRef && !bIsRef) return -1;
-      if (!aIsRef && bIsRef) return 1;
-
-      const prioDiff =
-        (rolePriority[a.role] ?? 99) - (rolePriority[b.role] ?? 99);
-      if (prioDiff !== 0) return prioDiff;
-
-      return (a.sort_index ?? 0) - (b.sort_index ?? 0);
-    })
-    .slice(0, 48);
+  const sortedImages = sortImagesForEvidenceSheet(images, refId);
 
   const tileSize = 220;
   const columns = 6;

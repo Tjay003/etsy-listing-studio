@@ -35,7 +35,7 @@ export default async function CatalogPage({
         "id, workspace_id, product_id, kind, status, instruction, target_fields, parent_draft_id, progress_stage, progress_percent, progress_message, error, started_at, finished_at, created_at, updated_at"
       )
       .eq("workspace_id", workspace.id)
-      .in("kind", ["copywriting.create", "copywriting.tweak"])
+      .in("kind", ["copywriting.create", "copywriting.tweak", "scene.prompts"])
       .order("created_at", { ascending: false }),
   ]);
 

@@ -18,12 +18,15 @@ import {
   Ban,
   X,
   Layers,
+  Download,
+  Sparkles,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
 import type { JobRecord } from "@/services/copywriting-service";
 import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
 import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
 import { BatchQueueModal } from "@/components/studio/batch-queue-modal";
+import { parseQueueStateMessage } from "@/lib/harvest-queue-bridge";
 
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
@@ -86,6 +89,59 @@ export function CatalogClientView({
     null
   );
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
+  const lastRefreshAtRef = useRef<number>(0);
+  const lastCompletedCountRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const triggerSilentRefresh = (force = false) => {
+      const now = Date.now();
+      if (!force && now - lastRefreshAtRef.current < 1500) return;
+      lastRefreshAtRef.current = now;
+      startTransition(() => {
+        router.refresh();
+      });
+    };
+
+    // Bypass Next.js client Router Cache when navigating from Harvest or Studio
+    triggerSilentRefresh(true);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        triggerSilentRefresh();
+      }
+    };
+    const handleFocus = () => {
+      triggerSilentRefresh();
+    };
+    const handleMessage = (event: MessageEvent) => {
+      if (event.source !== window) return;
+      const state = parseQueueStateMessage(event.data);
+      if (!state) return;
+      const completedCount = state.items.filter(
+        (item) => item.status === "completed"
+      ).length;
+      if (lastCompletedCountRef.current === null) {
+        lastCompletedCountRef.current = completedCount;
+        return;
+      }
+      if (completedCount > lastCompletedCountRef.current) {
+        lastCompletedCountRef.current = completedCount;
+        triggerSilentRefresh();
+      } else {
+        lastCompletedCountRef.current = completedCount;
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleFocus);
+    window.addEventListener("message", handleMessage);
+
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("message", handleMessage);
+    };
+  }, [router]);
 
   useEffect(() => {
     setActiveStatus(currentStatus);
@@ -352,6 +408,8 @@ export function CatalogClientView({
   }
 
   const [isBatchGenerating, setIsBatchGenerating] = useState(false);
+  const [isBatchQueueingI2I, setIsBatchQueueingI2I] = useState(false);
+  const [isDownloadingBatchZip, setIsDownloadingBatchZip] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [batchMessage, setBatchMessage] = useState<string | null>(null);
 
@@ -477,6 +535,100 @@ export function CatalogClientView({
       setBatchMessage("Failed to enqueue batch jobs.");
     } finally {
       setIsBatchGenerating(false);
+    }
+  }
+
+  async function handleBatchGenerateCopyAndPrompts() {
+    const targetProductIds =
+      selectedIds.length > 0
+        ? selectedIds
+        : ungeneratedProducts.map((p) => p.id);
+
+    if (targetProductIds.length === 0) return;
+
+    setIsBatchQueueingI2I(true);
+    setBatchMessage(null);
+
+    try {
+      const results = await Promise.allSettled(
+        targetProductIds.flatMap((productId) => [
+          fetch(`/api/workspaces/${workspaceId}/jobs`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              productId,
+              kind: "copywriting.create",
+            }),
+          }),
+          fetch(
+            `/api/workspaces/${workspaceId}/products/${productId}/scene-prompts`,
+            { method: "POST" }
+          ),
+        ])
+      );
+
+      const successful = results.filter(
+        (r) => r.status === "fulfilled" && (r.value as Response).ok
+      ).length;
+
+      setBatchMessage(
+        `Queued ${successful} Copy + I2I Prompt ($0 CLI) job(s) across ${targetProductIds.length} product(s).`
+      );
+      setSelectedIds([]);
+      await pollJobs();
+      if (successful > 0) {
+        setBatchModalOpen(true);
+      }
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Batch Copy + I2I failed:", err);
+      setBatchMessage("Failed to enqueue Copy + I2I jobs.");
+    } finally {
+      setIsBatchQueueingI2I(false);
+    }
+  }
+
+  async function handleBatchDownloadFlowZip() {
+    if (selectedIds.length === 0) return;
+    setIsDownloadingBatchZip(true);
+    setBatchMessage(null);
+
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/scene-prompts/batch-download`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productIds: selectedIds }),
+        }
+      );
+
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => null);
+        throw new Error(errJson?.error || `Export failed (${res.status})`);
+      }
+
+      const blob = await res.blob();
+      const disposition = res.headers.get("Content-Disposition") || "";
+      const nameMatch = disposition.match(/filename="([^"]+)"/);
+      const downloadName = nameMatch?.[1] || "flow-batch-prompts.zip";
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = downloadName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setBatchMessage(
+        err instanceof Error ? err.message : "Failed to download Flow ZIP."
+      );
+    } finally {
+      setIsDownloadingBatchZip(false);
     }
   }
 
@@ -684,6 +836,41 @@ export function CatalogClientView({
                 : `${ungeneratedProducts.length} needing copy`}
             </span>
           </button>
+
+          <button
+            type="button"
+            onClick={handleBatchGenerateCopyAndPrompts}
+            disabled={
+              isBatchQueueingI2I ||
+              (selectedCount === 0 && ungeneratedProducts.length === 0)
+            }
+            className="btn-primary flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+            title="Queue both $0 CLI Vision Copy and I2I Scene Prompt Pack for selected products"
+          >
+            {isBatchQueueingI2I ? (
+              <Loader2 size={16} className="animate-spin" />
+            ) : (
+              <Sparkles size={16} />
+            )}
+            <span>Copy + I2I ($0)</span>
+          </button>
+
+          {selectedCount > 0 && (
+            <button
+              type="button"
+              onClick={handleBatchDownloadFlowZip}
+              disabled={isDownloadingBatchZip}
+              className="btn-secondary flex items-center gap-2 whitespace-nowrap disabled:opacity-50"
+              title="Download one master ZIP with numbered product folders for Google Flow Agent"
+            >
+              {isDownloadingBatchZip ? (
+                <Loader2 size={16} className="animate-spin" />
+              ) : (
+                <Download size={16} />
+              )}
+              <span>Flow ZIP ({selectedCount})</span>
+            </button>
+          )}
 
           <button
             type="button"

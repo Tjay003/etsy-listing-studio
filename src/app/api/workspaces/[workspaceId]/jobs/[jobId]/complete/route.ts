@@ -10,7 +10,10 @@ import type {
   ScenePromptOutput,
   ScenePromptPackItem,
 } from "@/lib/domain/contracts";
-import type { EvidenceSheetResult } from "@/services/evidence-sheet";
+import {
+  sortImagesForEvidenceSheet,
+  type EvidenceSheetResult,
+} from "@/services/evidence-sheet";
 
 interface ScenePromptCompleteBody {
   analysis?: ScenePromptOutput["analysis"] | null;
@@ -42,23 +45,66 @@ export async function POST(
       }
 
       const sceneBody = body as ScenePromptCompleteBody;
-      const manifest = sceneBody.manifest;
+      let manifest = sceneBody.manifest;
+      let fallbackRefId: string | null = sceneBody.flowReferenceImageId ?? null;
+
+      const needsServerManifest =
+        !manifest ||
+        !fallbackRefId ||
+        (Array.isArray(sceneBody.prompts) &&
+          sceneBody.prompts.some((item) => item.referenceImageId == null));
+
+      if (needsServerManifest) {
+        const [{ data: prodRow }, { data: imgRows }] = await Promise.all([
+          authCtx.client
+            .from("source_products")
+            .select("reference_image_id")
+            .eq("id", job.product_id)
+            .maybeSingle(),
+          authCtx.client
+            .from("product_images")
+            .select("id, role, sort_index")
+            .eq("workspace_id", job.workspace_id)
+            .eq("product_id", job.product_id)
+            .order("sort_index", { ascending: true }),
+        ]);
+
+        const prodRefId = (prodRow?.reference_image_id as string | null) ?? null;
+        if (!fallbackRefId) {
+          fallbackRefId = prodRefId;
+        }
+        if (!manifest && imgRows && imgRows.length > 0) {
+          const sorted = sortImagesForEvidenceSheet(
+            imgRows as Array<{ id: string; role?: string | null; sort_index?: number | null }>,
+            prodRefId
+          );
+          manifest = {
+            images: sorted.map((img, idx) => ({
+              position: idx + 1,
+              id: img.id,
+              role: (img.role as "main" | "variation" | "description") || "main",
+              reference: img.id === prodRefId,
+            })),
+          };
+        }
+      }
+
       const flowReferenceImageId =
-        sceneBody.flowReferenceImageId !== undefined
+        sceneBody.flowReferenceImageId != null
           ? sceneBody.flowReferenceImageId
           : manifest && typeof sceneBody.flowTileNumber === "number"
-          ? resolveTileToImageId(manifest, sceneBody.flowTileNumber)
-          : null;
+          ? resolveTileToImageId(manifest, sceneBody.flowTileNumber) ?? fallbackRefId
+          : fallbackRefId;
 
       const prompts: ScenePromptPackItem[] = Array.isArray(sceneBody.prompts)
         ? sceneBody.prompts.map((item) => ({
             ...item,
             referenceImageId:
-              item.referenceImageId !== undefined
+              item.referenceImageId != null
                 ? item.referenceImageId
                 : manifest && typeof item.tileNumber === "number"
-                ? resolveTileToImageId(manifest, item.tileNumber)
-                : null,
+                ? resolveTileToImageId(manifest, item.tileNumber) ?? fallbackRefId
+                : fallbackRefId,
           }))
         : [];
 

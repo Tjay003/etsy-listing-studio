@@ -32,6 +32,7 @@ export async function GET(
           specs: context.product.specs || {},
           supplierDescription: context.product.description_text,
           sceneDesignTheme: context.shopProfile?.scene_design_theme,
+          sceneSlots: context.shopProfile?.scene_slots,
           sheetPath: "./contact-sheet.jpg",
         })
       : `${COPYWRITING_SYSTEM_PROMPT}\n\n${buildCopywritingPrompt({

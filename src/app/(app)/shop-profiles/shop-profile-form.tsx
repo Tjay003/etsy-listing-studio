@@ -5,6 +5,11 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useFormState, useFormStatus } from "react-dom";
 import { saveShopProfileAction, type FormState } from "../actions";
 import type { ShopProfile } from "@/services/shop-profile-service";
+import {
+  DEFAULT_SCENE_SLOTS,
+  ETSY_6_SCENE_SLOTS,
+  type SceneSlotConfig,
+} from "@/lib/scene-blueprint";
 
 function Save() {
   const { pending } = useFormStatus();
@@ -20,40 +25,56 @@ const initial: FormState = {};
 export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
   const [state, action] = useFormState(saveShopProfileAction.bind(null, shop.id), initial);
   const [sceneTheme, setSceneTheme] = useState(shop.scene_design_theme ?? "");
+  const [sceneSlots, setSceneSlots] = useState<SceneSlotConfig[]>(
+    shop.scene_slots && shop.scene_slots.length > 0
+      ? shop.scene_slots
+      : DEFAULT_SCENE_SLOTS
+  );
   const [analyzingTheme, setAnalyzingTheme] = useState(false);
+  const [analyzingSlotId, setAnalyzingSlotId] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const slotFileInputRef = useRef<HTMLInputElement>(null);
+  const pendingSlotIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSceneTheme(shop.scene_design_theme ?? "");
+    setSceneSlots(
+      shop.scene_slots && shop.scene_slots.length > 0
+        ? shop.scene_slots
+        : DEFAULT_SCENE_SLOTS
+    );
     setAnalyzeError(null);
-  }, [shop.id, shop.scene_design_theme]);
+  }, [shop.id, shop.scene_design_theme, shop.scene_slots]);
+
+  async function analyzeFilesToTheme(selected: FileList): Promise<string> {
+    if (selected.length > 4) {
+      throw new Error("Please select up to 4 inspiration images.");
+    }
+    const formData = new FormData();
+    for (const file of Array.from(selected)) {
+      formData.append("files", file);
+    }
+    const res = await fetch(
+      `/api/workspaces/${shop.workspace_id}/shop-profiles/${shop.id}/analyze-theme`,
+      { method: "POST", body: formData }
+    );
+    const data = (await res.json()) as { ok?: boolean; theme?: string; error?: string };
+    if (!res.ok || !data.theme) {
+      throw new Error(data.error || "Failed to analyze inspiration image.");
+    }
+    return data.theme;
+  }
 
   async function handleInspoUpload(event: ChangeEvent<HTMLInputElement>) {
     const selected = event.target.files;
     if (!selected || selected.length === 0) return;
-    if (selected.length > 4) {
-      setAnalyzeError("Please select up to 4 inspiration images.");
-      event.target.value = "";
-      return;
-    }
 
     setAnalyzingTheme(true);
     setAnalyzeError(null);
     try {
-      const formData = new FormData();
-      for (const file of Array.from(selected)) {
-        formData.append("files", file);
-      }
-      const res = await fetch(
-        `/api/workspaces/${shop.workspace_id}/shop-profiles/${shop.id}/analyze-theme`,
-        { method: "POST", body: formData }
-      );
-      const data = (await res.json()) as { ok?: boolean; theme?: string; error?: string };
-      if (!res.ok || !data.theme) {
-        throw new Error(data.error || "Failed to analyze inspiration image.");
-      }
-      setSceneTheme(data.theme);
+      const theme = await analyzeFilesToTheme(selected);
+      setSceneTheme(theme);
     } catch (err) {
       setAnalyzeError(err instanceof Error ? err.message : "Failed to analyze inspiration image.");
     } finally {
@@ -61,6 +82,68 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
       event.target.value = "";
     }
   }
+
+  async function handleSlotInspoUpload(event: ChangeEvent<HTMLInputElement>) {
+    const selected = event.target.files;
+    const slotId = pendingSlotIdRef.current;
+    if (!selected || selected.length === 0 || !slotId) return;
+
+    setAnalyzingSlotId(slotId);
+    setAnalyzeError(null);
+    try {
+      const theme = await analyzeFilesToTheme(selected);
+      setSceneSlots((prev) =>
+        prev.map((s) =>
+          s.id === slotId ? { ...s, mode: "custom", prompt: theme } : s
+        )
+      );
+    } catch (err) {
+      setAnalyzeError(err instanceof Error ? err.message : "Failed to analyze slot inspiration image.");
+    } finally {
+      setAnalyzingSlotId(null);
+      pendingSlotIdRef.current = null;
+      event.target.value = "";
+    }
+  }
+
+  function updateSlot(id: string, patch: Partial<SceneSlotConfig>) {
+    setSceneSlots((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, ...patch } : s))
+    );
+  }
+
+  function moveSlot(index: number, delta: -1 | 1) {
+    const nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= sceneSlots.length) return;
+    setSceneSlots((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(nextIndex, 0, item);
+      return copy;
+    });
+  }
+
+  function addSceneSlot() {
+    if (sceneSlots.length >= 10) return;
+    const nextNum = sceneSlots.length + 1;
+    setSceneSlots((prev) => [
+      ...prev,
+      {
+        id: `scene-${Date.now().toString(36).slice(-4)}-${nextNum}`,
+        label: `Custom Scene ${nextNum}`,
+        mode: "auto",
+        prompt: "",
+        enabled: true,
+      },
+    ]);
+  }
+
+  function removeSlot(id: string) {
+    if (sceneSlots.length <= 1) return;
+    setSceneSlots((prev) => prev.filter((s) => s.id !== id));
+  }
+
+  const enabledSlotCount = sceneSlots.filter((s) => s.enabled && s.label.trim()).length;
 
   return (
     <form action={action} key={shop.id} className="card overflow-hidden">
@@ -135,6 +218,173 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
               {analyzeError}
             </p>
           )}
+
+          {/* Scene Slots Blueprint (1–10 Scenes) */}
+          <input type="hidden" name="scene_slots" value={JSON.stringify(sceneSlots)} />
+          <input
+            ref={slotFileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={handleSlotInspoUpload}
+            disabled={analyzingSlotId !== null}
+          />
+          <div className="mt-4 rounded-control border bg-bg-2 p-3.5 shadow-hard-sm">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-sm font-bold text-ink">
+                  Scene Slots Blueprint
+                </span>
+                <span className="chip border bg-card font-mono text-[11px] text-ink">
+                  {enabledSlotCount} / 10 active
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setSceneSlots(DEFAULT_SCENE_SLOTS)}
+                  className="rounded-control border bg-card px-2.5 py-1 text-xs font-bold text-ink hover:bg-bg transition"
+                >
+                  Default (4)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSceneSlots(ETSY_6_SCENE_SLOTS)}
+                  className="rounded-control border bg-card px-2.5 py-1 text-xs font-bold text-ink hover:bg-bg transition"
+                >
+                  Etsy Full (6)
+                </button>
+                <button
+                  type="button"
+                  disabled={sceneSlots.length >= 10}
+                  onClick={addSceneSlot}
+                  className="rounded-control border bg-ink px-2.5 py-1 text-xs font-bold text-bg transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  + Add Scene
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {sceneSlots.map((slot, idx) => (
+                <div
+                  key={slot.id}
+                  className={`flex flex-col gap-2 rounded-control border bg-card p-2.5 ${
+                    slot.enabled ? "" : "opacity-60"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="checkbox"
+                      aria-label={`Enable ${slot.label || `Scene ${idx + 1}`}`}
+                      checked={slot.enabled}
+                      onChange={(e) => updateSlot(slot.id, { enabled: e.target.checked })}
+                      className="h-4 w-4 accent-[var(--accent)]"
+                    />
+                    <span className="font-mono text-xs font-bold text-muted">
+                      #{idx + 1}
+                    </span>
+                    <input
+                      type="text"
+                      aria-label={`Scene ${idx + 1} label`}
+                      value={slot.label}
+                      onChange={(e) => updateSlot(slot.id, { label: e.target.value })}
+                      placeholder="Scene name (e.g. Hero Thumbnail)"
+                      className="input h-8 min-w-[160px] flex-1 py-1 text-xs font-semibold"
+                    />
+                    <div className="inline-flex overflow-hidden rounded-control border bg-bg-2">
+                      <button
+                        type="button"
+                        onClick={() => updateSlot(slot.id, { mode: "auto" })}
+                        className={`px-2.5 py-1 text-[11px] font-bold transition ${
+                          slot.mode === "auto"
+                            ? "bg-ink text-bg"
+                            : "text-ink hover:bg-bg"
+                        }`}
+                      >
+                        Auto
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateSlot(slot.id, { mode: "custom" })}
+                        className={`border-l px-2.5 py-1 text-[11px] font-bold transition ${
+                          slot.mode === "custom"
+                            ? "bg-ink text-bg"
+                            : "text-ink hover:bg-bg"
+                        }`}
+                      >
+                        Custom
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        aria-label={`Move ${slot.label} up`}
+                        disabled={idx === 0}
+                        onClick={() => moveSlot(idx, -1)}
+                        className="rounded border bg-bg-2 px-1.5 py-1 font-mono text-[11px] font-bold text-ink disabled:opacity-40"
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Move ${slot.label} down`}
+                        disabled={idx === sceneSlots.length - 1}
+                        onClick={() => moveSlot(idx, 1)}
+                        className="rounded border bg-bg-2 px-1.5 py-1 font-mono text-[11px] font-bold text-ink disabled:opacity-40"
+                      >
+                        ↓
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Remove ${slot.label}`}
+                        disabled={sceneSlots.length <= 1}
+                        onClick={() => removeSlot(slot.id)}
+                        className="rounded border bg-bg-2 px-2 py-1 text-[11px] font-bold text-danger-fg disabled:opacity-40"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+
+                  {slot.mode === "custom" && (
+                    <div className="flex flex-col gap-1.5 pl-6">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-muted">
+                          Custom prompt or slot inspo (overrides Auto for this shot):
+                        </span>
+                        <button
+                          type="button"
+                          disabled={analyzingSlotId !== null}
+                          onClick={() => {
+                            pendingSlotIdRef.current = slot.id;
+                            slotFileInputRef.current?.click();
+                          }}
+                          className="rounded-control border bg-bg-2 px-2 py-1 text-[11px] font-bold text-ink hover:bg-accent-soft disabled:opacity-50"
+                        >
+                          {analyzingSlotId === slot.id
+                            ? "Analyzing…"
+                            : "Analyze Inspo ($0 CLI)"}
+                        </button>
+                      </div>
+                      <textarea
+                        rows={2}
+                        aria-label={`${slot.label} custom prompt`}
+                        value={slot.prompt}
+                        onChange={(e) => updateSlot(slot.id, { prompt: e.target.value })}
+                        placeholder="e.g., Lamp switched ON at twilight casting warm 2700K glow on textured plaster wall, hide cord cleanly."
+                        className="input py-1.5 font-mono text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+            <p className="mt-2 text-xs text-muted">
+              Auto slots adapt to each product&apos;s Visual Conclusion + your Global Baseline above. Custom slots lock specific shots or angles across your shop.
+            </p>
+          </div>
         </div>
         <div className="md:col-span-2">
           <div className="flex items-center justify-between">

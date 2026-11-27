@@ -83,6 +83,171 @@ const getDeepTextContent = (node) => {
   return text;
 };
 
+function getBestImgSrc(img) {
+  if (!img) return "";
+  const candidates = [
+    img.currentSrc,
+    img.src,
+    img.getAttribute("data-src"),
+    img.getAttribute("lazy-src"),
+    img.getAttribute("data-lazy-src"),
+    img.getAttribute("data-ks-lazyload"),
+    img.getAttribute("data-src-zoom-image"),
+  ];
+  for (const candidate of candidates) {
+    if (!candidate || typeof candidate !== "string") continue;
+    const trimmed = candidate.trim();
+    if (!trimmed || trimmed.startsWith("data:") || trimmed.startsWith("blob:")) {
+      continue;
+    }
+    return trimmed;
+  }
+  return "";
+}
+
+function isValidDescImageSrc(src) {
+  if (!src) return false;
+  const lower = src.toLowerCase();
+  if (
+    lower.includes(".svg") ||
+    lower.includes(".gif") ||
+    lower.includes("avatar") ||
+    lower.includes("icon") ||
+    lower.includes("1x1")
+  ) {
+    return false;
+  }
+  return (
+    /S[a-zA-Z0-9]{30,35}/.test(src) ||
+    src.includes("/kf/") ||
+    lower.includes("alicdn.com") ||
+    lower.includes("aliexpress-media.com")
+  );
+}
+
+function getDeepImages(root) {
+  const imgs = [];
+  if (!root) return imgs;
+
+  const walk = (node) => {
+    if (!node) return;
+    if (node.shadowRoot) {
+      walk(node.shadowRoot);
+    }
+    if (node.tagName === "IMG") {
+      imgs.push(node);
+    }
+    if (node.tagName === "IFRAME") {
+      try {
+        if (node.contentDocument) {
+          walk(node.contentDocument.body || node.contentDocument);
+        }
+      } catch (e) {}
+    }
+    const children = node.children || node.childNodes;
+    if (children && children.length > 0) {
+      for (let i = 0; i < children.length; i++) {
+        if (children[i].nodeType === Node.ELEMENT_NODE || children[i].nodeType === Node.DOCUMENT_FRAGMENT_NODE) {
+          walk(children[i]);
+        }
+      }
+    }
+  };
+
+  walk(root);
+  return imgs;
+}
+
+function extractDescriptionUrlFromPage() {
+  const normalizeUrl = (raw) => {
+    if (!raw || typeof raw !== "string") return "";
+    let u = raw.replace(/\\u002F/gi, "/").replace(/\\\//g, "/").trim();
+    if (u.startsWith("//")) u = "https:" + u;
+    return u.startsWith("http") ? u : "";
+  };
+
+  const scripts = document.querySelectorAll("script");
+  for (const script of scripts) {
+    const text = script.textContent || "";
+    if (!text.includes("descriptionUrl")) continue;
+    const match = text.match(/"descriptionUrl"\s*:\s*"([^"]+)"/);
+    if (match && match[1]) {
+      const normalized = normalizeUrl(match[1]);
+      if (normalized) return normalized;
+    }
+  }
+
+  const descIframe = document.querySelector('iframe[src*="desc"]');
+  if (descIframe) {
+    const normalized = normalizeUrl(descIframe.getAttribute("src") || descIframe.src);
+    if (normalized) return normalized;
+  }
+
+  return "";
+}
+
+let cachedRemoteDescHref = "";
+let cachedRemoteDescImages = [];
+
+function getInterceptedDescImagesFromBg() {
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage(
+        { action: "get_desc_images", tabUrl: window.location.href },
+        (res) => {
+          if (chrome.runtime.lastError) {
+            resolve([]);
+            return;
+          }
+          resolve(Array.isArray(res?.images) ? res.images : []);
+        }
+      );
+    } catch (e) {
+      resolve([]);
+    }
+  });
+}
+
+async function getRemoteDescriptionImages() {
+  const href = window.location.href;
+  if (cachedRemoteDescHref === href && cachedRemoteDescImages.length > 0) {
+    return cachedRemoteDescImages;
+  }
+
+  const intercepted = await getInterceptedDescImagesFromBg();
+  if (intercepted.length > 0) {
+    cachedRemoteDescHref = href;
+    cachedRemoteDescImages = intercepted;
+    return intercepted;
+  }
+
+  const descUrl = extractDescriptionUrlFromPage();
+  if (!descUrl) return [];
+
+  const fetched = await new Promise((resolve) => {
+    try {
+      chrome.runtime.sendMessage(
+        { action: "FETCH_DESC_URL", url: descUrl, tabUrl: href },
+        (res) => {
+          if (chrome.runtime.lastError) {
+            resolve([]);
+            return;
+          }
+          resolve(Array.isArray(res?.images) ? res.images : []);
+        }
+      );
+    } catch (e) {
+      resolve([]);
+    }
+  });
+
+  if (fetched.length > 0) {
+    cachedRemoteDescHref = href;
+    cachedRemoteDescImages = fetched;
+  }
+  return fetched;
+}
+
 // ------------------------------------------
 // SCRAPE DOM
 // ------------------------------------------
@@ -126,7 +291,15 @@ async function scrapePage() {
 
   const PRODUCT_HASH_REGEX = /S[a-zA-Z0-9]{30,35}/;
   const MAIN_CLASSES = ["image-view-v2--wrap", "slider--img", "magnifier--wrap"];
-  const VARIATION_CLASSES = ["sku-item--image", "sku-item--skus", "sku-item--box"];
+  const VARIATION_CLASSES = [
+    "sku-item--image",
+    "sku-item--skus",
+    "sku-item--box",
+    "sku-item--property",
+    "sku-property-image",
+    "sku-property-item",
+    "sku-item--wrap",
+  ];
   const DESCRIPTION_CLASSES = [
     "detail-desc-decorate-richtext",
     "product-description",
@@ -144,6 +317,10 @@ async function scrapePage() {
     "recentlyview",
     "pc-header",
     "footer",
+    "video--icon",
+    "play-icon",
+    "play-btn",
+    "slider--play",
   ];
 
   const mainImages = new Set();
@@ -152,13 +329,9 @@ async function scrapePage() {
 
   const allImgs = document.querySelectorAll("img");
   allImgs.forEach((img) => {
-    const src =
-      img.src ||
-      img.getAttribute("data-src") ||
-      img.getAttribute("lazy-src") ||
-      img.getAttribute("data-lazy-src") ||
-      img.getAttribute("data-src-zoom-image");
+    const src = getBestImgSrc(img);
     if (!src) return;
+    if (/\/\d{1,2}x\d{1,2}\.(png|webp|avif|gif|svg)/i.test(src)) return;
 
     if (
       !PRODUCT_HASH_REGEX.test(src) &&
@@ -239,19 +412,22 @@ async function scrapePage() {
       .replace(/\s+/g, " ")
       .trim();
 
-    const rootNode = descContainer.shadowRoot || descContainer;
-    const descImgs = rootNode.querySelectorAll("img");
+    const descImgs = getDeepImages(descContainer);
     descImgs.forEach((img) => {
-      const src =
-        img.src ||
-        img.getAttribute("data-src") ||
-        img.getAttribute("lazy-src") ||
-        img.getAttribute("data-lazy-src");
-      if (src && (PRODUCT_HASH_REGEX.test(src) || src.includes("/kf/"))) {
+      const src = getBestImgSrc(img);
+      if (isValidDescImageSrc(src)) {
         descriptionImages.add(cleanImageURL(src));
       }
     });
   }
+
+  const remoteDescImages = await getRemoteDescriptionImages();
+  remoteDescImages.forEach((imgUrl) => {
+    const cleaned = cleanImageURL(imgUrl);
+    if (cleaned && !mainImages.has(cleaned) && !variationImagesMap.has(cleaned)) {
+      descriptionImages.add(cleaned);
+    }
+  });
 
   return {
     title,
@@ -267,30 +443,25 @@ async function scrapePage() {
 // ------------------------------------------
 // PROGRAMMATIC SCROLL FOR DESCRIPTION IMAGES
 // ------------------------------------------
-function hasInterceptedDescImages() {
-  return new Promise((resolve) => {
-    try {
-      chrome.runtime.sendMessage(
-        { action: "get_desc_images", tabUrl: window.location.href },
-        (res) => {
-          if (chrome.runtime.lastError) {
-            resolve(false);
-            return;
-          }
-          resolve(Array.isArray(res?.images) && res.images.length > 0);
-        }
-      );
-    } catch (e) {
-      resolve(false);
-    }
-  });
-}
-
 async function hasDescriptionImages(scrapedData) {
   if (scrapedData?.description_images?.length > 0) {
     return true;
   }
-  return hasInterceptedDescImages();
+  const remote = await getRemoteDescriptionImages();
+  return remote.length > 0;
+}
+
+async function expandDescriptionIfCollapsed() {
+  const buttons = document.querySelectorAll('[class*="extend--"] button, [class*="description--"] button');
+  for (const btn of buttons) {
+    const text = (btn.innerText || btn.textContent || "").trim();
+    if (/view more|show more|see more/i.test(text)) {
+      btn.click();
+      await waitFor(600);
+      return true;
+    }
+  }
+  return false;
 }
 
 async function loadDescriptionImages() {
@@ -298,6 +469,15 @@ async function loadDescriptionImages() {
   let found = await hasDescriptionImages(latestData);
   if (found) {
     return latestData;
+  }
+
+  const expanded = await expandDescriptionIfCollapsed();
+  if (expanded) {
+    latestData = await scrapePage();
+    found = await hasDescriptionImages(latestData);
+    if (found) {
+      return latestData;
+    }
   }
 
   const originalX = window.scrollX;
@@ -641,22 +821,71 @@ function mountInPageFloatingPill() {
     }
   });
 
-  // Update live counts
+  // Update live counts (coalesced so concurrent hydration/scroll events don't overlap)
+  let isRefreshingCounts = false;
+  let refreshPending = false;
   async function refreshCounts() {
-    const data = await scrapePage();
-    const m = data.main_images.length;
-    const v = data.variation_images.length;
-    const d = data.description_images.length;
-    lastDescCount = d;
-    countsSummary.textContent = `${m + v + d} photos (${m}M · ${v}V · ${d}D)`;
-    if (!minimized) {
-      hintText.style.display = d > 0 ? "none" : "block";
+    if (isRefreshingCounts) {
+      refreshPending = true;
+      return;
+    }
+    isRefreshingCounts = true;
+    try {
+      const data = await scrapePage();
+      const m = data.main_images.length;
+      const v = data.variation_images.length;
+      const d = data.description_images.length;
+      lastDescCount = d;
+      countsSummary.textContent = `${m + v + d} photos (${m}M · ${v}V · ${d}D)`;
+      if (!minimized) {
+        hintText.style.display = d > 0 ? "none" : "block";
+      }
+    } finally {
+      isRefreshingCounts = false;
+      if (refreshPending) {
+        refreshPending = false;
+        refreshCounts();
+      }
     }
   }
 
+  let refreshTimer = null;
+  function scheduleRefreshCounts(delayMs = 300) {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+      refreshCounts();
+    }, delayMs);
+  }
+
   refreshCounts();
+  setTimeout(() => refreshCounts(), 800);
+  setTimeout(() => refreshCounts(), 2000);
+  setTimeout(() => refreshCounts(), 4000);
+
+  if (document.body) {
+    const observer = new MutationObserver((mutations) => {
+      for (const mutation of mutations) {
+        if (host.contains(mutation.target)) continue;
+        if (mutation.type === "attributes") {
+          scheduleRefreshCounts(350);
+          return;
+        }
+        if (mutation.addedNodes && mutation.addedNodes.length > 0) {
+          scheduleRefreshCounts(350);
+          return;
+        }
+      }
+    });
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["src", "data-src", "class"],
+    });
+  }
+
   window.addEventListener("scroll", () => {
-    refreshCounts();
+    scheduleRefreshCounts(250);
   }, { passive: true });
 
   btnSend.addEventListener("click", async () => {
@@ -668,7 +897,9 @@ function mountInPageFloatingPill() {
         btnSend.textContent = "⚡ Send to Studio";
 
         if (res && res.success) {
-          toastMsg.innerHTML = `Saved as <span style="color: #F1641E;">${res.itemNumber}</span>`;
+          toastMsg.innerHTML = res.wasRestored
+            ? `Restored <span style="color: #F1641E;">${res.itemNumber}</span> from Trash`
+            : `Saved as <span style="color: #F1641E;">${res.itemNumber}</span>`;
           pillToast.classList.add("visible");
           chrome.storage.local.get(["studioSession"], (s) => {
             const url = s.studioSession?.studioUrl || "http://localhost:3000";

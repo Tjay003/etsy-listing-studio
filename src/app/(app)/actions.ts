@@ -47,6 +47,15 @@ function readProfile(formData: FormData) {
     require_policy_footer: formData.get("require_policy_footer") === "on",
     google_sheets_webhook_url: text("google_sheets_webhook_url"),
     scene_design_theme: text("scene_design_theme"),
+    scene_slots: (() => {
+      const raw = formData.get("scene_slots");
+      if (typeof raw !== "string" || !raw.trim()) return undefined;
+      try {
+        return JSON.parse(raw);
+      } catch {
+        return undefined;
+      }
+    })(),
     next_item_number: Number(text("next_item_number") || 1),
   };
 }

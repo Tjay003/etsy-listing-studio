@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import type { PromptPackExportMode } from "@/lib/scene-flow-agent";
+import { sortImagesForEvidenceSheet } from "@/services/evidence-sheet";
 import {
   buildPromptPackZip,
   getLatestScenePromptPack,
@@ -37,12 +38,13 @@ export async function GET(
     const [imgRes, prodRes] = await Promise.all([
       authCtx.client
         .from("product_images")
-        .select("id, storage_kind, remote_url, r2_key")
+        .select("id, role, sort_index, storage_kind, remote_url, r2_key")
         .eq("workspace_id", params.workspaceId)
-        .eq("product_id", params.productId),
+        .eq("product_id", params.productId)
+        .order("sort_index", { ascending: true }),
       authCtx.client
         .from("source_products")
-        .select("title")
+        .select("title, reference_image_id")
         .eq("workspace_id", params.workspaceId)
         .eq("id", params.productId)
         .maybeSingle(),
@@ -57,8 +59,20 @@ export async function GET(
       imagesById.set(row.id, row as PromptPackImageSource);
     }
 
+    const fallbackRefId = prodRes.data?.reference_image_id ?? null;
+    const orderedImageIds = sortImagesForEvidenceSheet(
+      (imgRes.data || []) as Array<{
+        id: string;
+        role?: string | null;
+        sort_index?: number | null;
+      }>,
+      fallbackRefId
+    ).map((img) => img.id);
+
     const result = await buildPromptPackZip(pack, imagesById, mode, undefined, {
       productTitle: prodRes.data?.title ?? null,
+      fallbackReferenceImageId: fallbackRefId,
+      orderedImageIds,
     });
 
     return new Response(new Uint8Array(result.zipBuffer), {

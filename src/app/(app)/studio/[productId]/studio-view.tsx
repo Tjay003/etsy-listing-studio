@@ -209,6 +209,7 @@ export function StudioView({
             className="hidden xl:flex w-[250px] shrink-0 flex-col rounded-card border-2 border-line bg-card shadow-hard-xs overflow-clip"
           >
             <ListingRailContent
+              workspaceId={workspaceId}
               products={railProducts}
               activeProductId={product.id}
             />
@@ -229,6 +230,7 @@ export function StudioView({
               className="relative z-10 flex h-full w-[250px] max-w-[85vw] flex-col border-r-2 border-line bg-card shadow-hard-lg"
             >
               <ListingRailContent
+                workspaceId={workspaceId}
                 products={railProducts}
                 activeProductId={product.id}
                 onNavigate={() => setMobileDrawerOpen(false)}

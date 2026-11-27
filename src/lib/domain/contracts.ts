@@ -362,7 +362,7 @@ export const ScenePromptOutputSchema = z.object({
   analysis: ScenePromptAnalysisSchema.optional(),
   flowPrompt: z.string().min(1),
   flowTileNumber: z.number().int().min(1),
-  prompts: z.array(ScenePromptItemSchema).min(3).max(4),
+  prompts: z.array(ScenePromptItemSchema).min(1).max(10),
 });
 
 export type ScenePromptOutput = z.infer<typeof ScenePromptOutputSchema>;

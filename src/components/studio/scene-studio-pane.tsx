@@ -164,8 +164,14 @@ export function SceneStudioPane({
   const [isLoadingPrompts, setIsLoadingPrompts] = useState<boolean>(false);
   const [isSuggestingPrompts, setIsSuggestingPrompts] = useState<boolean>(false);
   const [promptError, setPromptError] = useState<string | null>(null);
-  const [promptMode, setPromptMode] = useState<PromptPackExportMode>("flow-agent");
+  const [promptMode, setPromptMode] = useState<PromptPackExportMode>(
+    scenesEnabled ? "separate" : "flow-agent"
+  );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [cardRenderState, setCardRenderState] = useState<
+    Record<string, { status: "idle" | "generating" | "done" | "error"; error?: string }>
+  >({});
+  const [isGeneratingAll, setIsGeneratingAll] = useState<boolean>(false);
   const [promptFlowModalOpen, setPromptFlowModalOpen] = useState<boolean>(false);
   const [visualConclusionOpen, setVisualConclusionOpen] = useState<boolean>(false);
 
@@ -317,6 +323,121 @@ export function SceneStudioPane({
       }, 2000);
     } catch {
       setPromptError("Could not copy to clipboard");
+    }
+  };
+
+  const handleEditSeparatePrompt = (promptId: string, nextPrompt: string) => {
+    if (!promptPack) return;
+    setPromptPack({
+      ...promptPack,
+      prompts: promptPack.prompts.map((item) =>
+        item.id === promptId ? { ...item, prompt: nextPrompt } : item
+      ),
+    });
+  };
+
+  const handleSaveSeparatePrompt = async (promptId: string, nextPrompt: string) => {
+    if (!promptPack || !nextPrompt.trim()) return;
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            packId: promptPack.id,
+            promptSelections: [{ id: promptId, prompt: nextPrompt }],
+          }),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json();
+        throw new Error(data.error || "Failed to save edited prompt");
+      }
+    } catch (err: unknown) {
+      setPromptError(
+        err instanceof Error ? err.message : "Failed to save edited prompt"
+      );
+    }
+  };
+
+  const handleCloudGenerateCard = async (item: ScenePromptItem) => {
+    const refId = item.referenceImageId || flowRefImage?.id || selectedReferenceId;
+    if (!refId || !item.prompt.trim()) return;
+
+    setCardRenderState((prev) => ({
+      ...prev,
+      [item.id]: { status: "generating" },
+    }));
+
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scenes`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            reference_image_id: refId,
+            provider,
+            custom_prompt: item.prompt,
+            strict_product_lock: strictLock,
+            count: 1,
+          }),
+        }
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 402) {
+          throw new Error(
+            "0 credits remaining in your Credit Wallet. Request a Credit Grant in Settings or use Flow Agent ($0)."
+          );
+        }
+        throw new Error(data.error || "Cloud generation failed");
+      }
+
+      const created: SceneVariantRecord[] = data.variants || [];
+      setVariants((prev) => {
+        const merged = [...created, ...prev];
+        onVariantsUpdated?.(merged);
+        return merged;
+      });
+      if (billingEnabled) {
+        onCreditDeducted?.(4);
+      }
+      setCardRenderState((prev) => ({
+        ...prev,
+        [item.id]: { status: "done" },
+      }));
+    } catch (err: unknown) {
+      setCardRenderState((prev) => ({
+        ...prev,
+        [item.id]: {
+          status: "error",
+          error: err instanceof Error ? err.message : "Cloud generation failed",
+        },
+      }));
+    }
+  };
+
+  const handleCloudGenerateAll = async () => {
+    if (!promptPack || promptPack.prompts.length === 0 || isGeneratingAll) return;
+    setIsGeneratingAll(true);
+    setPromptError(null);
+    const queue = [...promptPack.prompts];
+    const workerCount = Math.min(2, queue.length);
+    try {
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (queue.length > 0) {
+            const next = queue.shift();
+            if (next) {
+              await handleCloudGenerateCard(next);
+            }
+          }
+        })
+      );
+    } finally {
+      setIsGeneratingAll(false);
     }
   };
 
@@ -687,68 +808,139 @@ export function SceneStudioPane({
             )}
 
             {/* Mode Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-col gap-2">
               <div
                 role="tablist"
                 aria-label="I2I prompt mode"
-                className="inline-flex max-w-full flex-wrap rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs"
+                className="grid w-full grid-cols-3 divide-x-2 divide-line rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs"
               >
                 <button
                   type="button"
                   role="tab"
-                  aria-selected={promptMode === "flow-agent"}
-                  onClick={() => setPromptMode("flow-agent")}
-                  className={`h-9 px-3 font-display text-xs font-bold transition-colors cursor-pointer ${
-                    promptMode === "flow-agent"
-                      ? "bg-ink text-bg"
-                      : "bg-card text-ink hover:bg-bg-2"
-                  }`}
-                >
-                  Flow Agent (1-Paste Batch)
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={promptMode === "flow"}
-                  onClick={() => setPromptMode("flow")}
-                  className={`h-9 px-3 font-display text-xs font-bold border-l-2 border-line transition-colors cursor-pointer ${
-                    promptMode === "flow"
-                      ? "bg-ink text-bg"
-                      : "bg-card text-ink hover:bg-bg-2"
-                  }`}
-                >
-                  Single Scene (4x)
-                </button>
-                <button
-                  type="button"
-                  role="tab"
                   aria-selected={promptMode === "separate"}
+                  title="Editable scene cards & per-card Cloud Generate"
                   onClick={() => setPromptMode("separate")}
-                  className={`h-9 px-3 font-display text-xs font-bold border-l-2 border-line transition-colors cursor-pointer ${
+                  className={`h-9 px-2 font-display text-[11px] sm:text-xs font-bold truncate whitespace-nowrap transition-colors cursor-pointer ${
                     promptMode === "separate"
                       ? "bg-ink text-bg"
                       : "bg-card text-ink hover:bg-bg-2"
                   }`}
                 >
-                  4 Separate Prompts
+                  Cards ({promptPack.prompts.length})
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={promptMode === "flow-agent"}
+                  title="Google Flow Agent 1-paste batch brief & Veo video prompt"
+                  onClick={() => setPromptMode("flow-agent")}
+                  className={`h-9 px-2 font-display text-[11px] sm:text-xs font-bold truncate whitespace-nowrap transition-colors cursor-pointer ${
+                    promptMode === "flow-agent"
+                      ? "bg-ink text-bg"
+                      : "bg-card text-ink hover:bg-bg-2"
+                  }`}
+                >
+                  Flow Agent
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={promptMode === "flow"}
+                  title="Google Flow Direct Mode (1 scene → 4 variations)"
+                  onClick={() => setPromptMode("flow")}
+                  className={`h-9 px-2 font-display text-[11px] sm:text-xs font-bold truncate whitespace-nowrap transition-colors cursor-pointer ${
+                    promptMode === "flow"
+                      ? "bg-ink text-bg"
+                      : "bg-card text-ink hover:bg-bg-2"
+                  }`}
+                >
+                  Single (4x)
                 </button>
               </div>
 
-              <a
-                href={`/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts/download?mode=${promptMode}`}
-                download={`scene-prompts-${promptMode}.zip`}
-                className="btn-secondary min-h-[36px] px-3 text-xs"
-              >
-                <Download size={14} />
-                <span>
-                  {promptMode === "flow-agent"
-                    ? "Download Agent Pack (.zip)"
-                    : promptMode === "flow"
-                    ? "Download Pack (.zip)"
-                    : "Download All (.zip)"}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-muted">
+                  {promptMode === "separate"
+                    ? "Edit prompts or render individually"
+                    : promptMode === "flow-agent"
+                    ? "1-paste batch for Flow Agent mode"
+                    : "1 scene → 4 variations in Flow"}
                 </span>
-              </a>
+                <a
+                  href={`/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts/download?mode=${promptMode}`}
+                  download={`scene-prompts-${promptMode}.zip`}
+                  className="btn-secondary min-h-[32px] px-2.5 text-xs"
+                >
+                  <Download size={13} />
+                  <span>Download (.zip)</span>
+                </a>
+              </div>
             </div>
+
+            {scenesEnabled && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border-2 border-line bg-bg-2 px-3 py-2.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-display text-xs font-bold text-ink">
+                    Cloud Render:
+                  </span>
+                  <div className="inline-flex overflow-hidden rounded-control border border-line bg-card">
+                    <button
+                      type="button"
+                      onClick={() => setProvider("openai-gpt-image")}
+                      className={`px-2.5 py-1 text-[11px] font-bold transition ${
+                        provider === "openai-gpt-image"
+                          ? "bg-ink text-bg"
+                          : "text-ink hover:bg-bg-2"
+                      }`}
+                    >
+                      GPT Image
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProvider("google-nanobanana")}
+                      className={`border-l border-line px-2.5 py-1 text-[11px] font-bold transition ${
+                        provider === "google-nanobanana"
+                          ? "bg-ink text-bg"
+                          : "text-ink hover:bg-bg-2"
+                      }`}
+                    >
+                      NanoBanana
+                    </button>
+                  </div>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-ink">
+                    <input
+                      type="checkbox"
+                      checked={strictLock}
+                      onChange={(e) => setStrictLock(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-[var(--accent)]"
+                    />
+                    <span>Strict Lock</span>
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleCloudGenerateAll}
+                  disabled={isGeneratingAll || promptPack.prompts.length === 0}
+                  className="btn-primary min-h-[34px] px-3 text-xs"
+                >
+                  {isGeneratingAll ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      <span>Rendering All...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Wand2 size={14} />
+                      <span>
+                        Cloud Generate All ({promptPack.prompts.length}
+                        {billingEnabled ? ` · ${promptPack.prompts.length * 4} cr` : ""})
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
 
             {promptMode === "flow-agent" && flowAgentBrief ? (
               <div className="flex flex-col gap-3 rounded-control border-2 border-line bg-bg p-3.5 sm:flex-row">
@@ -956,6 +1148,7 @@ export function SceneStudioPane({
                 {promptPack.prompts.map((item) => {
                   const itemRefImg =
                     images.find((i) => i.id === item.referenceImageId) || images[0];
+                  const renderState = cardRenderState[item.id] ?? { status: "idle" };
                   return (
                     <div
                       key={item.id}
@@ -999,11 +1192,26 @@ export function SceneStudioPane({
                         </div>
                       </div>
 
-                      <p className="flex-1 rounded-control border border-line/50 bg-card p-2.5 font-mono text-[11px] leading-relaxed text-ink">
-                        {item.prompt}
-                      </p>
+                      <textarea
+                        rows={4}
+                        aria-label={`Prompt for ${item.label}`}
+                        value={item.prompt}
+                        onChange={(e) =>
+                          handleEditSeparatePrompt(item.id, e.target.value)
+                        }
+                        onBlur={(e) =>
+                          void handleSaveSeparatePrompt(item.id, e.target.value)
+                        }
+                        className="flex-1 rounded-control border border-line/60 bg-card p-2.5 font-mono text-[11px] leading-relaxed text-ink outline-none focus:border-accent"
+                      />
 
-                      <div className="flex justify-end">
+                      {renderState.status === "error" && renderState.error && (
+                        <p className="text-[11px] font-semibold text-danger-fg">
+                          {renderState.error}
+                        </p>
+                      )}
+
+                      <div className="flex flex-wrap items-center justify-end gap-2">
                         <button
                           type="button"
                           onClick={() => handleCopyPrompt(item.id, item.prompt)}
@@ -1021,6 +1229,32 @@ export function SceneStudioPane({
                             </>
                           )}
                         </button>
+
+                        {scenesEnabled && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCloudGenerateCard(item)}
+                            disabled={renderState.status === "generating" || isGeneratingAll}
+                            className="btn-primary min-h-[32px] px-2.5 text-xs"
+                          >
+                            {renderState.status === "generating" ? (
+                              <>
+                                <Loader2 size={13} className="animate-spin" />
+                                <span>Rendering...</span>
+                              </>
+                            ) : renderState.status === "done" ? (
+                              <>
+                                <Wand2 size={13} />
+                                <span>Regenerate{billingEnabled ? " (4 cr)" : ""}</span>
+                              </>
+                            ) : (
+                              <>
+                                <Wand2 size={13} />
+                                <span>Cloud Generate{billingEnabled ? " (4 cr)" : ""}</span>
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -1130,9 +1364,19 @@ export function SceneStudioPane({
         )}
       </div>
 
-      {/* Generator Workbench Card (only shown when AI image-gen keys are configured) */}
+      {/* Quick Custom Shot (Single Preset Override) */}
       {scenesEnabled && (
-      <div className="card flex flex-col gap-4 p-4 sm:p-5">
+      <details className="card group overflow-hidden">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3.5 text-sm font-bold text-ink select-none sm:px-5 [&::-webkit-details-marker]:hidden">
+          <span className="flex items-center gap-2">
+            <span aria-hidden="true" className="inline-block font-mono text-xs transition-transform group-open:rotate-90">▸</span>
+            Quick Custom Shot (Single Preset Override)
+          </span>
+          <span className="font-mono text-[11px] text-muted">
+            Optional standalone preset generator
+          </span>
+        </summary>
+        <div className="flex flex-col gap-4 border-t p-4 sm:p-5">
             {/* Step 1: Reference Photo Carousel */}
             <div className="flex flex-col gap-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1382,7 +1626,8 @@ export function SceneStudioPane({
                 </div>
               )}
             </div>
-          </div>
+        </div>
+      </details>
       )}
 
           {/* Scene Variants Gallery Card */}

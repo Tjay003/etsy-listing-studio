@@ -69,6 +69,7 @@ export interface EnqueueCopywritingJobParams {
   instruction?: string;
   targetFields?: Array<"title" | "description" | "tags" | "category">;
   parentDraftId?: string;
+  forceDirectApi?: boolean;
 }
 
 export interface JobContext {
@@ -174,8 +175,10 @@ export async function enqueueCopywritingJob(
   const kind = params.kind || "copywriting.create";
   const targetFields = params.targetFields || [];
   const parentDraftId = params.parentDraftId || null;
+  const useDirectApi =
+    Boolean(params.forceDirectApi) || workspace.copywriting_mode === "direct_api";
 
-  if (workspace.copywriting_mode === "direct_api") {
+  if (useDirectApi) {
     await ensurePositiveCreditBalance(db, workspaceId);
   }
 
@@ -202,8 +205,8 @@ export async function enqueueCopywritingJob(
     throw new Error(`Failed to enqueue job: ${jobErr?.message}`);
   }
 
-  // If workspace is in direct_api mode, execute in-process
-  if (workspace.copywriting_mode === "direct_api") {
+  // Execute in-process when workspace or request uses Cloud direct_api mode
+  if (useDirectApi) {
     const executed = await executeDirectApiJob(db, workspaceId, job.id, {
       skipTrialCheck: true,
     });

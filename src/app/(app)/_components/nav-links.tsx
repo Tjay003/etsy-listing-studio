@@ -24,15 +24,23 @@ export interface NavItem {
   icon: LucideIcon;
 }
 
-export const NAV_ITEMS: NavItem[] = [
-  { href: "/catalog", label: "Catalog", subtitle: "Product list", icon: Package },
+export const WORKFLOW_NAV_ITEMS: NavItem[] = [
   { href: "/harvest", label: "Harvest", subtitle: "Import links", icon: Link2 },
+  { href: "/catalog", label: "Catalog", subtitle: "Product list", icon: Package },
   { href: "/studio", label: "Studio", subtitle: "AI editor", icon: Sparkles },
-  { href: "/scrubber", label: "Cleaner", subtitle: "EXIF strip", icon: ShieldCheck },
   { href: "/sheets", label: "Export", subtitle: "CSV & Sheets", icon: Sheet },
-  { href: "/credits", label: "Credits", subtitle: "Usage & topup", icon: Wallet },
+];
+
+export const TOOLS_NAV_ITEMS: NavItem[] = [
+  { href: "/scrubber", label: "Cleaner", subtitle: "EXIF strip", icon: ShieldCheck },
   { href: "/shop-profiles", label: "Rules", subtitle: "Shop rules", icon: Store },
   { href: "/settings", label: "Settings", subtitle: "Worker & auth", icon: Settings },
+];
+
+export const NAV_ITEMS: NavItem[] = [
+  ...WORKFLOW_NAV_ITEMS,
+  ...TOOLS_NAV_ITEMS,
+  { href: "/credits", label: "Credits", subtitle: "Usage & topup", icon: Wallet },
 ];
 
 const ADMIN_NAV_ITEM: NavItem = {
@@ -64,17 +72,20 @@ export default function NavLinks({
   }, [pathname]);
 
   const effectivePath = pendingHref ?? pathname;
-  const visibleItems = getVisibleNavItems(isPlatformAdmin);
+  const toolsItems = isPlatformAdmin
+    ? [...TOOLS_NAV_ITEMS, ADMIN_NAV_ITEM]
+    : TOOLS_NAV_ITEMS;
 
-  return (
-    <nav aria-label="Primary" className="flex flex-col gap-2">
-      {visibleItems.map(({ href, label, icon: Icon }) => {
+  const renderGroup = (title: string, items: NavItem[]) => (
+    <div className="flex flex-col gap-1.5">
+      {!collapsed && <div className="mono-head px-1 pt-1">{title}</div>}
+      {items.map(({ href, label, icon: Icon }) => {
         const active =
           effectivePath === href || effectivePath.startsWith(href + "/");
         const isPendingItem =
           pendingHref === href &&
           !(pathname === href || pathname.startsWith(href + "/"));
-        const base = `flex min-h-[44px] shrink-0 items-center gap-3 rounded-control text-sm font-semibold transition-[background-color,color,transform,box-shadow] duration-150 active:translate-x-[1px] active:translate-y-[1px] ${
+        const base = `flex min-h-[42px] shrink-0 items-center gap-3 rounded-control text-sm font-semibold transition-[background-color,color,transform,box-shadow] duration-150 active:translate-x-[1px] active:translate-y-[1px] ${
           collapsed ? "px-3 lg:justify-center lg:px-0 lg:w-11" : "px-3"
         }`;
         return (
@@ -107,6 +118,15 @@ export default function NavLinks({
           </Link>
         );
       })}
+    </div>
+  );
+
+  return (
+    <nav aria-label="Primary" className="flex flex-col gap-4">
+      {renderGroup("Workflow", WORKFLOW_NAV_ITEMS)}
+      <div className="border-t border-hair pt-2">
+        {renderGroup("Tools & Setup", toolsItems)}
+      </div>
     </nav>
   );
 }

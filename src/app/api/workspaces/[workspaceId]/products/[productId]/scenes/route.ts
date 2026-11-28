@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { getAiCapabilities } from "@/lib/feature-flags";
+import { usdToCredits } from "@/lib/ai-usage-pricing";
+import {
+  PROVIDER_UNIT_COSTS,
+  type ImageProviderId,
+} from "@/services/image-provider-adapter";
 import {
   generateScenesForProduct,
   listSceneVariants,
@@ -64,9 +69,15 @@ export async function POST(
       count: body.count ? Number(body.count) : 1,
     });
 
-    return NextResponse.json({ ok: true, variants });
+    const provider = (body.provider || "openai-gpt-image") as ImageProviderId;
+    const creditsDeducted = usdToCredits(
+      variants.length * (PROVIDER_UNIT_COSTS[provider] ?? 0.041)
+    );
+
+    return NextResponse.json({ ok: true, variants, creditsDeducted });
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Internal server error";
+    console.error("[scenes POST] generation failed:", msg);
     const status =
       msg.includes("Insufficient credits")
         ? 402

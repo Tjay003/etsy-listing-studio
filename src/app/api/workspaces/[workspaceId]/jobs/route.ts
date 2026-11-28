@@ -31,6 +31,7 @@ export async function POST(
       instruction: body.instruction,
       targetFields: body.targetFields,
       parentDraftId: body.parentDraftId,
+      forceDirectApi: body.mode === "cloud",
     });
 
     return NextResponse.json({ ok: true, job });

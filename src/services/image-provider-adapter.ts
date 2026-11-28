@@ -333,7 +333,9 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
       formData.append("model", this.modelId);
       formData.append("input_fidelity", "high");
       formData.append("size", size);
-      formData.append("response_format", "b64_json");
+      if (!this.modelId.startsWith("gpt-image")) {
+        formData.append("response_format", "b64_json");
+      }
 
       if (input.mask) {
         formData.append(

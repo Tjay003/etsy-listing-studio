@@ -3,7 +3,7 @@ import JSZip from "jszip";
 import type { Db } from "./errors";
 import { NotFoundError } from "./errors";
 import type { JobRecord } from "./copywriting-service";
-import type { EvidenceSheetResult } from "./evidence-sheet";
+import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import { sanitizeImageBuffer } from "./image-metadata-scrubber";
 import type { SceneVariantRecord } from "./scene-generation-service";
 import { getStorageService } from "./storage-service";
@@ -914,5 +914,193 @@ export async function buildBatchFlowAgentZip(
     filename,
     includedCount: includedLines.length,
     skippedItems,
+  };
+}
+
+export async function planScenePromptsViaCloudApi(
+  db: Db,
+  workspaceId: string,
+  productId: string
+): Promise<{ pack: ScenePromptPackPayload; job: JobRecord }> {
+  const { data: product, error: prodErr } = await db
+    .from("source_products")
+    .select("id, shop_profile_id, title, specs, description_text, reference_image_id")
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .maybeSingle();
+
+  if (prodErr || !product) {
+    throw new NotFoundError("Product");
+  }
+
+  let sceneDesignTheme: string | null = null;
+  let sceneSlots: SceneSlotConfig[] | null = null;
+  if (product.shop_profile_id) {
+    const { data: shop } = await db
+      .from("shop_profiles")
+      .select("scene_design_theme, scene_slots")
+      .eq("id", product.shop_profile_id)
+      .maybeSingle();
+    sceneDesignTheme = (shop?.scene_design_theme as string | null) ?? null;
+    sceneSlots = (shop?.scene_slots as SceneSlotConfig[] | null) ?? null;
+  }
+
+  const evidenceSheet = await prepareEvidenceSheet({
+    db,
+    workspaceId,
+    productId,
+    referenceImageId: (product.reference_image_id as string | null) ?? null,
+  });
+
+  const instruction = buildScenePromptPackInstruction({
+    productTitle: (product.title as string) || "Handmade Artisan Product",
+    specs: (product.specs as Record<string, unknown>) || {},
+    supplierDescription: (product.description_text as string | null) ?? null,
+    sceneDesignTheme,
+    sceneSlots,
+    sheetPath: "the attached 48-tile contact sheet image",
+  });
+
+  const base64Sheet = evidenceSheet.contactSheetBuffer.toString("base64");
+  const openaiKey = process.env.OPENAI_API_KEY?.trim();
+  const geminiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)?.trim();
+
+  if (!openaiKey && !geminiKey) {
+    throw new Error(
+      "No cloud Vision API key configured (set OPENAI_API_KEY or GEMINI_API_KEY)."
+    );
+  }
+
+  let rawText = "";
+  if (openaiKey) {
+    const model = process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini";
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${openaiKey}`,
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "user",
+            content: [
+              {
+                type: "text",
+                text: `${instruction}\n\nInspect the attached contact sheet image and respond with ONLY the strict JSON object.`,
+              },
+              {
+                type: "image_url",
+                image_url: { url: `data:image/jpeg;base64,${base64Sheet}` },
+              },
+            ],
+          },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`OpenAI scene planning failed (${res.status}): ${errText.slice(0, 300)}`);
+    }
+    const json = (await res.json()) as {
+      choices?: Array<{ message?: { content?: string | null } }>;
+    };
+    rawText = json.choices?.[0]?.message?.content || "";
+  } else if (geminiKey) {
+    const geminiModel = process.env.GEMINI_COPY_MODEL || "gemini-2.5-flash";
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: `${instruction}\n\nInspect the attached contact sheet image and respond with ONLY the strict JSON object.`,
+                },
+                {
+                  inline_data: {
+                    mime_type: "image/jpeg",
+                    data: base64Sheet,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            responseMimeType: "application/json",
+          },
+        }),
+      }
+    );
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Gemini scene planning failed (${res.status}): ${errText.slice(0, 300)}`);
+    }
+    const json = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    rawText = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
+  }
+
+  const output = parseScenePromptOutput(rawText);
+  const fallbackRefId = (product.reference_image_id as string | null) ?? null;
+  const flowReferenceImageId =
+    resolveTileToImageId(evidenceSheet.manifest, output.flowTileNumber) ?? fallbackRefId;
+
+  const prompts: ScenePromptPackItem[] = output.prompts.map((item) => ({
+    ...item,
+    referenceImageId:
+      (typeof item.tileNumber === "number"
+        ? resolveTileToImageId(evidenceSheet.manifest, item.tileNumber)
+        : null) ??
+      flowReferenceImageId ??
+      fallbackRefId,
+  }));
+
+  const now = new Date().toISOString();
+  const { data: jobRow, error: jobErr } = await db
+    .from("jobs")
+    .insert({
+      workspace_id: workspaceId,
+      product_id: productId,
+      kind: "scene.prompts",
+      status: "completed",
+      instruction: "Cloud Vision scene prompt planning",
+      target_fields: [],
+      progress_stage: "completed",
+      progress_percent: 100,
+      progress_message: `Planned ${prompts.length} scenes via Cloud Vision.`,
+      started_at: now,
+      finished_at: now,
+      created_at: now,
+      updated_at: now,
+    })
+    .select()
+    .single();
+
+  if (jobErr || !jobRow) {
+    throw new Error(`Failed to record scene prompt job: ${jobErr?.message}`);
+  }
+
+  const pack = await saveScenePromptPack(db, {
+    workspaceId,
+    productId,
+    jobId: jobRow.id as string,
+    analysis: output.analysis ?? null,
+    flowPrompt: output.flowPrompt,
+    flowReferenceImageId,
+    prompts,
+  });
+
+  return {
+    pack,
+    job: jobRow as JobRecord,
   };
 }

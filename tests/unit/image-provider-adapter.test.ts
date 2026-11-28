@@ -63,6 +63,7 @@ describe("ImageProviderAdapter (Seam 1)", () => {
       expect(body.get("model")).toBe("gpt-image-1.5");
       expect(body.get("input_fidelity")).toBe("high");
       expect(body.get("size")).toBe("1024x1024");
+      expect(body.get("response_format")).toBeNull();
       expect(body.get("prompt")).toBe("Marble pedestal hero");
 
       // Generate a small 1x1 transparent png in base64

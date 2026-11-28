@@ -3,6 +3,7 @@ import { getApiAuthContext } from "@/lib/api-auth";
 import {
   enqueueScenePromptsJob,
   getLatestScenePromptPack,
+  planScenePromptsViaCloudApi,
   updateScenePromptPackSelections,
 } from "@/services/scene-prompt-service";
 
@@ -61,6 +62,19 @@ export async function POST(
 ) {
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
+    const body = await request.json().catch(() => ({}));
+    if (body?.mode === "cloud") {
+      const result = await planScenePromptsViaCloudApi(
+        authCtx.client,
+        params.workspaceId,
+        params.productId
+      );
+      return NextResponse.json(
+        { ok: true, pack: result.pack, job: result.job },
+        { status: 200 }
+      );
+    }
+
     const job = await enqueueScenePromptsJob(
       authCtx.client,
       params.workspaceId,

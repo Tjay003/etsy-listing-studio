@@ -133,7 +133,6 @@ export default function AppShell({
           </Link>
         </div>
 
-        {!collapsed && <div className="mono-head hidden lg:block">Studio</div>}
         <NavLinks
           billingEnabled={billingEnabled}
           isPlatformAdmin={isPlatformAdmin}
@@ -180,22 +179,6 @@ export default function AppShell({
 
             <div className="ml-auto flex shrink-0 items-center gap-1.5 sm:gap-3">
               <ExtensionStatusDot />
-              {discordInviteUrl && (
-                <a
-                  href={discordInviteUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid="discord-invite-link"
-                  className="hidden md:inline-flex h-[38px] items-center gap-2 rounded-control border-2 border-line bg-card px-2.5 text-xs font-semibold text-ink shadow-hard-xs hover:bg-bg-2 whitespace-nowrap"
-                >
-                  <MessageSquare
-                    size={14}
-                    className="shrink-0 text-muted"
-                    aria-hidden
-                  />
-                  <span>Join Discord</span>
-                </a>
-              )}
               <div
                 className="hidden md:flex overflow-hidden rounded-control border shadow-hard-sm"
                 data-testid="credit-pill"
@@ -294,6 +277,22 @@ export default function AppShell({
                     </span>
                     <ThemeToggle />
                   </div>
+
+                  {discordInviteUrl && (
+                    <div className="border-t border-hair py-2.5">
+                      <a
+                        href={discordInviteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        tabIndex={userMenuOpen ? 0 : -1}
+                        data-testid="discord-invite-link"
+                        className="btn-secondary min-h-[36px] w-full justify-center whitespace-nowrap text-xs"
+                      >
+                        <MessageSquare size={14} aria-hidden />
+                        <span>Join Discord</span>
+                      </a>
+                    </div>
+                  )}
 
                   <div className="border-t border-hair pt-2.5">
                     <form action="/auth/sign-out" method="post">

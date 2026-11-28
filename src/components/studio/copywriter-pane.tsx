@@ -17,6 +17,7 @@ import {
   Download,
   Sheet,
   Activity,
+  Save,
 } from "lucide-react";
 import type {
   CopywritingResultDraftV1,
@@ -82,6 +83,7 @@ export function CopywriterPane({
     product?.quotation_price || "24.00"
   );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [isSavingDraft, setIsSavingDraft] = useState<boolean>(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [trialExceededBanner, setTrialExceededBanner] = useState<string | null>(
     null
@@ -95,26 +97,8 @@ export function CopywriterPane({
   const [description, setDescription] = useState(
     currentDraft?.description || ""
   );
-  const [category, setCategory] = useState(
-    currentDraft?.category || "Electronics & Accessories > Phone Cases"
-  );
-  const [tags, setTags] = useState<string[]>(
-    currentDraft?.tags || [
-      "marble phone case",
-      "iphone 15 case",
-      "magsafe case",
-      "lavender case",
-      "swirl cover",
-      "aesthetic case",
-      "glossy case",
-      "cute iphone case",
-      "gift for her",
-      "pastel case",
-      "marble iphone",
-      "trendy cover",
-      "clear back case",
-    ]
-  );
+  const [category, setCategory] = useState(currentDraft?.category || "");
+  const [tags, setTags] = useState<string[]>(currentDraft?.tags || []);
   const [newTagInput, setNewTagInput] = useState("");
 
   // Sync state when active draft changes
@@ -124,8 +108,22 @@ export function CopywriterPane({
       setDescription(currentDraft.description);
       setCategory(currentDraft.category);
       setTags(currentDraft.tags || []);
+    } else {
+      setTitle("");
+      setDescription("");
+      setCategory("");
+      setTags([]);
     }
   }, [currentDraft]);
+
+  const isDirty = currentDraft
+    ? title !== currentDraft.title ||
+      description !== currentDraft.description ||
+      category !== currentDraft.category ||
+      JSON.stringify(tags) !== JSON.stringify(currentDraft.tags || [])
+    : Boolean(
+        title.trim() || description.trim() || category.trim() || tags.length > 0
+      );
 
   // Show temporary toast
   const showToast = (msg: string) => {
@@ -342,13 +340,76 @@ export function CopywriterPane({
     });
   };
 
+  // Handler: Save manual edits to current draft (or create v1 if no drafts exist)
+  const handleSaveDraft = async (): Promise<ListingDraftRecord | null> => {
+    setIsSavingDraft(true);
+    try {
+      const endpoint = currentDraft
+        ? `/api/workspaces/${workspaceId}/products/${productId}/drafts/${currentDraft.id}`
+        : `/api/workspaces/${workspaceId}/products/${productId}/drafts`;
+      const method = currentDraft ? "PATCH" : "POST";
+
+      const res = await fetch(endpoint, {
+        method,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title, description, category, tags }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.draft) {
+        showToast(`Error: ${data.error || "Failed to save draft changes"}`);
+        return null;
+      }
+
+      const savedDraft = data.draft as ListingDraftRecord;
+      if (currentDraft) {
+        setDrafts((prev) =>
+          prev.map((d) => (d.id === savedDraft.id ? savedDraft : d))
+        );
+      } else {
+        setDrafts((prev) => [savedDraft, ...prev]);
+        setSelectedVersionIndex(0);
+      }
+      showToast("Draft changes saved");
+      return savedDraft;
+    } catch (e: any) {
+      showToast(`Error: ${e.message || "Failed to save draft changes"}`);
+      return null;
+    } finally {
+      setIsSavingDraft(false);
+    }
+  };
+
+  // Handler: Cancel unsaved manual edits
+  const handleCancelEdits = () => {
+    if (currentDraft) {
+      setTitle(currentDraft.title);
+      setDescription(currentDraft.description);
+      setCategory(currentDraft.category);
+      setTags(currentDraft.tags || []);
+    } else {
+      setTitle("");
+      setDescription("");
+      setCategory("");
+      setTags([]);
+    }
+    setNewTagInput("");
+    showToast("Changes discarded");
+  };
+
   // Handler: Approve draft
   const handleApproveDraft = async () => {
     if (!currentDraft) return;
+    let targetDraft = currentDraft;
+    if (isDirty) {
+      const saved = await handleSaveDraft();
+      if (!saved) return;
+      targetDraft = saved;
+    }
     startTransition(async () => {
       try {
         const res = await fetch(
-          `/api/workspaces/${workspaceId}/products/${productId}/drafts/${currentDraft.id}/approve`,
+          `/api/workspaces/${workspaceId}/products/${productId}/drafts/${targetDraft.id}/approve`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -710,6 +771,32 @@ export function CopywriterPane({
 
       {/* Form Fields Area */}
       <div className="flex flex-col gap-4 p-4">
+        {isDirty && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border-2 border-line bg-warn-bg px-3 py-2 text-xs text-warn-fg shadow-hard-xs">
+            <span className="font-mono font-bold">Unsaved changes</span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCancelEdits}
+                disabled={isSavingDraft}
+                className="inline-flex h-7 items-center gap-1 rounded-control border-2 border-line bg-card px-2.5 font-display text-xs font-bold text-ink hover:bg-bg-2 disabled:opacity-50 cursor-pointer"
+              >
+                <X size={13} />
+                <span>Cancel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleSaveDraft()}
+                disabled={isSavingDraft}
+                className="inline-flex h-7 items-center gap-1 rounded-control border-2 border-line bg-ink px-2.5 font-display text-xs font-bold text-bg hover:opacity-90 disabled:opacity-50 cursor-pointer"
+              >
+                <Save size={13} />
+                <span>{isSavingDraft ? "Saving..." : "Save changes"}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Title Section */}
         <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">

@@ -1,25 +1,32 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   Wand2,
   Sparkles,
   ShieldCheck,
   Check,
-  Lock,
   Download,
   Trash2,
   Columns,
   Loader2,
   AlertCircle,
-  SlidersHorizontal,
   Copy,
   Upload,
   Terminal,
   ChevronDown,
   ExternalLink,
   Film,
+  Zap,
+  Wallet,
 } from "lucide-react";
+import {
+  buildCloudScenePrompt,
+  runCloudAutoBuildForProduct,
+  type CloudAutoBuildProgress,
+} from "@/lib/cloud-auto-build";
 import {
   ForensicsAuditModal,
 } from "@/components/forensics-audit-modal";
@@ -130,24 +137,22 @@ export function SceneStudioPane({
   onVariantsUpdated,
   onCreditDeducted,
 }: SceneStudioPaneProps) {
+  const router = useRouter();
   const scenesEnabled = aiCapabilities ? aiCapabilities.scenesEnabled : true;
   const images = product.images || [];
 
   // Generator Controls
-  const [optionsOpen, setOptionsOpen] = useState<boolean>(false);
-  const [selectedReferenceId, setSelectedReferenceId] = useState<string>(
+  const [selectedReferenceId] = useState<string>(
     product.reference_image_id || images[0]?.id || ""
   );
   const [provider, setProvider] = useState<ImageProviderId>("openai-gpt-image");
-  const [strictLock, setStrictLock] = useState<boolean>(true);
-  const [selectedPreset, setSelectedPreset] = useState<string>("marble_wood_hero");
-  const [customPrompt, setCustomPrompt] = useState<string>("");
-  const [generateCount, setGenerateCount] = useState<number>(4);
+  const [strictLock, setStrictLock] = useState<boolean>(false);
+  const [isAutoBuilding, setIsAutoBuilding] = useState<boolean>(false);
+  const [autoBuildProgress, setAutoBuildProgress] =
+    useState<CloudAutoBuildProgress | null>(null);
 
   // Scene Variants State
   const [variants, setVariants] = useState<SceneVariantRecord[]>(initialVariants);
-  const [isGenerating, setIsGenerating] = useState<boolean>(false);
-  const [generationError, setGenerationError] = useState<string | null>(null);
 
   // Forensics Audit Modal
   const [auditVariant, setAuditVariant] = useState<SceneVariantRecord | null>(null);
@@ -379,7 +384,7 @@ export function SceneStudioPane({
           body: JSON.stringify({
             reference_image_id: refId,
             provider,
-            custom_prompt: item.prompt,
+            custom_prompt: buildCloudScenePrompt(item.prompt),
             strict_product_lock: strictLock,
             count: 1,
           }),
@@ -495,14 +500,6 @@ export function SceneStudioPane({
     }
   };
 
-  // Counts of images
-  const mainCount = images.filter((i) => i.role === "main").length;
-  const varCount = images.filter((i) => i.role === "variation").length;
-  const descCount = images.filter((i) => i.role === "description").length;
-
-  // Selected reference image object
-  const selectedReferenceImage = images.find((i) => i.id === selectedReferenceId) || images[0];
-
   const getImageUrl = (img?: StudioProductImage) => {
     if (!img) return "/placeholder.svg";
     if (img.storage_kind === "r2" && img.r2_key) {
@@ -511,64 +508,54 @@ export function SceneStudioPane({
     return img.url || img.remote_url || (img.r2_key ? `/api/storage/${img.r2_key}` : "/placeholder.svg");
   };
 
-  const handleSelectReference = async (imgId: string) => {
-    setSelectedReferenceId(imgId);
+  const handleCloudAutoBuild = async () => {
+    if (isAutoBuilding || images.length === 0) return;
+    setIsAutoBuilding(true);
+    setPromptError(null);
+    setAutoBuildProgress({
+      step: "copy",
+      message: "1/3 Generating Etsy SEO copy (Cloud)...",
+    });
+
     try {
-      await fetch(`/api/workspaces/${workspaceId}/products/${product.id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reference_image_id: imgId }),
+      const result = await runCloudAutoBuildForProduct({
+        workspaceId,
+        productId: product.id,
+        provider,
+        strictLock,
+        onProgress: (p) => setAutoBuildProgress(p),
       });
-    } catch {
-      // Non-fatal reference update
-    }
-  };
 
-  const handleGenerate = async () => {
-    setIsGenerating(true);
-    setGenerationError(null);
-
-    const creditsCost = generateCount * 4;
-
-    try {
-      const res = await fetch(
-        `/api/workspaces/${workspaceId}/products/${product.id}/scenes`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            reference_image_id: selectedReferenceId,
-            provider,
-            preset_key: selectedPreset,
-            custom_prompt: customPrompt.trim() || undefined,
-            strict_product_lock: strictLock,
-            count: generateCount,
-          }),
-        }
-      );
-
-      const data = await res.json();
-      if (!res.ok) {
-        if (res.status === 402) {
-          throw new Error(
-            "0 credits remaining in your Credit Wallet. Request a Credit Grant in Settings or use the Free I2I Prompt Pack ($0)."
-          );
-        }
-        throw new Error(data.error || "Scene generation failed");
+      setPromptPack({
+        ...result.pack,
+        flow_reference_image_id: result.pack.flow_reference_image_id ?? "",
+        prompts: result.pack.prompts.map((p) => ({
+          ...p,
+          referenceImageId: p.referenceImageId ?? "",
+        })),
+      });
+      if (result.variants.length > 0) {
+        const merged = [...result.variants, ...variants];
+        setVariants(merged);
+        onVariantsUpdated?.(merged);
       }
-
-      const newVariants = [...(data.variants || []), ...variants];
-      setVariants(newVariants);
-      onVariantsUpdated?.(newVariants);
-      if (billingEnabled) {
-        onCreditDeducted?.(creditsCost);
+      if (result.creditsDeducted > 0) {
+        onCreditDeducted?.(result.creditsDeducted);
       }
+      if (result.failedCount > 0) {
+        const detail = result.errors[0] ? ` (${result.errors[0]})` : "";
+        setPromptError(
+          `Auto-Build finished with ${result.failedCount} failed scene render(s)${detail}. Use Regenerate on any missing card.`
+        );
+      }
+      router.refresh();
     } catch (err: unknown) {
-      setGenerationError(
-        err instanceof Error ? err.message : "Failed to generate scene variants"
+      setPromptError(
+        err instanceof Error ? err.message : "Cloud Auto-Build failed"
       );
+      setAutoBuildProgress(null);
     } finally {
-      setIsGenerating(false);
+      setIsAutoBuilding(false);
     }
   };
 
@@ -659,14 +646,49 @@ export function SceneStudioPane({
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      {/* Free I2I Prompt Pack ($0) Card */}
+      {/* Scene Studio Card */}
       <div className="card flex flex-col gap-4 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2.5">
             <h2 className="text-base font-bold text-ink sm:text-lg">
-              Free I2I Prompt Pack ($0)
+              Scene Studio
             </h2>
-            <span className="chip bg-accent/20 text-ink">$0 CLI</span>
+            {scenesEnabled && (
+              <div
+                role="tablist"
+                aria-label="Scene workflow mode"
+                className="inline-flex divide-x-2 divide-line rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={promptMode === "separate"}
+                  onClick={() => setPromptMode("separate")}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 font-display text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    promptMode === "separate"
+                      ? "bg-ink text-bg"
+                      : "bg-card text-ink hover:bg-bg-2"
+                  }`}
+                >
+                  <Zap size={12} />
+                  <span>Cloud Auto</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={promptMode === "flow-agent"}
+                  onClick={() => setPromptMode("flow-agent")}
+                  className={`inline-flex items-center gap-1.5 h-8 px-2.5 font-display text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                    promptMode === "flow-agent"
+                      ? "bg-ink text-bg"
+                      : "bg-card text-ink hover:bg-bg-2"
+                  }`}
+                >
+                  <Sparkles size={12} />
+                  <span>Flow ($0)</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -681,30 +703,83 @@ export function SceneStudioPane({
                 <span>AI Flow</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={handleSuggestPrompts}
-              disabled={isSuggestingPrompts || isPromptJobActive || images.length === 0}
-              className="btn-primary min-h-[38px] px-3.5 text-xs sm:text-sm"
-            >
-              {isSuggestingPrompts || isPromptJobActive ? (
-                <>
-                  <Loader2 size={15} className="animate-spin" />
-                  <span>
-                    {isPromptJobActive && promptJob?.progress_percent
-                      ? `Scanning ${promptJob.progress_percent}%`
-                      : "Scanning..."}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Sparkles size={15} />
-                  <span>Suggest I2I Prompts</span>
-                </>
-              )}
-            </button>
+            {promptMode === "separate" && scenesEnabled ? (
+              <button
+                type="button"
+                onClick={handleCloudAutoBuild}
+                disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
+                title="1-Click Cloud Auto-Build: Copy + Scene Prompts + Render & Auto-Clean Images"
+                className="btn-primary min-h-[38px] px-3.5 text-xs"
+              >
+                {isAutoBuilding ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" />
+                    <span>Auto-Building...</span>
+                  </>
+                ) : (
+                  <>
+                    <Zap size={14} />
+                    <span>Auto-Build (Cloud)</span>
+                  </>
+                )}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleSuggestPrompts}
+                disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
+                className="btn-primary min-h-[38px] px-3.5 text-xs"
+              >
+                {isSuggestingPrompts || isPromptJobActive ? (
+                  <>
+                    <Loader2 size={14} className="animate-spin" />
+                    <span>
+                      {isPromptJobActive && promptJob?.progress_percent
+                        ? `Scanning ${promptJob.progress_percent}%`
+                        : "Scanning..."}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={14} />
+                    <span>Suggest I2I ($0)</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
+
+        {autoBuildProgress && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border-2 border-line bg-accent-soft px-3 py-2 text-xs font-semibold text-ink">
+            <span className="flex items-center gap-2">
+              {isAutoBuilding ? (
+                <Loader2 size={14} className="animate-spin shrink-0" />
+              ) : (
+                <Check size={14} className="shrink-0 text-ok-fg" />
+              )}
+              <span>{autoBuildProgress.message}</span>
+            </span>
+            {!isAutoBuilding && (
+              <div className="flex items-center gap-3">
+                <Link
+                  href="/credits"
+                  className="inline-flex items-center gap-1 font-mono text-[11px] font-bold text-ink underline hover:opacity-80"
+                >
+                  <Wallet size={12} />
+                  <span>View usage</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setAutoBuildProgress(null)}
+                  className="font-mono text-[11px] font-bold text-muted hover:text-ink cursor-pointer"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {isPromptJobActive && promptJob && (() => {
           const parsedProgress = parseProgressMessage(promptJob.progress_message);
@@ -807,77 +882,23 @@ export function SceneStudioPane({
               </div>
             )}
 
-            {/* Mode Toggle */}
-            <div className="flex flex-col gap-2">
-              <div
-                role="tablist"
-                aria-label="I2I prompt mode"
-                className="grid w-full grid-cols-3 divide-x-2 divide-line rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={promptMode === "separate"}
-                  title="Editable scene cards & per-card Cloud Generate"
-                  onClick={() => setPromptMode("separate")}
-                  className={`h-9 px-2 font-display text-[11px] sm:text-xs font-bold truncate whitespace-nowrap transition-colors cursor-pointer ${
-                    promptMode === "separate"
-                      ? "bg-ink text-bg"
-                      : "bg-card text-ink hover:bg-bg-2"
-                  }`}
-                >
-                  Cards ({promptPack.prompts.length})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={promptMode === "flow-agent"}
-                  title="Google Flow Agent 1-paste batch brief & Veo video prompt"
-                  onClick={() => setPromptMode("flow-agent")}
-                  className={`h-9 px-2 font-display text-[11px] sm:text-xs font-bold truncate whitespace-nowrap transition-colors cursor-pointer ${
-                    promptMode === "flow-agent"
-                      ? "bg-ink text-bg"
-                      : "bg-card text-ink hover:bg-bg-2"
-                  }`}
-                >
-                  Flow Agent
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={promptMode === "flow"}
-                  title="Google Flow Direct Mode (1 scene → 4 variations)"
-                  onClick={() => setPromptMode("flow")}
-                  className={`h-9 px-2 font-display text-[11px] sm:text-xs font-bold truncate whitespace-nowrap transition-colors cursor-pointer ${
-                    promptMode === "flow"
-                      ? "bg-ink text-bg"
-                      : "bg-card text-ink hover:bg-bg-2"
-                  }`}
-                >
-                  Single (4x)
-                </button>
-              </div>
-
+            {promptMode === "flow-agent" && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] font-medium text-muted">
-                  {promptMode === "separate"
-                    ? "Edit prompts or render individually"
-                    : promptMode === "flow-agent"
-                    ? "1-paste batch for Flow Agent mode"
-                    : "1 scene → 4 variations in Flow"}
+                  1-paste batch for Google Flow Agent mode
                 </span>
                 <a
-                  href={`/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts/download?mode=${promptMode}`}
-                  download={`scene-prompts-${promptMode}.zip`}
+                  href={`/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts/download?mode=flow-agent`}
+                  download="scene-prompts-flow-agent.zip"
                   className="btn-secondary min-h-[32px] px-2.5 text-xs"
                 >
                   <Download size={13} />
                   <span>Download (.zip)</span>
                 </a>
               </div>
-            </div>
+            )}
 
-            {scenesEnabled && (
+            {scenesEnabled && promptMode === "separate" && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border-2 border-line bg-bg-2 px-3 py-2.5">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-display text-xs font-bold text-ink">
@@ -1265,7 +1286,8 @@ export function SceneStudioPane({
         )}
       </div>
 
-      {/* Batch Drop Generated Scenes Card */}
+      {/* Batch Drop Generated Scenes Card (Flow $0 mode) */}
+      {promptMode === "flow-agent" && (
       <div className="card flex flex-col gap-3 p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-col">
@@ -1363,271 +1385,6 @@ export function SceneStudioPane({
           </div>
         )}
       </div>
-
-      {/* Quick Custom Shot (Single Preset Override) */}
-      {scenesEnabled && (
-      <details className="card group overflow-hidden">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3.5 text-sm font-bold text-ink select-none sm:px-5 [&::-webkit-details-marker]:hidden">
-          <span className="flex items-center gap-2">
-            <span aria-hidden="true" className="inline-block font-mono text-xs transition-transform group-open:rotate-90">▸</span>
-            Quick Custom Shot (Single Preset Override)
-          </span>
-          <span className="font-mono text-[11px] text-muted">
-            Optional standalone preset generator
-          </span>
-        </summary>
-        <div className="flex flex-col gap-4 border-t p-4 sm:p-5">
-            {/* Step 1: Reference Photo Carousel */}
-            <div className="flex flex-col gap-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-bold text-ink">
-                  1. Reference photo{" "}
-                  <span className="font-normal text-muted">
-                    · the one that best shows the product
-                  </span>
-                </span>
-                <span className="font-mono text-xs text-muted">
-                  MAIN {mainCount} · VAR {varCount} · DESC {descCount}
-                </span>
-              </div>
-
-              {images.length === 0 ? (
-                <div className="rounded-control border border-dashed p-4 text-center text-sm text-muted">
-                  No supplier photos found for this product.
-                </div>
-              ) : (
-                <div className="flex gap-2.5 overflow-x-auto pb-2 pt-1">
-                  {images.map((img, idx) => {
-                    const isSelected = img.id === selectedReferenceId;
-                    const label = `${img.role.toUpperCase().slice(0, 4)} ${idx + 1}`;
-                    return (
-                      <button
-                        key={img.id}
-                        type="button"
-                        aria-label={`Use ${label} as reference`}
-                        onClick={() => handleSelectReference(img.id)}
-                        className={`relative h-[78px] w-[78px] shrink-0 overflow-hidden rounded-control border-2 transition-all ${
-                          isSelected
-                            ? "border-line bg-card shadow-hard-accent ring-2 ring-accent"
-                            : "border-line/40 bg-card hover:border-line"
-                        }`}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={getImageUrl(img)}
-                          alt={label}
-                          className="h-full w-full object-cover"
-                        />
-                        <span className="absolute bottom-1 left-1 rounded border border-ink bg-white/95 px-1 py-0.5 font-mono text-[9px] font-bold text-ink">
-                          {label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {/* Step 2: Scene Preset + Compact Options Toggle */}
-            <div className="flex flex-col gap-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-bold text-ink">2. Scene Preset</span>
-                <div className="relative">
-                  <button
-                    type="button"
-                    aria-expanded={optionsOpen}
-                    onClick={() => setOptionsOpen((prev) => !prev)}
-                    className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-control border-2 border-line font-display text-xs font-bold shadow-hard-xs transition-colors cursor-pointer ${
-                      optionsOpen
-                        ? "bg-ink text-bg"
-                        : "bg-card text-ink hover:bg-bg-2"
-                    }`}
-                  >
-                    <SlidersHorizontal size={13} />
-                    <span>Options</span>
-                    <span className="font-mono text-[10px] opacity-75">
-                      · {provider === "openai-gpt-image" ? "GPT 1.5" : "NanoBanana"}
-                      {strictLock ? " · Lock" : ""}
-                    </span>
-                  </button>
-
-                  {optionsOpen && (
-                    <div className="mt-2 sm:mt-0 sm:absolute sm:right-0 sm:top-full sm:z-20 sm:w-[340px] rounded-control border-2 border-line bg-card p-3 shadow-hard-md flex flex-col gap-3">
-                      <div className="flex flex-col gap-1.5">
-                        <span className="font-display text-xs font-bold uppercase tracking-wider text-muted">
-                          Image Provider
-                        </span>
-                        <div
-                          role="radiogroup"
-                          aria-label="Image provider"
-                          className="inline-flex w-full overflow-x-auto rounded-control border bg-card shadow-hard-sm"
-                        >
-                          <button
-                            type="button"
-                            role="radio"
-                            aria-checked={provider === "openai-gpt-image"}
-                            onClick={() => setProvider("openai-gpt-image")}
-                            className={`flex flex-1 h-9 shrink-0 whitespace-nowrap items-center justify-center gap-1.5 px-2.5 text-xs font-bold transition-colors cursor-pointer ${
-                              provider === "openai-gpt-image"
-                                ? "bg-ink text-bg"
-                                : "text-ink hover:bg-bg-2"
-                            }`}
-                          >
-                            GPT Image 1.5
-                            <span className="rounded bg-accent px-1.5 py-0.5 font-mono text-[9px] font-bold text-accent-on">
-                              HI-FI
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            role="radio"
-                            aria-checked={provider === "google-nanobanana"}
-                            onClick={() => setProvider("google-nanobanana")}
-                            className={`flex flex-1 h-9 shrink-0 whitespace-nowrap items-center justify-center border-l px-2.5 text-xs font-bold transition-colors cursor-pointer ${
-                              provider === "google-nanobanana"
-                                ? "bg-ink text-bg"
-                                : "text-ink hover:bg-bg-2"
-                            }`}
-                          >
-                            NanoBanana 2.5
-                          </button>
-                        </div>
-                      </div>
-
-                      <label className="flex cursor-pointer select-none items-center justify-between gap-2 text-xs font-bold text-ink pt-1 border-t border-line/30">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Lock size={14} className="text-ink" />
-                          Strict 1:1 Product Lock
-                        </span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={strictLock}
-                          onClick={() => setStrictLock(!strictLock)}
-                          className={`inline-flex h-6 w-11 shrink-0 items-center rounded-full border-2 border-line p-0.5 transition-colors cursor-pointer ${
-                            strictLock ? "bg-accent justify-end" : "bg-card justify-start"
-                          }`}
-                        >
-                          <span className="h-4 w-4 rounded-full bg-ink" />
-                        </button>
-                      </label>
-                    </div>
-                  )}
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                {PRESET_OPTIONS.map((opt) => {
-                  const isSelected = selectedPreset === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => setSelectedPreset(opt.key)}
-                      className={`flex flex-col overflow-hidden rounded-control border-2 text-left transition-all ${
-                        isSelected
-                          ? "border-line bg-card shadow-hard-accent"
-                          : "border-line/50 bg-card hover:border-line"
-                      }`}
-                    >
-                      <div
-                        className="flex h-16 w-full items-center justify-center border-b p-2"
-                        style={{ backgroundColor: opt.bg }}
-                      >
-                        <Sparkles
-                          size={22}
-                          className={isSelected ? "text-accent" : "text-ink/60"}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between p-2.5">
-                        <span className="text-xs font-bold leading-tight text-ink">
-                          {opt.name}
-                        </span>
-                        {isSelected && (
-                          <Check size={14} className="shrink-0 text-accent" strokeWidth={3} />
-                        )}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Custom Prompt Box & Generate Action */}
-              <div className="flex flex-col gap-2 pt-1 sm:flex-row">
-                <textarea
-                  value={customPrompt}
-                  onChange={(e) => setCustomPrompt(e.target.value)}
-                  placeholder="Optional: describe your own scene, e.g. on a cream linen sheet with dried flowers, soft window light"
-                  className="h-16 flex-1 rounded-control border-2 bg-bg px-3 py-2 text-xs text-ink shadow-hard-sm outline-none placeholder:text-muted focus:border-accent sm:text-sm"
-                />
-
-                <div className="flex items-stretch gap-2">
-                  <select
-                    value={generateCount}
-                    onChange={(e) => setGenerateCount(Number(e.target.value))}
-                    aria-label="Scene count"
-                    className="h-full rounded-control border-2 bg-card px-2.5 font-mono text-xs font-bold text-ink shadow-hard-sm outline-none"
-                  >
-                    <option value={1}>1 scene</option>
-                    <option value={2}>2 scenes</option>
-                    <option value={4}>4 scenes</option>
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={handleGenerate}
-                    disabled={isGenerating || !scenesEnabled}
-                    title={
-                      !scenesEnabled
-                        ? "Paused until OPENAI_API_KEY or GEMINI_API_KEY is added"
-                        : undefined
-                    }
-                    className="btn-primary flex min-h-[48px] items-center gap-2 whitespace-nowrap px-4 text-sm font-bold shadow-hard-md disabled:cursor-not-allowed disabled:opacity-50"
-                  >
-                    {isGenerating ? (
-                      <>
-                        <Loader2 size={16} className="animate-spin" />
-                        Generating...
-                      </>
-                    ) : (
-                      <>
-                        <Wand2 size={16} />
-                        Generate {generateCount} {generateCount === 1 ? "scene" : "scenes"}
-                        {billingEnabled && (
-                          <span className="rounded bg-ink px-1.5 py-0.5 font-mono text-xs font-semibold text-white">
-                            −{generateCount * 4} cr
-                          </span>
-                        )}
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {!scenesEnabled && (
-                <div
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-bg-2 px-3 py-2 text-xs"
-                  data-testid="scenes-disabled-banner"
-                  title="Add OPENAI_API_KEY or GEMINI_API_KEY to automatically re-enable AI scene generation."
-                >
-                  <span className="font-semibold text-ink">
-                    AI Scene Generation is paused
-                  </span>
-                  <span className="font-mono text-[11px] text-muted">
-                    Add OPENAI_API_KEY or GEMINI_API_KEY to automatically re-enable it.
-                  </span>
-                </div>
-              )}
-
-              {generationError && (
-                <div className="flex items-center gap-2 rounded-control border border-danger-fg bg-danger-bg p-3 text-xs font-semibold text-danger-fg">
-                  <AlertCircle size={16} className="shrink-0" />
-                  <span>{generationError}</span>
-                </div>
-              )}
-            </div>
-        </div>
-      </details>
       )}
 
           {/* Scene Variants Gallery Card */}
@@ -1639,9 +1396,20 @@ export function SceneStudioPane({
                   {variants.length} GENERATED
                 </span>
               </div>
-              <span className="rounded-full bg-accent/20 px-2.5 py-0.5 text-xs font-bold text-ink">
-                {approvedCount} approved for gallery
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-accent/20 px-2.5 py-0.5 text-xs font-bold text-ink">
+                  {approvedCount} approved for gallery
+                </span>
+                {variants.length > 0 && (
+                  <a
+                    href={`/api/workspaces/${workspaceId}/products/${product.id}/scenes/download`}
+                    className="btn-secondary min-h-[30px] px-2.5 text-xs"
+                  >
+                    <Download size={13} />
+                    <span>Download (.zip)</span>
+                  </a>
+                )}
+              </div>
             </div>
 
             {variants.length === 0 ? (
@@ -1696,36 +1464,39 @@ export function SceneStudioPane({
                     </div>
 
                     {/* Action Buttons */}
-                    <div className="flex border-t-2 divide-x-2">
+                    <div className="flex min-w-0 border-t-2 divide-x-2">
                       <button
                         type="button"
                         onClick={() => handleToggleApproval(v)}
                         disabled={actionLoadingId === v.id}
-                        className={`flex flex-1 whitespace-nowrap items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-bold transition-colors ${
+                        className={`flex min-w-0 flex-1 whitespace-nowrap items-center justify-center gap-1.5 py-2.5 px-2 text-xs font-bold transition-colors cursor-pointer ${
                           v.approved
                             ? "bg-accent text-accent-on"
                             : "bg-card text-ink hover:bg-bg-2"
                         }`}
                       >
-                        <Check size={14} strokeWidth={2.5} />
-                        {v.approved ? "In gallery" : "Approve"}
+                        <Check size={14} strokeWidth={2.5} className="shrink-0" />
+                        <span className="truncate">
+                          {v.approved ? "In gallery" : "Approve"}
+                        </span>
                       </button>
 
                       <button
                         type="button"
                         aria-label="Compare side by side with original reference"
+                        title="Compare with original reference"
                         onClick={() => setCompareVariant(v)}
-                        className="flex whitespace-nowrap items-center justify-center gap-1 px-3 py-2.5 text-xs font-semibold text-ink hover:bg-bg-2"
+                        className="flex shrink-0 items-center justify-center px-2.5 py-2.5 text-ink hover:bg-bg-2 cursor-pointer"
                       >
                         <Columns size={14} />
-                        Compare
                       </button>
 
                       <button
                         type="button"
                         aria-label="Download clean asset"
+                        title="Download clean image"
                         onClick={() => handleDownloadVariant(v)}
-                        className="flex items-center justify-center px-3 py-2.5 text-ink hover:bg-bg-2"
+                        className="flex shrink-0 items-center justify-center px-2.5 py-2.5 text-ink hover:bg-bg-2 cursor-pointer"
                       >
                         <Download size={14} />
                       </button>
@@ -1733,9 +1504,10 @@ export function SceneStudioPane({
                       <button
                         type="button"
                         aria-label="Discard variant"
+                        title="Delete variant"
                         onClick={() => handleDeleteVariant(v.id)}
                         disabled={actionLoadingId === v.id}
-                        className="flex items-center justify-center px-3 py-2.5 text-danger-fg hover:bg-danger-bg"
+                        className="flex shrink-0 items-center justify-center px-2.5 py-2.5 text-danger-fg hover:bg-danger-bg cursor-pointer"
                       >
                         <Trash2 size={14} />
                       </button>
@@ -1787,7 +1559,7 @@ export function SceneStudioPane({
                 <div className="aspect-square overflow-hidden rounded-control border-2 bg-bg-2">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={getImageUrl(selectedReferenceImage)}
+                    src={getImageUrl(images.find((i) => i.id === selectedReferenceId) || images[0])}
                     alt="Original reference"
                     className="h-full w-full object-contain"
                   />

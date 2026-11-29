@@ -88,7 +88,8 @@ export async function runCloudAutoBuildForProduct(params: {
   let completedImages = 0;
   let failedCount = 0;
   const errors: string[] = [];
-  let creditsDeducted = 0;
+  let creditsDeducted =
+    typeof promptData.creditsDeducted === "number" ? promptData.creditsDeducted : 0;
   const createdVariants: SceneVariantRecord[] = [];
 
   onProgress?.({

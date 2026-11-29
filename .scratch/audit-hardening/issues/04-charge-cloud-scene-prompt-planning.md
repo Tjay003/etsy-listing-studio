@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 06
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** new (found while ticketing, 2026-11-30)
 **Estimated Effort:** Low
 
@@ -25,3 +25,6 @@
 
 ## Acceptance Criteria
 - Every Cloud scene-prompt plan appears in `credit_ledger` and in the Admin spend totals.
+
+## Comments
+- 2026-11-30: `planScenePromptsViaCloudApi` calls `ensurePositiveCreditBalance` (now exported from copywriting-service) right after the product lookup, before the evidence sheet and provider call. Token usage is read from Gemini `usageMetadata` / OpenAI `usage`; after the pack is saved it calls `settleUsageCredits` (`vision_copywriting`, metadata `kind: scene_prompts`, `job_id`, `pack_id`, token counts). The route returns `creditsDeducted`. Extra: `src/lib/cloud-auto-build.ts` starts its credit total from the planning charge. Tests: `tests/unit/scene-prompt-metering.test.ts`. No refund if settlement succeeds but a later step fails: nothing runs after the settle.

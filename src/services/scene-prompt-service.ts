@@ -2,7 +2,13 @@ import crypto from "node:crypto";
 import JSZip from "jszip";
 import type { Db } from "./errors";
 import { NotFoundError, ValidationError } from "./errors";
-import type { JobRecord } from "./copywriting-service";
+import { ensurePositiveCreditBalance, type JobRecord } from "./copywriting-service";
+import { settleUsageCredits } from "./credit-wallet-service";
+import {
+  calculateTokenUsdCost,
+  getGeminiCopyModel,
+  usdToCredits,
+} from "@/lib/ai-usage-pricing";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import { sanitizeImageBuffer } from "./image-metadata-scrubber";
 import type { SceneVariantRecord } from "./scene-generation-service";
@@ -921,7 +927,7 @@ export async function planScenePromptsViaCloudApi(
   db: Db,
   workspaceId: string,
   productId: string
-): Promise<{ pack: ScenePromptPackPayload; job: JobRecord }> {
+): Promise<{ pack: ScenePromptPackPayload; job: JobRecord; creditsDeducted: number }> {
   const { data: product, error: prodErr } = await db
     .from("source_products")
     .select("id, shop_profile_id, title, specs, description_text, reference_image_id")
@@ -932,6 +938,8 @@ export async function planScenePromptsViaCloudApi(
   if (prodErr || !product) {
     throw new NotFoundError("Product");
   }
+
+  await ensurePositiveCreditBalance(db, workspaceId);
 
   let sceneDesignTheme: string | null = null;
   let sceneSlots: SceneSlotConfig[] | null = null;
@@ -972,6 +980,7 @@ export async function planScenePromptsViaCloudApi(
   }
 
   let rawText = "";
+  let usage = { model: "", promptTokens: 0, outputTokens: 0, thinkingTokens: 0 };
   if (openaiKey) {
     const model = process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini";
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -1007,10 +1016,17 @@ export async function planScenePromptsViaCloudApi(
     }
     const json = (await res.json()) as {
       choices?: Array<{ message?: { content?: string | null } }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
     rawText = json.choices?.[0]?.message?.content || "";
+    usage = {
+      model,
+      promptTokens: Number(json.usage?.prompt_tokens ?? 0),
+      outputTokens: Number(json.usage?.completion_tokens ?? 0),
+      thinkingTokens: 0,
+    };
   } else if (geminiKey) {
-    const geminiModel = process.env.GEMINI_COPY_MODEL || "gemini-2.5-flash";
+    const geminiModel = getGeminiCopyModel();
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`,
       {
@@ -1048,8 +1064,19 @@ export async function planScenePromptsViaCloudApi(
     }
     const json = (await res.json()) as {
       candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+        thoughtsTokenCount?: number;
+      };
     };
     rawText = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
+    usage = {
+      model: geminiModel,
+      promptTokens: Number(json.usageMetadata?.promptTokenCount ?? 0),
+      outputTokens: Number(json.usageMetadata?.candidatesTokenCount ?? 0),
+      thinkingTokens: Number(json.usageMetadata?.thoughtsTokenCount ?? 0),
+    };
   }
 
   const output = parseScenePromptOutput(rawText);
@@ -1102,8 +1129,27 @@ export async function planScenePromptsViaCloudApi(
     prompts,
   });
 
+  const estimatedUsdCost = calculateTokenUsdCost(usage.model, usage);
+  const settlement = await settleUsageCredits(db, workspaceId, {
+    amount: usdToCredits(estimatedUsdCost),
+    actionType: "vision_copywriting",
+    productId,
+    provider: usage.model,
+    estimatedUsdCost,
+    metadata: {
+      kind: "scene_prompts",
+      job_id: jobRow.id,
+      pack_id: pack.id,
+      model: usage.model,
+      prompt_tokens: usage.promptTokens,
+      output_tokens: usage.outputTokens,
+      thinking_tokens: usage.thinkingTokens,
+    },
+  });
+
   return {
     pack,
     job: jobRow as JobRecord,
+    creditsDeducted: settlement.actual_deducted,
   };
 }

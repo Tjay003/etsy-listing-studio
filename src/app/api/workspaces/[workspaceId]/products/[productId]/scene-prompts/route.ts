@@ -63,7 +63,12 @@ export async function POST(
         params.productId
       );
       return NextResponse.json(
-        { ok: true, pack: result.pack, job: result.job },
+        {
+          ok: true,
+          pack: result.pack,
+          job: result.job,
+          creditsDeducted: result.creditsDeducted,
+        },
         { status: 200 }
       );
     }

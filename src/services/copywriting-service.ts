@@ -145,7 +145,7 @@ export async function consumeWorkspaceTrialQuota(
   return { allowed: true, used: used + 1, limit };
 }
 
-async function ensurePositiveCreditBalance(db: Db, workspaceId: string): Promise<void> {
+export async function ensurePositiveCreditBalance(db: Db, workspaceId: string): Promise<void> {
   const wallet = await getWallet(db, workspaceId);
   if (totalAvailableCredits(wallet) <= 0) {
     throw new InsufficientCreditsError();

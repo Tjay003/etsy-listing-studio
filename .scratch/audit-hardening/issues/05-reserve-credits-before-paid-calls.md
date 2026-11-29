@@ -1,7 +1,7 @@
 # 05: Reserve credits before paid AI calls
 
 **Parent Spec:** [Audit Hardening](../spec.md)
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Blocked by:** 01, 03, 04
 **Audit ref:** M2
 **Estimated Effort:** Medium
@@ -29,3 +29,11 @@ The Credit Wallet gate is "balance > 0", checked before the call. Batch Generate
 ## Acceptance Criteria
 - A workspace is never charged more credits than it held when the call started.
 - Ledger totals still match the Admin dashboard.
+
+## Comments
+- 2026-11-30: Migration `20261130000003_credit_reservations.sql` adds `credit_reservations` (RLS: members select only) and two security-definer RPCs, `reserve_credits` and `settle_reservation` (revoked from public/anon; added to the guardrails test). Reservations count while unsettled and younger than 10 minutes. `settle_reservation` writes the same ledger shape as `settle_usage_credits` (plus `reservation_id`, `reserved_credits`); 0 credits just releases the hold with no ledger row. An overrun above the reservation is charged only from credits no other in-flight reservation holds (clamped, flagged in metadata).
+- Estimates in `ai-usage-pricing.ts`: `CLOUD_TEXT_CALL_TOKEN_CEILING` (20k in / 8k out) priced per model; the copy/planning reservation is the max over the Gemini and OpenAI fallback models (26 cr at defaults). Scenes reserve `estimateSceneCredits(count, provider)`. `PROVIDER_UNIT_COSTS` moved here (re-exported from the adapter) so client components can use it.
+- `generateScenesForProduct`, `executeDirectApiJob` and `planScenePromptsViaCloudApi` now reserve → call → settle; any failure before the save releases at 0. Copy and planning settle after the save, so the ticket 01 `admin_adjust_credits` refund is gone (no refund path is needed). `enqueueCopywritingJob` reserves before inserting the job, so an empty wallet still creates no job; `executeDirectApiJob` takes `{ reservationId }` (the `skipTrialCheck`/`serviceDb` options are removed). `ensurePositiveCreditBalance` is replaced by `reserveCloudTextCallCredits`. Insufficient credits still map to `InsufficientCreditsError` → the existing 402 body.
+- Deviation: a settlement failure after a successful save is logged and the saved job/pack is returned; the hold lapses after 10 minutes (not charged). Behaviour change: Cloud copy/planning now needs the full ceiling (26 cr) on hand, not just > 0.
+- UI: catalog selection bar (`N selected · ~X cr`) and Scene Studio Generate/Regenerate/Generate All labels use the shared estimates instead of hard-coded 17/4.
+- Tests: `tests/integration/scene-generation-service.test.ts` (10 credits, 5 parallel 4-credit scenes → 2 succeed, 3 × 402), `tests/integration/credit-wallet.test.ts` (reservation RPCs), `tests/unit/cloud-metering.test.ts`, `tests/unit/scene-prompt-metering.test.ts`, `tests/unit/ai-usage-pricing.test.ts`. `tests/integration/api-routes.test.ts` has 2 failures that also fail on the base branch (ingest 500).

@@ -35,6 +35,8 @@ export interface JobRecord {
   progress_percent: number;
   progress_message: string | null;
   error: string | null;
+  attempts?: number;
+  executor?: "worker" | "direct_api";
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
@@ -195,6 +197,7 @@ export async function enqueueCopywritingJob(
       progress_stage: "queued",
       progress_percent: 0,
       progress_message: "Waiting for processing.",
+      executor: useDirectApi ? "direct_api" : "worker",
       created_at: new Date().toISOString(),
       updated_at: new Date().toISOString(),
     })
@@ -221,6 +224,8 @@ export async function listJobs(
   workspaceId: string,
   options?: { status?: JobStatus; productId?: string }
 ): Promise<JobRecord[]> {
+  await reclaimStaleJobs(db, workspaceId);
+
   let query = db
     .from("jobs")
     .select("*")
@@ -252,10 +257,26 @@ export async function getJobById(db: Db, jobId: string): Promise<JobRecord> {
   return data as JobRecord;
 }
 
+/**
+ * Job lease: re-queue (or fail) processing jobs whose heartbeat
+ * (`updated_at`) is older than 15 minutes. No workspace = every workspace
+ * (service_role only). Skipped for test doubles without `rpc`.
+ */
+export async function reclaimStaleJobs(db: Db, workspaceId?: string): Promise<number> {
+  if (typeof (db as { rpc?: unknown }).rpc !== "function") return 0;
+  const { data, error } = await db.rpc("reclaim_stale_jobs", {
+    p_workspace_id: workspaceId ?? null,
+  });
+  if (error) throw new Error(`Failed to reclaim stale jobs: ${error.message}`);
+  return Number(data ?? 0);
+}
+
 export async function claimNextJob(
   db: Db,
   workspaceId?: string
 ): Promise<JobRecord | null> {
+  await reclaimStaleJobs(db, workspaceId);
+
   let query = db
     .from("jobs")
     .select("*")
@@ -283,6 +304,7 @@ export async function claimNextJob(
       progress_stage: "claimed",
       progress_percent: 5,
       progress_message: "Job claimed and initializing.",
+      attempts: Number(candidate.attempts ?? 0) + 1,
       updated_at: now,
     })
     .eq("id", candidate.id)

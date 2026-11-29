@@ -10,6 +10,7 @@ import {
 } from "@/lib/domain/contracts";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import {
+  adminAdjustCredits,
   getWallet,
   settleUsageCredits,
   totalAvailableCredits,
@@ -407,11 +408,35 @@ export async function updateJobProgress(
   return data as JobRecord;
 }
 
+/** Thrown when a result draft has blocking validation issues or warnings. */
+export class DraftValidationError extends Error {
+  constructor(message: string) {
+    super(`Result validation failed: ${message}`);
+    this.name = "DraftValidationError";
+  }
+}
+
+interface ValidatedCompletion {
+  job: JobRecord;
+  effectiveDraft: CopywritingResultDraftV1;
+  validationIssues: ReturnType<typeof validateCopywritingDraft>;
+}
+
 export async function completeJob(
   db: Db,
   jobId: string,
   draft: CopywritingResultDraftV1
 ): Promise<{ draft: ListingDraftRecord; job: JobRecord }> {
+  const validated = await validateJobCompletion(db, jobId, draft);
+  return saveJobCompletion(db, validated);
+}
+
+/** Merges tweak fields and validates a result draft without writing anything. */
+async function validateJobCompletion(
+  db: Db,
+  jobId: string,
+  draft: CopywritingResultDraftV1
+): Promise<ValidatedCompletion> {
   const job = await getJobById(db, jobId);
   if (job.status !== "processing") {
     throw new Error("Only a processing job can be completed.");
@@ -493,8 +518,18 @@ export async function completeJob(
       ...blockingIssues.map((i) => i.message),
       ...blockingWarnings.map((w) => w.message),
     ].join(" ");
-    throw new Error(`Result validation failed: ${msgs}`);
+    throw new DraftValidationError(msgs);
   }
+
+  return { job, effectiveDraft, validationIssues };
+}
+
+/** Saves the validated draft as the next listing version and marks the job completed. */
+async function saveJobCompletion(
+  db: Db,
+  { job, effectiveDraft, validationIssues }: ValidatedCompletion
+): Promise<{ draft: ListingDraftRecord; job: JobRecord }> {
+  const jobId = job.id;
 
   // Find next version number for this product
   const { data: existingDrafts } = await db
@@ -608,71 +643,145 @@ export async function cancelJob(db: Db, jobId: string): Promise<JobRecord> {
   return data as JobRecord;
 }
 
+/** A Cloud copy job that ended `failed`; carries the failed job row for the API response. */
+export class CloudCopyJobFailedError extends Error {
+  readonly job: JobRecord;
+  readonly status: 422 | 500 | 502;
+
+  constructor(job: JobRecord, status: 422 | 500 | 502, cause: unknown) {
+    super(job.error || "Cloud copy job failed.");
+    this.name = "CloudCopyJobFailedError";
+    this.job = job;
+    this.status = status;
+    this.cause = cause;
+  }
+}
+
+const MAX_JOB_ERROR_LENGTH = 500;
+
+function shortErrorMessage(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  return msg.length > MAX_JOB_ERROR_LENGTH ? `${msg.slice(0, MAX_JOB_ERROR_LENGTH - 1)}…` : msg;
+}
+
+/**
+ * Best-effort refund of credits settled for a job whose draft could not be saved.
+ * No RPC writes a `credit_refund` ledger row yet, so this uses the service_role
+ * `admin_adjust_credits` RPC (ledger action `admin_adjustment`, reason `auto_refund_failed_job`).
+ */
+async function refundSettledCredits(
+  serviceDb: Db | undefined,
+  workspaceId: string,
+  jobId: string,
+  credits: number
+): Promise<void> {
+  if (credits <= 0) return;
+  try {
+    // Lazy import: admin-auth pulls in Next server helpers we don't want at module load.
+    const db = serviceDb ?? (await import("@/lib/admin-auth")).createServiceRoleClient();
+    await adminAdjustCredits(db, workspaceId, {
+      creditsDelta: credits,
+      reason: "auto_refund_failed_job",
+      adminEmail: "system",
+      metadata: { job_id: jobId, refund_type: "credit_refund" },
+    });
+  } catch (refundErr) {
+    console.error(`[copywriting] credit refund failed for job ${jobId}:`, refundErr);
+  }
+}
+
 export async function executeDirectApiJob(
   db: Db,
   workspaceId: string,
   jobId: string,
-  options?: { skipTrialCheck?: boolean }
+  options?: { skipTrialCheck?: boolean; serviceDb?: Db }
 ): Promise<{ draft: ListingDraftRecord; job: JobRecord }> {
   if (!options?.skipTrialCheck) {
     await ensurePositiveCreditBalance(db, workspaceId);
   }
 
-  // Claim the job first
-  const now = new Date().toISOString();
-  await db
-    .from("jobs")
-    .update({
-      status: "processing",
-      started_at: now,
-      progress_stage: "claimed",
-      progress_percent: 5,
-      progress_message: "Processing in direct_api mode.",
-      updated_at: now,
-    })
-    .eq("id", jobId);
+  let stage: "setup" | "provider" | "validation" | "save" = "setup";
+  let settledCredits = 0;
 
-  const context = await getJobContext(db, jobId);
+  try {
+    // Claim the job first
+    const now = new Date().toISOString();
+    await db
+      .from("jobs")
+      .update({
+        status: "processing",
+        started_at: now,
+        progress_stage: "claimed",
+        progress_percent: 5,
+        progress_message: "Processing in direct_api mode.",
+        updated_at: now,
+      })
+      .eq("id", jobId);
 
-  // Advance progress to synthesis
-  await updateJobProgress(
-    db,
-    jobId,
-    "synthesis",
-    65,
-    "Writing SEO title, tags & story"
-  );
+    const context = await getJobContext(db, jobId);
 
-  // Generate draft (if provider fails, 0 credits are deducted)
-  const { draft: generatedDraft, usage } = await generateCopywritingDraftWithVision(context);
+    // Advance progress to synthesis
+    await updateJobProgress(
+      db,
+      jobId,
+      "synthesis",
+      65,
+      "Writing SEO title, tags & story"
+    );
 
-  const creditsUsed = usdToCredits(usage.estimatedUsdCost);
-  await settleUsageCredits(db, workspaceId, {
-    amount: creditsUsed,
-    actionType: "vision_copywriting",
-    productId: context.product.id,
-    provider: usage.model,
-    estimatedUsdCost: usage.estimatedUsdCost,
-    metadata: {
-      job_id: jobId,
-      model: usage.model,
-      prompt_tokens: usage.promptTokens,
-      output_tokens: usage.outputTokens,
-      thinking_tokens: usage.thinkingTokens,
-    },
-  });
+    // Generate draft (if provider fails, 0 credits are deducted)
+    stage = "provider";
+    const { draft: generatedDraft, usage } = await generateCopywritingDraftWithVision(context);
 
-  // Advance progress to validation
-  await updateJobProgress(
-    db,
-    jobId,
-    "validation",
-    85,
-    "Auditing Etsy platform rules & limits"
-  );
+    // Advance progress to validation
+    stage = "validation";
+    await updateJobProgress(
+      db,
+      jobId,
+      "validation",
+      85,
+      "Auditing Etsy platform rules & limits"
+    );
 
-  // Complete job
-  return completeJob(db, jobId, generatedDraft);
+    // Validate before charging: a rejected draft costs nothing
+    const validated = await validateJobCompletion(db, jobId, generatedDraft);
+
+    stage = "save";
+    const creditsUsed = usdToCredits(usage.estimatedUsdCost);
+    const settlement = await settleUsageCredits(db, workspaceId, {
+      amount: creditsUsed,
+      actionType: "vision_copywriting",
+      productId: context.product.id,
+      provider: usage.model,
+      estimatedUsdCost: usage.estimatedUsdCost,
+      metadata: {
+        job_id: jobId,
+        model: usage.model,
+        prompt_tokens: usage.promptTokens,
+        output_tokens: usage.outputTokens,
+        thinking_tokens: usage.thinkingTokens,
+      },
+    });
+    settledCredits = settlement.actual_deducted;
+
+    return await saveJobCompletion(db, validated);
+  } catch (err) {
+    if (settledCredits > 0) {
+      await refundSettledCredits(options?.serviceDb, workspaceId, jobId, settledCredits);
+    }
+
+    let failedJob: JobRecord;
+    try {
+      failedJob = await failJob(db, jobId, shortErrorMessage(err));
+    } catch (failErr) {
+      console.error(`[copywriting] could not mark job ${jobId} failed:`, failErr);
+      throw err;
+    }
+
+    const status =
+      err instanceof DraftValidationError ? 422 : stage === "provider" ? 502 : 500;
+    throw new CloudCopyJobFailedError(failedJob, status, err);
+  }
 }
 
 export const executeDirectApiCopywriting = executeDirectApiJob;

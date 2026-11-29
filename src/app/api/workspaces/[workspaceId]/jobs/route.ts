@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import {
+  CloudCopyJobFailedError,
   enqueueCopywritingJob,
   listJobs,
 } from "@/services/copywriting-service";
@@ -36,6 +37,12 @@ export async function POST(
 
     return NextResponse.json({ ok: true, job });
   } catch (err: unknown) {
+    if (err instanceof CloudCopyJobFailedError) {
+      return NextResponse.json(
+        { ok: false, error: err.message, job: err.job },
+        { status: err.status }
+      );
+    }
     if (
       err instanceof InsufficientCreditsError ||
       (err instanceof Error && err.name === "InsufficientCreditsError")

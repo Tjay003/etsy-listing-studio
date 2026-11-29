@@ -1,6 +1,7 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 import type { ListingStatusOption } from "@/lib/export/google-apps-script-template";
+import { NotFoundError, ValidationError } from "./errors";
 
 export interface GoogleSheets13ColumnRow {
   // 1. ID
@@ -281,17 +282,17 @@ export async function syncProductToGoogleSheets(
     .maybeSingle();
 
   if (prodErr || !product) {
-    throw new Error(`Product not found or access denied: ${prodErr?.message || productId}`);
+    throw new NotFoundError("Product");
   }
 
   const shopProfile = product.shop_profile;
   if (!shopProfile) {
-    throw new Error("Product does not have an associated shop profile.");
+    throw new ValidationError("Product does not have an associated shop profile.");
   }
 
   const webhookUrl = (shopProfile.google_sheets_webhook_url || "").trim();
   if (!webhookUrl) {
-    throw new Error(
+    throw new ValidationError(
       `Google Sheets webhook URL is not configured for shop "${shopProfile.shop_name}". Please add the Webhook URL in Shop Profile Settings.`
     );
   }
@@ -354,7 +355,7 @@ export async function syncProductToGoogleSheets(
     }
   } catch (err: any) {
     clearTimeout(timer);
-    throw new Error(`Failed to post to Google Sheets webhook: ${err.message}`);
+    throw new ValidationError(`Failed to post to Google Sheets webhook: ${err.message}`);
   }
 
   // 6. Update last_synced_at on product
@@ -426,7 +427,7 @@ export async function syncBatchToGoogleSheets(
     const shopProfile = prods[0].shop_profile;
     const webhookUrl = (shopProfile?.google_sheets_webhook_url || "").trim();
     if (!webhookUrl) {
-      throw new Error(
+      throw new ValidationError(
         `Google Sheets webhook URL is not configured for shop "${shopProfile?.shop_name || shopId}".`
       );
     }
@@ -489,7 +490,7 @@ export async function syncBatchToGoogleSheets(
       }
     } catch (err: any) {
       clearTimeout(timer);
-      throw new Error(`Failed to post batch to Google Sheets webhook for ${shopProfile.shop_name}: ${err.message}`);
+      throw new ValidationError(`Failed to post batch to Google Sheets webhook for ${shopProfile.shop_name}: ${err.message}`);
     }
 
     // Update last_synced_at on synced products

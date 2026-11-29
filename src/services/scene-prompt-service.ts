@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import JSZip from "jszip";
 import type { Db } from "./errors";
-import { NotFoundError } from "./errors";
+import { NotFoundError, ValidationError } from "./errors";
 import type { JobRecord } from "./copywriting-service";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import { sanitizeImageBuffer } from "./image-metadata-scrubber";
@@ -360,7 +360,7 @@ export async function uploadScrubbedScenesBatch(
   files: BatchSceneUploadFile[]
 ): Promise<SceneVariantRecord[]> {
   if (!files || files.length === 0) {
-    throw new Error("At least one image file is required for batch upload");
+    throw new ValidationError("At least one image file is required for batch upload");
   }
 
   const { data: product, error: prodErr } = await db
@@ -1012,10 +1012,13 @@ export async function planScenePromptsViaCloudApi(
   } else if (geminiKey) {
     const geminiModel = process.env.GEMINI_COPY_MODEL || "gemini-2.5-flash";
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+      `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": geminiKey,
+        },
         body: JSON.stringify({
           contents: [
             {

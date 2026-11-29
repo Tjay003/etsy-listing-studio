@@ -12,6 +12,11 @@ vi.mock("@/services/worker-token-service", () => ({
 
 import { getApiAuthContext } from "@/lib/api-auth";
 import {
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+} from "@/services/errors";
+import {
   listWorkerTokens,
   createWorkerToken,
   revokeWorkerToken,
@@ -64,7 +69,7 @@ describe("Worker Tokens API routes", () => {
 
     it("returns 401 when unauthenticated", async () => {
       vi.mocked(getApiAuthContext).mockRejectedValue(
-        new Error("Authentication required")
+        new UnauthorizedError("Authentication required")
       );
 
       const req = new Request(`http://localhost/api/workspaces/${WORKSPACE_ID}/worker-tokens`);
@@ -74,7 +79,7 @@ describe("Worker Tokens API routes", () => {
 
     it("returns 403 on workspace mismatch", async () => {
       vi.mocked(getApiAuthContext).mockRejectedValue(
-        new Error("Unauthorized workspace access")
+        new ForbiddenError("Unauthorized workspace access")
       );
 
       const req = new Request("http://localhost/api/workspaces/other-ws/worker-tokens");
@@ -149,7 +154,7 @@ describe("Worker Tokens API routes", () => {
 
     it("returns 403 on workspace mismatch", async () => {
       vi.mocked(getApiAuthContext).mockRejectedValue(
-        new Error("Unauthorized workspace access")
+        new ForbiddenError("Unauthorized workspace access")
       );
 
       const req = new Request("http://localhost/api/workspaces/other-ws/worker-tokens", {
@@ -192,7 +197,7 @@ describe("Worker Tokens API routes", () => {
 
     it("returns 404 when token is not found or already revoked", async () => {
       vi.mocked(revokeWorkerToken).mockRejectedValue(
-        new Error("Worker token not found or already revoked")
+        new NotFoundError("Worker token")
       );
 
       const req = new Request(
@@ -207,7 +212,7 @@ describe("Worker Tokens API routes", () => {
 
     it("returns 403 on workspace mismatch", async () => {
       vi.mocked(getApiAuthContext).mockRejectedValue(
-        new Error("Unauthorized workspace access")
+        new ForbiddenError("Unauthorized workspace access")
       );
 
       const req = new Request(

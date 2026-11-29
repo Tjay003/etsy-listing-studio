@@ -1,5 +1,10 @@
 import crypto from "node:crypto";
-import type { Db } from "./errors";
+import {
+  ForbiddenError,
+  NotFoundError,
+  UnauthorizedError,
+  type Db,
+} from "./errors";
 
 export const WORKER_TOKEN_PREFIX = "els_wk_";
 
@@ -89,7 +94,7 @@ export async function revokeWorkerToken(
     throw new Error(`Failed to revoke worker token: ${error.message}`);
   }
   if (!data) {
-    throw new Error("Worker token not found or already revoked");
+    throw new NotFoundError("Worker token");
   }
 
   return data as WorkerTokenRecord;
@@ -101,7 +106,7 @@ export async function verifyWorkerToken(
   expectedWorkspaceId?: string
 ): Promise<VerifiedWorkerToken> {
   if (!rawToken.startsWith(WORKER_TOKEN_PREFIX)) {
-    throw new Error("Invalid or expired authentication token");
+    throw new UnauthorizedError("Invalid or expired authentication token");
   }
 
   const tokenHash = hashWorkerToken(rawToken);
@@ -113,11 +118,11 @@ export async function verifyWorkerToken(
     .maybeSingle();
 
   if (tokenErr || !tokenRow) {
-    throw new Error("Invalid or expired authentication token");
+    throw new UnauthorizedError("Invalid or expired authentication token");
   }
 
   if (!expectedWorkspaceId || tokenRow.workspace_id !== expectedWorkspaceId) {
-    throw new Error("Unauthorized workspace access");
+    throw new ForbiddenError("Unauthorized workspace access");
   }
 
   await serviceDb
@@ -132,7 +137,7 @@ export async function verifyWorkerToken(
     .maybeSingle();
 
   if (wsErr || !workspace) {
-    throw new Error("Workspace not found");
+    throw new NotFoundError("Workspace");
   }
 
   const { data: shopProfiles } = await serviceDb

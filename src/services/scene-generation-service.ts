@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { Db } from "./errors";
-import { NotFoundError } from "./errors";
+import { NotFoundError, ValidationError } from "./errors";
 import {
   getWallet,
   InsufficientCreditsError,
@@ -118,14 +118,14 @@ export async function generateScenesForProduct(
       .limit(1);
 
     if (!anyImages || anyImages.length === 0) {
-      throw new Error("No product images available for scene generation");
+      throw new ValidationError("No product images available for scene generation");
     }
     candidateImages?.push(anyImages[0]);
   }
 
   const refImage = candidateImages?.[0];
   if (!refImage) {
-    throw new Error("Reference product image could not be resolved");
+    throw new ValidationError("Reference product image could not be resolved");
   }
 
   // 3. Fetch reference image buffer into memory

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { AdminAuthError } from "@/lib/admin-auth";
 import {
   ConflictError,
+  DraftValidationError,
   ForbiddenError,
   InsufficientCreditsError,
   NotFoundError,
@@ -71,6 +72,9 @@ export function toHttpError(err: unknown): NextResponse {
     return json({ error: err.message }, 409);
   }
   if (is(err, ValidationError, "ValidationError")) {
+    return json({ error: err.message }, 422);
+  }
+  if (is(err, DraftValidationError, "DraftValidationError")) {
     return json({ error: err.message }, 422);
   }
 

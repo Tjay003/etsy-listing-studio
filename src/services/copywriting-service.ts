@@ -1,6 +1,7 @@
 import type { Db } from "./errors";
 import {
   ConflictError,
+  DraftValidationError,
   InsufficientCreditsError,
   NotFoundError,
   TrialQuotaExceededError,
@@ -15,6 +16,7 @@ import {
 } from "@/lib/domain/contracts";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import {
+  getCreditSettlementDb,
   releaseReservation,
   reserveCredits,
   settleReservation,
@@ -214,7 +216,7 @@ export async function enqueueCopywritingJob(
     .single();
 
   if (jobErr || !job) {
-    if (reservationId) await releaseReservation(db, reservationId);
+    if (reservationId) await releaseReservation(reservationId);
     throw new Error(`Failed to enqueue job: ${jobErr?.message}`);
   }
 
@@ -232,24 +234,27 @@ export async function listJobs(
   workspaceId: string,
   options?: { status?: JobStatus; productId?: string }
 ): Promise<JobRecord[]> {
-  await reclaimStaleJobs(db, workspaceId);
+  const fetchJobs = async () => {
+    let query = db
+      .from("jobs")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .order("created_at", { ascending: false });
 
-  let query = db
-    .from("jobs")
-    .select("*")
-    .eq("workspace_id", workspaceId)
-    .order("created_at", { ascending: false });
+    if (options?.status) {
+      query = query.eq("status", options.status);
+    }
+    if (options?.productId) {
+      query = query.eq("product_id", options.productId);
+    }
 
-  if (options?.status) {
-    query = query.eq("status", options.status);
-  }
-  if (options?.productId) {
-    query = query.eq("product_id", options.productId);
-  }
+    const { data, error } = await query;
+    if (error) throw new Error(error.message);
+    return (data || []) as JobRecord[];
+  };
 
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
-  return (data || []) as JobRecord[];
+  const jobs = await fetchJobs();
+  return (await reclaimIfStale(db, workspaceId, jobs)) ? fetchJobs() : jobs;
 }
 
 export async function getJobById(db: Db, jobId: string): Promise<JobRecord> {
@@ -277,6 +282,36 @@ export async function reclaimStaleJobs(db: Db, workspaceId?: string): Promise<nu
   });
   if (error) throw new Error(`Failed to reclaim stale jobs: ${error.message}`);
   return Number(data ?? 0);
+}
+
+/** Matches the 15-minute lease in `reclaim_stale_jobs`. */
+const JOB_LEASE_MS = 15 * 60 * 1000;
+
+function isStaleProcessingJob(job: Pick<JobRecord, "status" | "updated_at">): boolean {
+  return (
+    job.status === "processing" &&
+    Date.parse(job.updated_at) < Date.now() - JOB_LEASE_MS
+  );
+}
+
+/**
+ * Read-path job lease: runs `reclaim_stale_jobs` only when one of the jobs a
+ * read just fetched is a stale processing job, and never fails the read.
+ * Returns true when it reclaimed (the caller should re-read).
+ */
+export async function reclaimIfStale(
+  db: Db,
+  workspaceId: string,
+  jobs: Array<Pick<JobRecord, "status" | "updated_at">>
+): Promise<boolean> {
+  if (!jobs.some(isStaleProcessingJob)) return false;
+  try {
+    await reclaimStaleJobs(db, workspaceId);
+    return true;
+  } catch (err) {
+    console.error(`[jobs] could not reclaim stale jobs for workspace ${workspaceId}:`, err);
+    return false;
+  }
 }
 
 export async function claimNextJob(
@@ -415,13 +450,7 @@ export async function updateJobProgress(
   return data as JobRecord;
 }
 
-/** Thrown when a result draft has blocking validation issues or warnings. */
-export class DraftValidationError extends Error {
-  constructor(message: string) {
-    super(`Result validation failed: ${message}`);
-    this.name = "DraftValidationError";
-  }
-}
+export { DraftValidationError };
 
 interface ValidatedCompletion {
   job: JobRecord;
@@ -439,7 +468,7 @@ export async function completeJob(
   if (job.status === "completed") {
     return getCompletedJobResult(db, job);
   }
-  const validated = await validateJobCompletion(db, jobId, draft);
+  const validated = await validateJobCompletion(db, job, draft);
   return saveJobCompletion(db, validated);
 }
 
@@ -463,10 +492,9 @@ async function getCompletedJobResult(
 /** Merges tweak fields and validates a result draft without writing anything. */
 async function validateJobCompletion(
   db: Db,
-  jobId: string,
+  job: JobRecord,
   draft: CopywritingResultDraftV1
 ): Promise<ValidatedCompletion> {
-  const job = await getJobById(db, jobId);
   if (job.status !== "processing") {
     throw new ConflictError(`Job is ${job.status}; only a processing job can be completed.`);
   }
@@ -606,58 +634,19 @@ async function saveJobCompletion(
 }
 
 /**
- * Claims a job's completion: flips `processing` to `completed` only if it is
- * still processing. Returns the completed job, or null when another call got
- * there first (or the job is no longer processing).
+ * Marks a processing job failed. Pass the `attempt` the caller claimed (the
+ * job's `attempts` at claim time) so a stale worker, whose job was re-queued
+ * and claimed again, cannot fail the newer attempt. Throws ConflictError when
+ * the job is no longer processing (or belongs to another attempt).
  */
-export async function claimJobCompletion(
-  db: Db,
-  jobId: string,
-  progressMessage: string
-): Promise<JobRecord | null> {
-  const now = new Date().toISOString();
-  const { data, error } = await db
-    .from("jobs")
-    .update({
-      status: "completed",
-      finished_at: now,
-      progress_stage: "completed",
-      progress_percent: 100,
-      progress_message: progressMessage,
-      updated_at: now,
-    })
-    .eq("id", jobId)
-    .eq("status", "processing")
-    .select()
-    .maybeSingle();
-
-  if (error) throw new Error(`Failed to complete job: ${error.message}`);
-  return (data as JobRecord | null) ?? null;
-}
-
-/** Undoes `claimJobCompletion` when saving the result failed, so the worker can retry. */
-export async function releaseJobCompletion(db: Db, jobId: string): Promise<void> {
-  const { error } = await db
-    .from("jobs")
-    .update({
-      status: "processing",
-      finished_at: null,
-      progress_stage: "saving",
-      progress_message: "Saving the result failed; waiting for a retry.",
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", jobId)
-    .eq("status", "completed");
-  if (error) throw new Error(`Failed to release job completion: ${error.message}`);
-}
-
 export async function failJob(
   db: Db,
   jobId: string,
-  error: string
+  error: string,
+  options?: { attempt?: number }
 ): Promise<JobRecord> {
   const now = new Date().toISOString();
-  const { data, error: updateErr } = await db
+  let query = db
     .from("jobs")
     .update({
       status: "failed",
@@ -666,11 +655,17 @@ export async function failJob(
       updated_at: now,
     })
     .eq("id", jobId)
-    .select()
-    .single();
+    .eq("status", "processing");
+  if (typeof options?.attempt === "number") {
+    query = query.eq("attempts", options.attempt);
+  }
+  const { data, error: updateErr } = await query.select().maybeSingle();
 
-  if (updateErr || !data) {
-    throw new Error(`Failed to fail job: ${updateErr?.message}`);
+  if (updateErr) {
+    throw new Error(`Failed to fail job: ${updateErr.message}`);
+  }
+  if (!data) {
+    throw new ConflictError("Job is no longer processing for this attempt; not marking it failed.");
   }
   return data as JobRecord;
 }
@@ -780,12 +775,13 @@ export async function executeDirectApiJob(
     );
 
     // Validate before charging: a rejected draft costs nothing
-    const validated = await validateJobCompletion(db, jobId, generatedDraft);
+    // context.job was read after the claim above; the save RPC re-checks the status.
+    const validated = await validateJobCompletion(db, context.job, generatedDraft);
 
     stage = "save";
     saved = await saveJobCompletion(db, validated);
   } catch (err) {
-    await releaseReservation(db, reservationId);
+    await releaseReservation(reservationId);
 
     let failedJob: JobRecord;
     try {
@@ -803,7 +799,7 @@ export async function executeDirectApiJob(
   // The draft is saved: charge the actual token cost against the reservation.
   // A settlement failure must not fail a saved job; the hold lapses in 10 minutes.
   try {
-    await settleReservation(db, reservationId, {
+    await settleReservation(getCreditSettlementDb(), reservationId, {
       actualCredits: usdToCredits(usage.estimatedUsdCost),
       productId,
       provider: usage.model,

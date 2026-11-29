@@ -19,11 +19,15 @@ export async function POST(
 
     const body = (await request.json().catch(() => ({}))) as {
       error?: unknown;
+      attempt?: unknown;
     };
+    // Only a processing job (of the worker's own attempt, when sent) is failed; otherwise 409.
+    const attempt = Number.isInteger(body.attempt) ? (body.attempt as number) : undefined;
     const job = await failJob(
       authCtx.client,
       params.jobId,
-      String(body.error || "Job failed")
+      String(body.error || "Job failed"),
+      { attempt }
     );
 
     return NextResponse.json({ ok: true, job });

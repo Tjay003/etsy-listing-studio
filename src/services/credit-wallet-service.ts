@@ -1,4 +1,5 @@
 import { type Db, InsufficientCreditsError, NotFoundError } from "./errors";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 export { InsufficientCreditsError };
 
@@ -175,7 +176,31 @@ export async function reserveCredits(db: Db, workspaceId: string, input: Reserve
   return data as string;
 }
 
-/** Deducts the actual cost (0 = just release) and closes the reservation. */
+let settlementDbOverride: Db | null = null;
+let settlementDb: Db | null = null;
+
+/** Test seam: route reservation settlement through `db` (null restores the service client). */
+export function setCreditSettlementDbForTesting(db: Db | null): void {
+  settlementDbOverride = db;
+}
+
+/**
+ * `settle_reservation` is service_role only, so a member can never release a
+ * hold while the server is still making the paid call. The server settles
+ * with this client.
+ */
+export function getCreditSettlementDb(): Db {
+  if (settlementDbOverride) return settlementDbOverride;
+  settlementDb ??= createServiceRoleClient();
+  return settlementDb;
+}
+
+/**
+ * Deducts the actual cost (0 = just release) and closes the reservation.
+ * `db` must be a service_role client (see `getCreditSettlementDb`). A
+ * reservation that was released at 0 can still be charged; one that was
+ * already charged throws `reservation already settled`.
+ */
 export async function settleReservation(
   db: Db,
   reservationId: string,
@@ -200,9 +225,9 @@ export async function settleReservation(
 }
 
 /** Best-effort release of a reservation after a failed call; never throws. */
-export async function releaseReservation(db: Db, reservationId: string): Promise<void> {
+export async function releaseReservation(reservationId: string): Promise<void> {
   try {
-    await settleReservation(db, reservationId, { actualCredits: 0 });
+    await settleReservation(getCreditSettlementDb(), reservationId, { actualCredits: 0 });
   } catch (err) {
     console.error(`[credits] could not release reservation ${reservationId}:`, err);
   }

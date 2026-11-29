@@ -35,7 +35,13 @@ describe("SQL migration security guardrails", () => {
     expect(violations).toEqual([]);
   });
 
-  it.each(["reclaim_stale_jobs", "complete_copywriting_job", "reserve_credits", "settle_reservation"])(
+  it.each([
+    "reclaim_stale_jobs",
+    "complete_copywriting_job",
+    "complete_scene_prompt_job",
+    "reserve_credits",
+    "settle_reservation",
+  ])(
     "locks %s to members/service_role: definer, pinned search_path, revoked from public and anon",
     (fnName) => {
       const combinedSql = readMigrations()
@@ -67,12 +73,13 @@ describe("SQL migration security guardrails", () => {
     }
   );
 
-  it("revokes credit-granting RPCs (topup_credits, admin_adjust_credits) from authenticated users in the latest migration state", () => {
+  it("revokes credit-granting and settling RPCs (topup_credits, admin_adjust_credits, settle_reservation) from authenticated users in the latest migration state", () => {
     const combinedSql = readMigrations()
       .map((m) => m.sql)
       .join("\n");
 
-    for (const fnName of ["admin_adjust_credits", "topup_credits"]) {
+    // settle_reservation: a member releasing a hold mid-call would skip the charge.
+    for (const fnName of ["admin_adjust_credits", "topup_credits", "settle_reservation"]) {
       const revokeMatches = [
         ...combinedSql.matchAll(
           new RegExp(

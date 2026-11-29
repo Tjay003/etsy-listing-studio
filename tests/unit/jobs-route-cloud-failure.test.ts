@@ -1,4 +1,8 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
+
+beforeEach(() => {
+  vi.spyOn(console, "error").mockImplementation(() => {});
+});
 
 vi.mock("@/lib/api-auth", () => ({
   getApiAuthContext: vi.fn(),
@@ -55,7 +59,27 @@ describe("POST /api/workspaces/[workspaceId]/jobs Cloud failures", () => {
 
     expect(res.status).toBe(502);
     expect(data.job.status).toBe("failed");
-    expect(data.error).toBe(failedJob.error);
+    // Raw provider text is logged, never returned.
+    expect(data.error).not.toContain("HTTP 500");
+    expect(data.job.error).not.toContain("HTTP 500");
+    expect(data.error).toMatch(/try again/i);
+  });
+
+  it("returns a safe message on 500 and recognises the error by name", async () => {
+    const raw = new Error('duplicate key value violates unique constraint "listing_drafts_pkey"');
+    raw.name = "CloudCopyJobFailedError";
+    Object.assign(raw, {
+      status: 500,
+      job: { ...failedJob, error: raw.message },
+    });
+    vi.mocked(enqueueCopywritingJob).mockRejectedValue(raw);
+
+    const res = await postCloudJob();
+    const data = await res.json();
+
+    expect(res.status).toBe(500);
+    expect(JSON.stringify(data)).not.toContain("duplicate key");
+    expect(data.job.status).toBe("failed");
   });
 
   it("returns 422 when the draft fails validation", async () => {

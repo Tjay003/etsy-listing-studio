@@ -6,6 +6,7 @@ import {
 } from "@/services/copywriting-service";
 import { InsufficientCreditsError } from "@/services/errors";
 import type { Db } from "@/services/errors";
+import { setCreditSettlementDbForTesting } from "@/services/credit-wallet-service";
 
 interface MockWalletState {
   monthly_credits_remaining: number;
@@ -201,6 +202,8 @@ function createMockMeteringDb(options: {
     },
   };
 
+  // The server settles reservations with a service client; route it to the same fake.
+  setCreditSettlementDbForTesting(db as Db);
   return {
     db: db as Db,
     wallet,
@@ -265,6 +268,7 @@ describe("usage-based cloud metering", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    setCreditSettlementDbForTesting(null);
     if (savedGemini === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = savedGemini;
     if (savedFetchFlag === undefined) delete process.env.VITEST_MOCK_FETCH;

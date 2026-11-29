@@ -1,9 +1,13 @@
 import crypto from "node:crypto";
 import JSZip from "jszip";
 import type { Db } from "./errors";
-import { NotFoundError, ValidationError } from "./errors";
+import { ConflictError, NotFoundError, ValidationError } from "./errors";
 import { reserveCloudTextCallCredits, type JobRecord } from "./copywriting-service";
-import { releaseReservation, settleReservation } from "./credit-wallet-service";
+import {
+  getCreditSettlementDb,
+  releaseReservation,
+  settleReservation,
+} from "./credit-wallet-service";
 import {
   calculateTokenUsdCost,
   getGeminiCopyModel,
@@ -140,6 +144,57 @@ export async function saveScenePromptPack(
   }
 
   return data as ScenePromptPackPayload;
+}
+
+export interface ScenePromptJobResult {
+  analysis?: ScenePromptOutput["analysis"] | null;
+  flowPrompt: string;
+  flowReferenceImageId: string | null;
+  prompts: ScenePromptPackItem[];
+}
+
+/**
+ * Saves a worker's scene prompt pack and marks its `scene.prompts` job
+ * completed in one transaction (`complete_scene_prompt_job` RPC). A job that
+ * is already completed returns its saved pack (idempotent retry); any other
+ * non-processing status is a ConflictError.
+ */
+export async function completeScenePromptJob(
+  db: Db,
+  jobId: string,
+  result: ScenePromptJobResult,
+  progressMessage = "I2I prompt pack saved."
+): Promise<{ pack: ScenePromptPackPayload; job: JobRecord }> {
+  const { data, error } = await db.rpc("complete_scene_prompt_job", {
+    p_job_id: jobId,
+    p_pack: {
+      analysis: result.analysis ?? null,
+      flow_prompt: result.flowPrompt,
+      flow_reference_image_id: result.flowReferenceImageId,
+      prompts: result.prompts,
+    },
+    p_progress_message: progressMessage,
+  });
+
+  if (error) {
+    if (error.code === "P0002") throw new NotFoundError("Job");
+    throw new Error(`Failed to save scene prompt pack: ${error.message}`);
+  }
+
+  const outcome = data as {
+    outcome: "completed" | "already_completed" | "conflict";
+    status: string;
+    pack: ScenePromptPackPayload | null;
+    job: JobRecord;
+  } | null;
+  if (!outcome) throw new Error("Failed to save scene prompt pack: empty response.");
+  if (outcome.outcome === "conflict") {
+    throw new ConflictError(`Job is ${outcome.status}; only a processing job can be completed.`);
+  }
+  if (!outcome.pack) {
+    throw new ConflictError("Job is completed but has no scene prompt pack.");
+  }
+  return { pack: outcome.pack, job: outcome.job };
 }
 
 export async function updateScenePromptPackSelections(
@@ -946,7 +1001,7 @@ export async function planScenePromptsViaCloudApi(
   try {
     planned = await runCloudScenePlanning(db, workspaceId, productId, product);
   } catch (err) {
-    await releaseReservation(db, reservationId);
+    await releaseReservation(reservationId);
     throw err;
   }
 
@@ -954,7 +1009,7 @@ export async function planScenePromptsViaCloudApi(
   const estimatedUsdCost = calculateTokenUsdCost(usage.model, usage);
   let creditsDeducted = 0;
   try {
-    const settlement = await settleReservation(db, reservationId, {
+    const settlement = await settleReservation(getCreditSettlementDb(), reservationId, {
       actualCredits: usdToCredits(estimatedUsdCost),
       productId,
       provider: usage.model,

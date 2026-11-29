@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import type { Db } from "./errors";
 import { NotFoundError, ValidationError } from "./errors";
 import {
+  getCreditSettlementDb,
   InsufficientCreditsError,
   releaseReservation,
   reserveCredits,
@@ -67,11 +68,11 @@ export interface SetApprovalParams {
  * 1. Resolves reference image from product_images.
  * 2. Fetches the image buffer into memory.
  * 3. Reserves count x provider unit cost in credits (402 when the unreserved balance is short).
- * 4. Calls the ImageProviderAdapter (OpenAI gpt-image-1.5, Google NanoBanana, or Fake), then
- *    settles the reservation for the scenes actually generated (0 on provider error).
- * 5. Runs Strict Product Lock compositing if requested.
- * 6. Mandatory metadata scrub via sanitizeImageBuffer (0 EXIF / 0 C2PA).
- * 7. Uploads to Cloudflare R2 and persists to scene_variants table.
+ * 4. Calls the ImageProviderAdapter (OpenAI gpt-image-1.5, Google NanoBanana, or Fake).
+ * 5. Mandatory metadata scrub via sanitizeImageBuffer (0 EXIF / 0 C2PA).
+ * 6. Uploads to Cloudflare R2 and persists to scene_variants table.
+ * 7. Settles the reservation for the scenes generated. Any failure before the
+ *    scenes are saved releases it at 0; a settlement failure is only logged.
  */
 export async function generateScenesForProduct(
   db: Db,
@@ -158,6 +159,7 @@ export async function generateScenesForProduct(
 
   // 6. Call provider adapter (if this fails, the reservation is released at 0 credits)
   let generatedVariants: GeneratedVariantResult[];
+  let savedVariants: SceneVariantRecord[];
   try {
     const adapter = getImageProvider(provider);
     generatedVariants = await adapter.generateSceneVariants({
@@ -169,28 +171,60 @@ export async function generateScenesForProduct(
       strictProductLock: strictLock,
       count,
     });
+
+    // 7. Scrub metadata, upload and persist each variant
+    savedVariants = await saveGeneratedVariants(db, generatedVariants, {
+      workspaceId,
+      productId,
+      sourceImageId: refImage.id,
+      provider,
+      presetKey: params.presetKey ?? null,
+      prompt,
+      strictLock,
+    });
   } catch (err) {
-    await releaseReservation(db, reservationId);
+    await releaseReservation(reservationId);
     throw err;
   }
 
-  // 6b. Settle the reservation for the scenes actually generated
+  // 8. The scenes are saved: settle the reservation for the scenes actually generated.
+  //    A settlement failure must not discard paid images; the hold lapses in 10 minutes.
   const unitCost = PROVIDER_UNIT_COSTS[provider] ?? 0.041;
-  const estimatedUsdCost = generatedVariants.length * unitCost;
+  try {
+    await settleReservation(getCreditSettlementDb(), reservationId, {
+      actualCredits: estimateSceneCredits(generatedVariants.length, provider),
+      provider,
+      productId,
+      estimatedUsdCost: generatedVariants.length * unitCost,
+      metadata: {
+        preset_key: params.presetKey ?? null,
+        strict_product_lock: strictLock,
+        count: generatedVariants.length,
+      },
+    });
+  } catch (settleErr) {
+    console.error(
+      `[scenes] credit settlement failed for reservation ${reservationId} (product ${productId}):`,
+      settleErr
+    );
+  }
 
-  await settleReservation(db, reservationId, {
-    actualCredits: estimateSceneCredits(generatedVariants.length, provider),
-    provider,
-    productId,
-    estimatedUsdCost,
-    metadata: {
-      preset_key: params.presetKey ?? null,
-      strict_product_lock: strictLock,
-      count: generatedVariants.length,
-    },
-  });
+  return savedVariants;
+}
 
-  // 7. Scrub metadata and upload each variant to Cloudflare R2
+async function saveGeneratedVariants(
+  db: Db,
+  generatedVariants: GeneratedVariantResult[],
+  meta: {
+    workspaceId: string;
+    productId: string;
+    sourceImageId: string;
+    provider: ImageProviderId;
+    presetKey: string | null;
+    prompt: string;
+    strictLock: boolean;
+  }
+): Promise<SceneVariantRecord[]> {
   const storage = getStorageService();
   const savedVariants: SceneVariantRecord[] = [];
 
@@ -203,7 +237,7 @@ export async function generateScenesForProduct(
       quality: 95,
     });
 
-    const r2Key = `workspaces/${workspaceId}/products/${productId}/scenes/${variantId}.jpg`;
+    const r2Key = `workspaces/${meta.workspaceId}/products/${meta.productId}/scenes/${variantId}.jpg`;
 
     const uploadRes = await storage.upload({
       key: r2Key,
@@ -213,14 +247,14 @@ export async function generateScenesForProduct(
 
     const record = {
       id: variantId,
-      product_id: productId,
-      workspace_id: workspaceId,
-      source_image_id: refImage.id,
-      provider,
+      product_id: meta.productId,
+      workspace_id: meta.workspaceId,
+      source_image_id: meta.sourceImageId,
+      provider: meta.provider,
       model_id: gen.modelId,
-      preset_key: params.presetKey ?? null,
-      prompt,
-      strict_product_lock: strictLock,
+      preset_key: meta.presetKey,
+      prompt: meta.prompt,
+      strict_product_lock: meta.strictLock,
       r2_key: r2Key,
       public_url: uploadRes.publicUrl,
       width: sanitized.audit.width || 1024,

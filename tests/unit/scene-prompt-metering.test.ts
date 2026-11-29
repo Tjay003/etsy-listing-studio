@@ -10,6 +10,7 @@ vi.mock("@/services/evidence-sheet", () => ({
 import { planScenePromptsViaCloudApi } from "@/services/scene-prompt-service";
 import { InsufficientCreditsError } from "@/services/errors";
 import type { Db } from "@/services/errors";
+import { setCreditSettlementDbForTesting } from "@/services/credit-wallet-service";
 
 function createMockDb(initialCredits: number) {
   const wallet = { monthly_credits_remaining: 0, topup_credits_balance: initialCredits };
@@ -115,6 +116,8 @@ function createMockDb(initialCredits: number) {
     },
   };
 
+  // The server settles reservations with a service client; route it to the same fake.
+  setCreditSettlementDbForTesting(db as Db);
   return { db: db as Db, wallet, ledger, jobs, packs, reservations };
 }
 
@@ -156,6 +159,7 @@ describe("Cloud scene-prompt planning metering", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    setCreditSettlementDbForTesting(null);
     const restore = (k: string, v: string | undefined) => {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;

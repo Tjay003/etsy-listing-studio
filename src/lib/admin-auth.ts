@@ -1,5 +1,6 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
 
 const DEFAULT_MONTHLY_API_BUDGET_USD = 10;
 
@@ -23,17 +24,7 @@ export function getMonthlyApiBudgetUsd(): number {
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_MONTHLY_API_BUDGET_USD;
 }
 
-export function createServiceRoleClient(): SupabaseClient {
-  const supabaseUrl =
-    process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!supabaseUrl || !serviceKey) {
-    throw new Error("Supabase service_role configuration missing");
-  }
-  return createClient(supabaseUrl, serviceKey, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
-}
+export { createServiceRoleClient };
 
 export class AdminAuthError extends Error {
   readonly status: 401 | 403;

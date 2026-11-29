@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { toHttpError } from "@/lib/http-errors";
 import {
+  DraftValidationError,
   ForbiddenError,
   InsufficientCreditsError,
   NotFoundError,
@@ -78,6 +79,16 @@ describe("toHttpError", () => {
         settingsUrl: "/settings",
       },
     });
+  });
+
+  it("maps a result draft validation failure to 422 with its message", async () => {
+    const { status, body } = await read(new DraftValidationError("Title is too long."));
+    expect(status).toBe(422);
+    expect(body.error).toBe("Result validation failed: Title is too long.");
+
+    const byName = new Error("Result validation failed: x");
+    byName.name = "DraftValidationError";
+    expect((await read(byName)).status).toBe(422);
   });
 
   it("recognises typed errors by name across module boundaries", async () => {

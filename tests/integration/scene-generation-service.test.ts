@@ -4,7 +4,13 @@ import { createOperator, adminClient } from "../helpers/operators";
 import { ensureWorkspace } from "@/services/workspace-service";
 import { createShopProfile } from "@/services/shop-profile-service";
 import { ingestAliExpressProduct } from "@/services/ingest-service";
-import { getWallet, topUpCredits, InsufficientCreditsError } from "@/services/credit-wallet-service";
+import {
+  getWallet,
+  topUpCredits,
+  InsufficientCreditsError,
+  setCreditSettlementDbForTesting,
+} from "@/services/credit-wallet-service";
+import type { Db } from "@/services/errors";
 import {
   generateScenesForProduct,
   listSceneVariants,
@@ -138,6 +144,34 @@ describe("SceneGenerationService (Seam 2)", () => {
     expect(inspection.hasC2PA).toBe(false);
     expect(inspection.hasExif).toBe(false);
     expect(inspection.hasXmp).toBe(false);
+  });
+
+  it("keeps the saved scenes when settling the reservation fails after the paid call", async () => {
+    const { op, workspaceId, product } = await createFixture();
+    await adminClient().rpc("admin_adjust_credits", {
+      p_workspace_id: workspaceId,
+      p_credits_delta: 200,
+      p_reason: "Scene settle failure test grant",
+      p_admin_email: "admin@studio.local",
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    setCreditSettlementDbForTesting({
+      rpc: async () => ({ data: null, error: { message: "settle exploded" } }),
+    } as unknown as Db);
+    try {
+      const variants = await generateScenesForProduct(op.client, {
+        workspaceId,
+        productId: product.id,
+        provider: "openai-gpt-image",
+        count: 1,
+      });
+      expect(variants).toHaveLength(1);
+      const listed = await listSceneVariants(op.client, workspaceId, product.id);
+      expect(listed.map((v) => v.id)).toContain(variants[0].id);
+      expect(errorSpy).toHaveBeenCalled();
+    } finally {
+      setCreditSettlementDbForTesting(null);
+    }
   });
 
   it("blocks generation and throws InsufficientCreditsError when wallet has 0 credits even if BILLING_ENABLED is false", async () => {

@@ -34,14 +34,35 @@ export async function POST(
 
     return NextResponse.json({ ok: true, job });
   } catch (err: unknown) {
-    if (err instanceof CloudCopyJobFailedError) {
-      return NextResponse.json(
-        { ok: false, error: err.message, job: err.job },
-        { status: err.status }
-      );
+    // Match by name too: typed errors can cross bundle boundaries.
+    if (
+      err instanceof CloudCopyJobFailedError ||
+      (err instanceof Error && err.name === "CloudCopyJobFailedError")
+    ) {
+      return cloudCopyFailureResponse(err as CloudCopyJobFailedError);
     }
     return toHttpError(err);
   }
+}
+
+/**
+ * A failed Cloud copy job. Validation messages (422) are user-facing and
+ * returned as is; provider and database text is logged, never returned.
+ */
+function cloudCopyFailureResponse(err: CloudCopyJobFailedError): NextResponse {
+  const status = err.status ?? 500;
+  if (status === 422) {
+    return NextResponse.json({ ok: false, error: err.message, job: err.job }, { status });
+  }
+  console.error(`[jobs] Cloud copy job ${err.job?.id ?? "?"} failed:`, err.message, err.cause);
+  const error =
+    status === 502
+      ? "The Cloud copy provider failed. Please try again."
+      : "The Cloud copy job failed. Please try again.";
+  return NextResponse.json(
+    { ok: false, error, job: err.job ? { ...err.job, error } : null },
+    { status }
+  );
 }
 
 export async function GET(

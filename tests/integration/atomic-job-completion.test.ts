@@ -11,6 +11,7 @@ import {
   getListingDrafts,
 } from "@/services/copywriting-service";
 import { ConflictError } from "@/services/errors";
+import { completeScenePromptJob, enqueueScenePromptsJob } from "@/services/scene-prompt-service";
 import type { CopywritingResultDraftV1 } from "@/lib/domain/contracts";
 
 let seq = 0;
@@ -124,5 +125,85 @@ describe("Atomic job completion", () => {
       .eq("id", job.id)
       .single();
     expect(row?.status).toBe("processing");
+  });
+});
+
+describe("Atomic scene-prompt job completion", () => {
+  const pack = {
+    analysis: null,
+    flowPrompt: "flow prompt",
+    flowReferenceImageId: null,
+    prompts: [{ id: "p1", label: "Hero", tileNumber: 1, prompt: "a hero shot", referenceImageId: null }],
+  };
+
+  async function packsFor(jobId: string) {
+    const { data } = await adminClient().from("scene_prompt_packs").select("id").eq("job_id", jobId);
+    return data ?? [];
+  }
+
+  it("completing one scene.prompts job twice in parallel saves exactly one pack and both calls succeed", async () => {
+    const { op, workspaceId, productId } = await seedProduct();
+    const job = await enqueueScenePromptsJob(op.client, workspaceId, productId);
+    await claimNextJob(op.client, workspaceId);
+
+    const [a, b] = await Promise.all([
+      completeScenePromptJob(op.client, job.id, pack),
+      completeScenePromptJob(op.client, job.id, pack),
+    ]);
+
+    expect(a.job.status).toBe("completed");
+    expect(b.job.status).toBe("completed");
+    expect(a.pack.id).toBe(b.pack.id);
+    expect(await packsFor(job.id)).toHaveLength(1);
+  });
+
+  it("refuses to complete a scene.prompts job that is not processing", async () => {
+    const { op, workspaceId, productId } = await seedProduct();
+    const job = await enqueueScenePromptsJob(op.client, workspaceId, productId);
+    await claimNextJob(op.client, workspaceId);
+    await failJob(op.client, job.id, "worker crashed");
+
+    await expect(completeScenePromptJob(op.client, job.id, pack)).rejects.toBeInstanceOf(
+      ConflictError
+    );
+    expect(await packsFor(job.id)).toHaveLength(0);
+  });
+});
+
+describe("failJob is fenced to the processing attempt", () => {
+  async function statusOf(jobId: string) {
+    const { data } = await adminClient().from("jobs").select("status").eq("id", jobId).single();
+    return data?.status;
+  }
+
+  it("does not fail a job that is already completed", async () => {
+    const { op, workspaceId, productId } = await seedProduct();
+    const job = await enqueueCopywritingJob(op.client, workspaceId, { productId });
+    await claimNextJob(op.client, workspaceId);
+    await completeJob(op.client, job.id, validDraft);
+
+    await expect(failJob(op.client, job.id, "late failure")).rejects.toBeInstanceOf(ConflictError);
+    expect(await statusOf(job.id)).toBe("completed");
+  });
+
+  it("a stale worker cannot fail the job after another worker re-claimed it", async () => {
+    const { op, workspaceId, productId } = await seedProduct();
+    const job = await enqueueCopywritingJob(op.client, workspaceId, { productId });
+    const first = await claimNextJob(op.client, workspaceId);
+    // Lease expired: re-queued and claimed again by a second worker (attempt 2).
+    await adminClient()
+      .from("jobs")
+      .update({ updated_at: new Date(Date.now() - 20 * 60 * 1000).toISOString() })
+      .eq("id", job.id);
+    const second = await claimNextJob(op.client, workspaceId);
+    expect(second?.attempts).toBe(2);
+
+    await expect(
+      failJob(op.client, job.id, "stale worker timeout", { attempt: first!.attempts })
+    ).rejects.toBeInstanceOf(ConflictError);
+    expect(await statusOf(job.id)).toBe("processing");
+
+    const failed = await failJob(op.client, job.id, "real failure", { attempt: second!.attempts });
+    expect(failed.status).toBe("failed");
   });
 });

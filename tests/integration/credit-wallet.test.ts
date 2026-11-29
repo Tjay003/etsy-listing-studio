@@ -211,7 +211,7 @@ describe("credit wallet", () => {
     it("settles the actual amount with the settle_usage_credits ledger shape and frees the rest", async () => {
       const { op, workspaceId } = await funded(10);
       const id = await reserveCredits(op.client, workspaceId, { credits: 8, actionType: "vision_copywriting" });
-      const settled = await settleReservation(op.client, id, {
+      const settled = await settleReservation(adminClient(), id, {
         actualCredits: 3,
         provider: "gemini-2.5-flash",
         estimatedUsdCost: 0.003,
@@ -231,13 +231,13 @@ describe("credit wallet", () => {
         reserveCredits(op.client, workspaceId, { credits: 7, actionType: "scene_generation" })
       ).resolves.toBeTypeOf("string");
       // A reservation settles once.
-      await expect(settleReservation(op.client, id, { actualCredits: 1 })).rejects.toThrow(/already settled/);
+      await expect(settleReservation(adminClient(), id, { actualCredits: 1 })).rejects.toThrow(/already settled/);
     });
 
     it("releases at 0 credits without a ledger row", async () => {
       const { op, workspaceId } = await funded(10);
       const id = await reserveCredits(op.client, workspaceId, { credits: 10, actionType: "scene_generation" });
-      await settleReservation(op.client, id, { actualCredits: 0 });
+      await settleReservation(adminClient(), id, { actualCredits: 0 });
       expect(totalAvailableCredits(await getWallet(op.client, workspaceId))).toBe(10);
       const ledger = await listLedger(op.client, workspaceId);
       expect(ledger.some((l) => l.action_type === "scene_generation")).toBe(false);
@@ -247,7 +247,7 @@ describe("credit wallet", () => {
       const { op, workspaceId } = await funded(10);
       const first = await reserveCredits(op.client, workspaceId, { credits: 4, actionType: "vision_copywriting" });
       await reserveCredits(op.client, workspaceId, { credits: 6, actionType: "vision_copywriting" });
-      const settled = await settleReservation(op.client, first, { actualCredits: 9 });
+      const settled = await settleReservation(adminClient(), first, { actualCredits: 9 });
       expect(settled).toMatchObject({ actual_deducted: 4, clamped: true });
       expect(totalAvailableCredits(await getWallet(op.client, workspaceId))).toBe(6);
     });
@@ -271,9 +271,43 @@ describe("credit wallet", () => {
         reserveCredits(b.op.client, a.workspaceId, { credits: 1, actionType: "scene_generation" })
       ).rejects.toThrow(/not found/i);
       const id = await reserveCredits(a.op.client, a.workspaceId, { credits: 1, actionType: "scene_generation" });
-      await expect(settleReservation(b.op.client, id, { actualCredits: 1 })).rejects.toThrow(/not found/i);
+      await expect(settleReservation(b.op.client, id, { actualCredits: 1 })).rejects.toThrow();
       const { data } = await b.op.client.from("credit_reservations").select("id").eq("id", id);
       expect(data).toEqual([]);
+    });
+
+    it("does not let a member settle or release their own workspace's reservation (server only)", async () => {
+      const { op, workspaceId } = await funded(10);
+      const id = await reserveCredits(op.client, workspaceId, { credits: 8, actionType: "vision_copywriting" });
+      // A member releasing the hold mid-call would make the server's later settle a no-op.
+      await expect(settleReservation(op.client, id, { actualCredits: 0 })).rejects.toThrow();
+      const { data: row } = await adminClient()
+        .from("credit_reservations")
+        .select("settled_at")
+        .eq("id", id)
+        .single();
+      expect(row?.settled_at).toBeNull();
+
+      const settled = await settleReservation(adminClient(), id, { actualCredits: 5 });
+      expect(settled).toMatchObject({ actual_deducted: 5 });
+      expect(totalAvailableCredits(await getWallet(op.client, workspaceId))).toBe(5);
+    });
+
+    it("still charges a settle that arrives after the reservation was released", async () => {
+      const { op, workspaceId } = await funded(10);
+      const id = await reserveCredits(op.client, workspaceId, { credits: 4, actionType: "vision_copywriting" });
+      await settleReservation(adminClient(), id, { actualCredits: 0 });
+      const late = await settleReservation(adminClient(), id, { actualCredits: 3 });
+      expect(late).toMatchObject({ actual_deducted: 3, clamped: false });
+      expect(totalAvailableCredits(await getWallet(op.client, workspaceId))).toBe(7);
+
+      const ledger = await listLedger(op.client, workspaceId);
+      const row = ledger.find((l) => l.action_type === "vision_copywriting")!;
+      expect(row.operator_id).toBe(op.id);
+      expect(row.metadata).toMatchObject({ reservation_id: id, late_settle: true });
+
+      // A charged reservation is never charged twice.
+      await expect(settleReservation(adminClient(), id, { actualCredits: 3 })).rejects.toThrow(/already settled/);
     });
   });
 

@@ -370,7 +370,7 @@ async function runWorker() {
       console.error(\`[\${new Date().toLocaleTimeString()}] Failed job \${job.id}: \${err.message}\`);
       await apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/fail\`, {
         method: "POST",
-        body: JSON.stringify({ error: String(err.message || err).slice(0, 1000) }),
+        body: JSON.stringify({ error: String(err.message || err).slice(0, 1000), attempt: job.attempts }),
       }).catch(() => {});
     } finally {
       clearInterval(heartbeat);

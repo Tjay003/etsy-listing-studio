@@ -24,7 +24,7 @@ import {
   buildScenePromptPackInstruction,
   parseScenePromptOutput,
   resolveTileToImageId,
-  saveScenePromptPack,
+  completeScenePromptJob,
 } from "@/services/scene-prompt-service";
 import type { Db } from "@/services/errors";
 
@@ -653,32 +653,8 @@ export async function processJob(
     updateProgress: (stage, percent, message) =>
       updateJobProgress(db, jobId, stage, percent, message),
     completeScenePrompts: async (payload, completionMessage) => {
-      await saveScenePromptPack(db, {
-        workspaceId: job.workspace_id,
-        productId: job.product_id,
-        jobId: job.id,
-        analysis: payload.analysis,
-        flowPrompt: payload.flowPrompt,
-        flowReferenceImageId: payload.flowReferenceImageId,
-        prompts: payload.prompts,
-      });
-
-      const now = new Date().toISOString();
-      const { error: jobUpdateErr } = await db
-        .from("jobs")
-        .update({
-          status: "completed",
-          finished_at: now,
-          progress_stage: "completed",
-          progress_percent: 100,
-          progress_message: completionMessage,
-          updated_at: now,
-        })
-        .eq("id", jobId);
-
-      if (jobUpdateErr) {
-        throw new Error(`Failed to complete scene.prompts job: ${jobUpdateErr.message}`);
-      }
+      // Same guarded, transactional completion as the HTTP complete route.
+      await completeScenePromptJob(db, jobId, payload, completionMessage);
     },
     completeCopywriting: async (draft) => {
       await completeJob(db, jobId, draft);
@@ -707,7 +683,14 @@ export async function runWorker(
       log(`Completed job ${job.id} via ${provider}`);
     } catch (err) {
       log(`Failed job ${job.id}: ${(err as Error).message}`);
-      await failJob(db, job.id, (err as Error).message.slice(0, 1000));
+      try {
+        // Fenced to this claim: a re-queued job claimed by another worker is left alone.
+        await failJob(db, job.id, (err as Error).message.slice(0, 1000), {
+          attempt: job.attempts,
+        });
+      } catch (failErr) {
+        log(`Could not mark job ${job.id} failed: ${(failErr as Error).message}`);
+      }
     }
     processed++;
     if (opts.once) return processed;
@@ -826,7 +809,7 @@ export async function runHttpWorker(
       log(`Failed job ${job.id}: ${msg}`);
       await apiRequest(`/api/workspaces/${workspaceId}/jobs/${job.id}/fail`, {
         method: "POST",
-        body: JSON.stringify({ error: msg.slice(0, 1000) }),
+        body: JSON.stringify({ error: msg.slice(0, 1000), attempt: job.attempts }),
       }).catch(() => {});
     }
 

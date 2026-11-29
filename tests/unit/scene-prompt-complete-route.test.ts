@@ -6,24 +6,16 @@ vi.mock("@/lib/api-auth", () => ({
 vi.mock("@/services/copywriting-service", () => ({
   getJobById: vi.fn(),
   completeJob: vi.fn(),
-  claimJobCompletion: vi.fn(),
-  releaseJobCompletion: vi.fn(),
 }));
 vi.mock("@/services/scene-prompt-service", () => ({
   resolveTileToImageId: vi.fn(() => null),
-  saveScenePromptPack: vi.fn(async (_db: unknown, params: Record<string, unknown>) => ({
-    id: "pack-1",
-    ...params,
-  })),
+  completeScenePromptJob: vi.fn(),
 }));
 
 import { getApiAuthContext } from "@/lib/api-auth";
-import {
-  claimJobCompletion,
-  getJobById,
-  releaseJobCompletion,
-} from "@/services/copywriting-service";
-import { saveScenePromptPack } from "@/services/scene-prompt-service";
+import { completeJob, getJobById } from "@/services/copywriting-service";
+import { completeScenePromptJob } from "@/services/scene-prompt-service";
+import { ConflictError, DraftValidationError } from "@/services/errors";
 import { POST } from "@/app/api/workspaces/[workspaceId]/jobs/[jobId]/complete/route";
 
 const OWN_REF = "img-own-ref";
@@ -91,10 +83,10 @@ describe("POST jobs/[jobId]/complete (scene.prompts)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getJobById).mockResolvedValue(processingJob as never);
-    vi.mocked(claimJobCompletion).mockResolvedValue({
-      ...processingJob,
-      status: "completed",
-    } as never);
+    vi.mocked(completeScenePromptJob).mockImplementation(async (_db, _jobId, result) => ({
+      pack: { id: "pack-1", ...result } as never,
+      job: { ...processingJob, status: "completed" } as never,
+    }));
   });
 
   it("replaces reference image ids that are not the product's own with the product reference image", async () => {
@@ -110,47 +102,46 @@ describe("POST jobs/[jobId]/complete (scene.prompts)", () => {
     });
 
     expect(res.status).toBe(200);
-    const saved = vi.mocked(saveScenePromptPack).mock.calls[0][1];
+    const [, jobId, saved] = vi.mocked(completeScenePromptJob).mock.calls[0];
+    expect(jobId).toBe("job-1");
     expect(saved.flowReferenceImageId).toBe(OWN_REF);
     expect(saved.prompts.map((p) => p.referenceImageId)).toEqual([OWN_REF, OWN_OTHER]);
   });
 
-  it("returns the existing pack (200) when the job was already completed", async () => {
-    auth(fakeClient([{ id: "pack-existing", job_id: "job-1" }]));
-    vi.mocked(claimJobCompletion).mockResolvedValue(null);
-    vi.mocked(getJobById)
-      .mockResolvedValueOnce(processingJob as never)
-      .mockResolvedValueOnce({ ...processingJob, status: "completed" } as never);
+  it("completes through the transactional completeScenePromptJob and returns the pack", async () => {
+    auth(fakeClient());
 
     const res = await post({ flowPrompt: "flow", prompts: [] });
     const data = await res.json();
 
     expect(res.status).toBe(200);
-    expect(data.pack.id).toBe("pack-existing");
-    expect(saveScenePromptPack).not.toHaveBeenCalled();
+    expect(data.pack.id).toBe("pack-1");
+    expect(data.job.status).toBe("completed");
   });
 
   it("returns 409 when the job is neither processing nor completed", async () => {
     auth(fakeClient());
-    vi.mocked(claimJobCompletion).mockResolvedValue(null);
-    vi.mocked(getJobById)
-      .mockResolvedValueOnce(processingJob as never)
-      .mockResolvedValueOnce({ ...processingJob, status: "failed" } as never);
+    vi.mocked(completeScenePromptJob).mockRejectedValueOnce(
+      new ConflictError("Job is failed; only a processing job can be completed.")
+    );
 
     const res = await post({ flowPrompt: "flow", prompts: [] });
 
     expect(res.status).toBe(409);
-    expect(saveScenePromptPack).not.toHaveBeenCalled();
   });
+});
 
-  it("releases the claim when saving the pack fails", async () => {
+describe("POST jobs/[jobId]/complete (copywriting)", () => {
+  it("returns 422, not 500, when the result draft fails validation", async () => {
+    vi.clearAllMocks();
     auth(fakeClient());
-    vi.mocked(releaseJobCompletion).mockResolvedValue(undefined);
-    vi.mocked(saveScenePromptPack).mockRejectedValueOnce(new Error("db down"));
+    vi.mocked(getJobById).mockResolvedValue({ ...processingJob, kind: "copywriting.create" } as never);
+    vi.mocked(completeJob).mockRejectedValueOnce(new DraftValidationError("Title is too long."));
 
-    const res = await post({ flowPrompt: "flow", prompts: [] });
+    const res = await post({ listing: {} });
+    const data = await res.json();
 
-    expect(res.status).toBe(500);
-    expect(releaseJobCompletion).toHaveBeenCalledWith(expect.anything(), "job-1");
+    expect(res.status).toBe(422);
+    expect(data.error).toMatch(/Title is too long/);
   });
 });

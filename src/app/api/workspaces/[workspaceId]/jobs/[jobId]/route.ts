@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
-import { getJobById, getJobContext, reclaimStaleJobs } from "@/services/copywriting-service";
+import { getJobById, getJobContext, reclaimIfStale } from "@/services/copywriting-service";
 import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
@@ -17,9 +17,12 @@ export async function GET(
       return NextResponse.json({ ok: true, context });
     }
 
-    // Studio polls this endpoint, so apply the job lease here too.
-    await reclaimStaleJobs(authCtx.client, params.workspaceId);
-    const job = await getJobById(authCtx.client, params.jobId);
+    // Studio polls this endpoint: apply the job lease only when this job is a
+    // stale processing job, and never fail the poll if reclaiming errors.
+    let job = await getJobById(authCtx.client, params.jobId);
+    if (await reclaimIfStale(authCtx.client, params.workspaceId, [job])) {
+      job = await getJobById(authCtx.client, params.jobId);
+    }
     return NextResponse.json({ ok: true, job });
   } catch (err: unknown) {
     return toHttpError(err);

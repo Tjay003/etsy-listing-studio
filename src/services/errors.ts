@@ -50,6 +50,14 @@ export class ValidationError extends Error {
   }
 }
 
+/** Thrown when a result draft has blocking validation issues or warnings (422). */
+export class DraftValidationError extends Error {
+  constructor(message: string) {
+    super(`Result validation failed: ${message}`);
+    this.name = "DraftValidationError";
+  }
+}
+
 /** The request conflicts with the resource's current state (e.g. completing a failed job). */
 export class ConflictError extends Error {
   constructor(message: string) {

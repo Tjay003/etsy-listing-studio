@@ -12,4 +12,6 @@ process.env.SUPABASE_URL ??= env.url;
 process.env.SUPABASE_ANON_KEY ??= env.anon;
 process.env.NEXT_PUBLIC_SUPABASE_URL ??= env.url;
 process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= env.anon;
+// The server settles credit reservations with a service_role client.
+process.env.SUPABASE_SERVICE_ROLE_KEY ??= env.service;
 

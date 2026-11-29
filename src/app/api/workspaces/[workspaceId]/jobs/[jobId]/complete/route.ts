@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
-import { completeJob, getJobById } from "@/services/copywriting-service";
+import {
+  claimJobCompletion,
+  completeJob,
+  getJobById,
+  releaseJobCompletion,
+  type JobRecord,
+} from "@/services/copywriting-service";
 import {
   resolveTileToImageId,
   saveScenePromptPack,
@@ -15,7 +21,7 @@ import {
   type EvidenceSheetResult,
 } from "@/services/evidence-sheet";
 import { toHttpError } from "@/lib/http-errors";
-import { ForbiddenError } from "@/services/errors";
+import { ConflictError, ForbiddenError, type Db } from "@/services/errors";
 
 interface ScenePromptCompleteBody {
   analysis?: ScenePromptOutput["analysis"] | null;
@@ -42,106 +48,11 @@ export async function POST(
     const body = await request.json();
 
     if (job.kind === "scene.prompts") {
-      if (job.status !== "processing") {
-        throw new Error("Only a processing job can be completed.");
-      }
-
-      const sceneBody = body as ScenePromptCompleteBody;
-      let manifest = sceneBody.manifest;
-      let fallbackRefId: string | null = sceneBody.flowReferenceImageId ?? null;
-
-      const needsServerManifest =
-        !manifest ||
-        !fallbackRefId ||
-        (Array.isArray(sceneBody.prompts) &&
-          sceneBody.prompts.some((item) => item.referenceImageId == null));
-
-      if (needsServerManifest) {
-        const [{ data: prodRow }, { data: imgRows }] = await Promise.all([
-          authCtx.client
-            .from("source_products")
-            .select("reference_image_id")
-            .eq("id", job.product_id)
-            .maybeSingle(),
-          authCtx.client
-            .from("product_images")
-            .select("id, role, sort_index")
-            .eq("workspace_id", job.workspace_id)
-            .eq("product_id", job.product_id)
-            .order("sort_index", { ascending: true }),
-        ]);
-
-        const prodRefId = (prodRow?.reference_image_id as string | null) ?? null;
-        if (!fallbackRefId) {
-          fallbackRefId = prodRefId;
-        }
-        if (!manifest && imgRows && imgRows.length > 0) {
-          const sorted = sortImagesForEvidenceSheet(
-            imgRows as Array<{ id: string; role?: string | null; sort_index?: number | null }>,
-            prodRefId
-          );
-          manifest = {
-            images: sorted.map((img, idx) => ({
-              position: idx + 1,
-              id: img.id,
-              role: (img.role as "main" | "variation" | "description") || "main",
-              reference: img.id === prodRefId,
-            })),
-          };
-        }
-      }
-
-      const flowReferenceImageId =
-        sceneBody.flowReferenceImageId != null
-          ? sceneBody.flowReferenceImageId
-          : manifest && typeof sceneBody.flowTileNumber === "number"
-          ? resolveTileToImageId(manifest, sceneBody.flowTileNumber) ?? fallbackRefId
-          : fallbackRefId;
-
-      const prompts: ScenePromptPackItem[] = Array.isArray(sceneBody.prompts)
-        ? sceneBody.prompts.map((item) => ({
-            ...item,
-            referenceImageId:
-              item.referenceImageId != null
-                ? item.referenceImageId
-                : manifest && typeof item.tileNumber === "number"
-                ? resolveTileToImageId(manifest, item.tileNumber) ?? fallbackRefId
-                : fallbackRefId,
-          }))
-        : [];
-
-      const pack = await saveScenePromptPack(authCtx.client, {
-        workspaceId: job.workspace_id,
-        productId: job.product_id,
-        jobId: job.id,
-        analysis: sceneBody.analysis ?? null,
-        flowPrompt: String(sceneBody.flowPrompt || ""),
-        flowReferenceImageId,
-        prompts,
-      });
-
-      const now = new Date().toISOString();
-      const { data: updatedJob, error: jobUpdateErr } = await authCtx.client
-        .from("jobs")
-        .update({
-          status: "completed",
-          finished_at: now,
-          progress_stage: "completed",
-          progress_percent: 100,
-          progress_message: "I2I prompt pack saved.",
-          updated_at: now,
-        })
-        .eq("id", params.jobId)
-        .select()
-        .single();
-
-      if (jobUpdateErr || !updatedJob) {
-        throw new Error(
-          `Failed to complete scene.prompts job: ${jobUpdateErr?.message}`
-        );
-      }
-
-      return NextResponse.json({ ok: true, pack, job: updatedJob });
+      return await completeScenePromptJob(
+        authCtx.client,
+        job,
+        body as ScenePromptCompleteBody
+      );
     }
 
     const result = await completeJob(
@@ -153,4 +64,119 @@ export async function POST(
   } catch (err: unknown) {
     return toHttpError(err);
   }
+}
+
+/**
+ * Claims the job first so a worker retry cannot save a second pack: a job that
+ * is already completed returns its saved pack, any other status is a 409.
+ */
+async function completeScenePromptJob(
+  db: Db,
+  job: JobRecord,
+  sceneBody: ScenePromptCompleteBody
+): Promise<NextResponse> {
+  const claimed = await claimJobCompletion(db, job.id, "I2I prompt pack saved.");
+  if (!claimed) {
+    const current = await getJobById(db, job.id);
+    if (current.status === "completed") {
+      const { data: existingPack } = await db
+        .from("scene_prompt_packs")
+        .select("*")
+        .eq("job_id", job.id)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (existingPack) {
+        return NextResponse.json({ ok: true, pack: existingPack, job: current });
+      }
+    }
+    throw new ConflictError(
+      `Job is ${current.status}; only a processing job can be completed.`
+    );
+  }
+
+  try {
+    const pack = await saveScenePromptPack(db, {
+      workspaceId: job.workspace_id,
+      productId: job.product_id,
+      jobId: job.id,
+      analysis: sceneBody.analysis ?? null,
+      flowPrompt: String(sceneBody.flowPrompt || ""),
+      ...(await resolveReferenceImageIds(db, job, sceneBody)),
+    });
+    return NextResponse.json({ ok: true, pack, job: claimed });
+  } catch (err) {
+    await releaseJobCompletion(db, job.id).catch((releaseErr: unknown) =>
+      console.error(`[jobs] could not release completion of job ${job.id}:`, releaseErr)
+    );
+    throw err;
+  }
+}
+
+/**
+ * Resolves each prompt's reference image (explicit id, else tile number, else
+ * the fallback). Any id that is not one of the Source Product's own images is
+ * replaced by the product's reference image.
+ */
+async function resolveReferenceImageIds(
+  db: Db,
+  job: JobRecord,
+  sceneBody: ScenePromptCompleteBody
+): Promise<{ flowReferenceImageId: string | null; prompts: ScenePromptPackItem[] }> {
+  const [{ data: prodRow }, { data: imgRows }] = await Promise.all([
+    db
+      .from("source_products")
+      .select("reference_image_id")
+      .eq("id", job.product_id)
+      .maybeSingle(),
+    db
+      .from("product_images")
+      .select("id, role, sort_index")
+      .eq("workspace_id", job.workspace_id)
+      .eq("product_id", job.product_id)
+      .order("sort_index", { ascending: true }),
+  ]);
+
+  const images = (imgRows ?? []) as Array<{
+    id: string;
+    role?: string | null;
+    sort_index?: number | null;
+  }>;
+  const ownIds = new Set(images.map((img) => img.id));
+  const prodRefId = (prodRow?.reference_image_id as string | null) ?? null;
+  const own = (id: string | null | undefined): string | null =>
+    id != null && ownIds.has(id) ? id : prodRefId;
+
+  let manifest = sceneBody.manifest;
+  if (!manifest && images.length > 0) {
+    const sorted = sortImagesForEvidenceSheet(images, prodRefId);
+    manifest = {
+      images: sorted.map((img, idx) => ({
+        position: idx + 1,
+        id: img.id,
+        role: (img.role as "main" | "variation" | "description") || "main",
+        reference: img.id === prodRefId,
+      })),
+    };
+  }
+
+  const fallbackRefId = own(sceneBody.flowReferenceImageId);
+  const resolve = (id: string | null | undefined, tileNumber: number | undefined) =>
+    own(
+      id != null
+        ? id
+        : manifest && typeof tileNumber === "number"
+        ? resolveTileToImageId(manifest, tileNumber) ?? fallbackRefId
+        : fallbackRefId
+    );
+
+  return {
+    flowReferenceImageId: resolve(sceneBody.flowReferenceImageId, sceneBody.flowTileNumber),
+    prompts: Array.isArray(sceneBody.prompts)
+      ? sceneBody.prompts.map((item) => ({
+          ...item,
+          referenceImageId: resolve(item.referenceImageId, item.tileNumber),
+        }))
+      : [],
+  };
 }

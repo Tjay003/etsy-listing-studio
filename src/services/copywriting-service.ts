@@ -603,6 +603,52 @@ async function saveJobCompletion(
   return { draft: result.draft, job: result.job };
 }
 
+/**
+ * Claims a job's completion: flips `processing` to `completed` only if it is
+ * still processing. Returns the completed job, or null when another call got
+ * there first (or the job is no longer processing).
+ */
+export async function claimJobCompletion(
+  db: Db,
+  jobId: string,
+  progressMessage: string
+): Promise<JobRecord | null> {
+  const now = new Date().toISOString();
+  const { data, error } = await db
+    .from("jobs")
+    .update({
+      status: "completed",
+      finished_at: now,
+      progress_stage: "completed",
+      progress_percent: 100,
+      progress_message: progressMessage,
+      updated_at: now,
+    })
+    .eq("id", jobId)
+    .eq("status", "processing")
+    .select()
+    .maybeSingle();
+
+  if (error) throw new Error(`Failed to complete job: ${error.message}`);
+  return (data as JobRecord | null) ?? null;
+}
+
+/** Undoes `claimJobCompletion` when saving the result failed, so the worker can retry. */
+export async function releaseJobCompletion(db: Db, jobId: string): Promise<void> {
+  const { error } = await db
+    .from("jobs")
+    .update({
+      status: "processing",
+      finished_at: null,
+      progress_stage: "saving",
+      progress_message: "Saving the result failed; waiting for a retry.",
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", jobId)
+    .eq("status", "completed");
+  if (error) throw new Error(`Failed to release job completion: ${error.message}`);
+}
+
 export async function failJob(
   db: Db,
   jobId: string,

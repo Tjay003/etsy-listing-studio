@@ -158,6 +158,48 @@ describe("SceneGenerationService (Seam 2)", () => {
     expect(walletAfter.topup_credits_balance).toBe(0);
   });
 
+  it("reserves credits up front so parallel requests never overspend the Credit Wallet", async () => {
+    const savedPerUsd = process.env.CREDITS_PER_USD;
+    // $0.041 per openai scene * 97 credits/USD = 3.98 -> 4 credits per scene
+    process.env.CREDITS_PER_USD = "97";
+    try {
+      const { op, workspaceId, product } = await createFixture();
+      await adminClient().rpc("admin_adjust_credits", {
+        p_workspace_id: workspaceId,
+        p_credits_delta: 10,
+        p_reason: "Reservation race test grant",
+        p_admin_email: "admin@studio.local",
+      });
+
+      const results = await Promise.allSettled(
+        Array.from({ length: 5 }, () =>
+          generateScenesForProduct(op.client, {
+            workspaceId,
+            productId: product.id,
+            provider: "openai-gpt-image",
+            count: 1,
+          })
+        )
+      );
+
+      const fulfilled = results.filter((r) => r.status === "fulfilled");
+      const rejected = results.filter(
+        (r): r is PromiseRejectedResult => r.status === "rejected"
+      );
+      expect(fulfilled).toHaveLength(2);
+      expect(rejected).toHaveLength(3);
+      for (const r of rejected) {
+        expect(r.reason).toBeInstanceOf(InsufficientCreditsError);
+      }
+
+      const wallet = await getWallet(op.client, workspaceId);
+      expect(wallet.monthly_credits_remaining + wallet.topup_credits_balance).toBe(2);
+    } finally {
+      if (savedPerUsd === undefined) delete process.env.CREDITS_PER_USD;
+      else process.env.CREDITS_PER_USD = savedPerUsd;
+    }
+  });
+
   it("toggling variant approval updates variant and source_products.edited_photos_ready", async () => {
     const { op, workspaceId, product } = await createFixture();
     await adminClient().rpc("admin_adjust_credits", {

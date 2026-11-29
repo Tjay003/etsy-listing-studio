@@ -1,6 +1,7 @@
 import sharp from "sharp";
+import { PROVIDER_UNIT_COSTS, type ImageProviderId } from "@/lib/ai-usage-pricing";
 
-export type ImageProviderId = "openai-gpt-image" | "google-nanobanana";
+export { PROVIDER_UNIT_COSTS, type ImageProviderId };
 
 export interface ScenePreset {
   key: string;
@@ -33,11 +34,6 @@ export const SCENE_PRESETS: Record<string, ScenePreset> = {
     prompt:
       "Warm cozy home lifestyle setting, product resting on a sunlit bedside table next to a small ceramic vase and reading glasses, warm golden hour ambient lighting, editorial product photography",
   },
-};
-
-export const PROVIDER_UNIT_COSTS: Record<ImageProviderId, number> = {
-  "openai-gpt-image": 0.041,
-  "google-nanobanana": 0.039,
 };
 
 export const CREDITS_PER_SCENE = 4;

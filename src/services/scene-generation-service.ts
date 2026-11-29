@@ -2,10 +2,10 @@ import crypto from "node:crypto";
 import type { Db } from "./errors";
 import { NotFoundError, ValidationError } from "./errors";
 import {
-  getWallet,
   InsufficientCreditsError,
-  settleUsageCredits,
-  totalAvailableCredits,
+  releaseReservation,
+  reserveCredits,
+  settleReservation,
 } from "./credit-wallet-service";
 import {
   getImageProvider,
@@ -16,7 +16,7 @@ import {
 } from "./image-provider-adapter";
 import { getStorageService } from "./storage-service";
 import { fetchImageBuffer } from "@/lib/image-fetch";
-import { usdToCredits } from "@/lib/ai-usage-pricing";
+import { estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import {
   sanitizeImageBuffer,
   type ScrubAudit,
@@ -148,16 +148,18 @@ export async function generateScenesForProduct(
     prompt = SCENE_PRESETS.marble_wood_hero.prompt;
   }
 
-  // 5. Pre-flight Credit Wallet gate (always-on for cloud scene generation)
-  const wallet = await getWallet(db, workspaceId);
-  if (totalAvailableCredits(wallet) <= 0) {
-    throw new InsufficientCreditsError();
-  }
+  // 5. Reserve the estimated cost (count x provider unit cost) before the paid call.
+  //    Throws InsufficientCreditsError when the unreserved balance is too small.
+  const reservationId = await reserveCredits(db, workspaceId, {
+    credits: estimateSceneCredits(count, provider),
+    actionType: "scene_generation",
+  });
 
-  // 6. Call provider adapter (if this fails, 0 credits are deducted)
-  const adapter = getImageProvider(provider);
-  const generatedVariants: GeneratedVariantResult[] =
-    await adapter.generateSceneVariants({
+  // 6. Call provider adapter (if this fails, the reservation is released at 0 credits)
+  let generatedVariants: GeneratedVariantResult[];
+  try {
+    const adapter = getImageProvider(provider);
+    generatedVariants = await adapter.generateSceneVariants({
       provider,
       prompt,
       referenceImage: refBuffer,
@@ -166,15 +168,17 @@ export async function generateScenesForProduct(
       strictProductLock: strictLock,
       count,
     });
+  } catch (err) {
+    await releaseReservation(db, reservationId);
+    throw err;
+  }
 
-  // 6b. Post-call clamped settlement based on actual generated scenes
+  // 6b. Settle the reservation for the scenes actually generated
   const unitCost = PROVIDER_UNIT_COSTS[provider] ?? 0.041;
   const estimatedUsdCost = generatedVariants.length * unitCost;
-  const creditsUsed = usdToCredits(estimatedUsdCost);
 
-  await settleUsageCredits(db, workspaceId, {
-    amount: creditsUsed,
-    actionType: "scene_generation",
+  await settleReservation(db, reservationId, {
+    actualCredits: estimateSceneCredits(generatedVariants.length, provider),
     provider,
     productId,
     estimatedUsdCost,

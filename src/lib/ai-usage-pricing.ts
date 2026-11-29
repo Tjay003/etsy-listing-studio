@@ -59,6 +59,45 @@ export function calculateTokenUsdCost(
   return Number((inputCost + outputCost).toFixed(6));
 }
 
+export type ImageProviderId = "openai-gpt-image" | "google-nanobanana";
+
+/** USD cost per generated scene image, by provider. */
+export const PROVIDER_UNIT_COSTS: Record<ImageProviderId, number> = {
+  "openai-gpt-image": 0.041,
+  "google-nanobanana": 0.039,
+};
+
+/** Credits for `count` scenes on `provider` (reservation estimate and actual charge). */
+export function estimateSceneCredits(count: number, provider: ImageProviderId = "openai-gpt-image"): number {
+  const scenes = Math.max(0, Math.floor(count));
+  if (scenes === 0) return 0;
+  return usdToCredits(scenes * (PROVIDER_UNIT_COSTS[provider] ?? 0.041));
+}
+
+/**
+ * Worst-case token usage for one Cloud vision text call (copy or scene-prompt
+ * planning): prompt + images in, JSON listing/pack plus thinking out. The
+ * reservation ceiling for a model is this usage priced at that model's rates.
+ */
+export const CLOUD_TEXT_CALL_TOKEN_CEILING: TokenUsageInput = {
+  promptTokens: 20_000,
+  outputTokens: 8_000,
+};
+
+/** Credits to reserve before one Cloud vision text call on `model`. */
+export function estimateCloudTextCallCeilingCredits(model: string): number {
+  return usdToCredits(calculateTokenUsdCost(model, CLOUD_TEXT_CALL_TOKEN_CEILING));
+}
+
+/** Ceiling across the models a Cloud copy/planning call may fall back between. */
+export function estimateCloudTextCallCredits(): number {
+  const openAiModel = process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini";
+  return Math.max(
+    estimateCloudTextCallCeilingCredits(getGeminiCopyModel()),
+    estimateCloudTextCallCeilingCredits(openAiModel)
+  );
+}
+
 /**
  * Converts actual provider USD cost into integer credits.
  * Always rounds up and enforces a minimum of 1 credit per cloud call.

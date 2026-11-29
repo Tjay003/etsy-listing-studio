@@ -147,6 +147,67 @@ export async function settleUsageCredits(db: Db, workspaceId: string, input: Ded
   };
 }
 
+export interface ReserveInput {
+  credits: number;
+  actionType: "scene_generation" | "vision_copywriting";
+}
+
+export interface SettleReservationInput {
+  actualCredits: number;
+  provider?: string;
+  productId?: string;
+  estimatedUsdCost?: number;
+  metadata?: Record<string, unknown>;
+}
+
+/**
+ * Holds `credits` against the Credit Wallet before a paid AI call. Throws
+ * InsufficientCreditsError when the unreserved balance is too small. The hold
+ * lapses after 10 minutes if never settled.
+ */
+export async function reserveCredits(db: Db, workspaceId: string, input: ReserveInput): Promise<string> {
+  const { data, error } = await db.rpc("reserve_credits", {
+    p_workspace_id: workspaceId,
+    p_credits: Math.max(1, Math.ceil(input.credits)),
+    p_action_type: input.actionType,
+  });
+  if (error) throw mapRpcError(error);
+  return data as string;
+}
+
+/** Deducts the actual cost (0 = just release) and closes the reservation. */
+export async function settleReservation(
+  db: Db,
+  reservationId: string,
+  input: SettleReservationInput
+): Promise<SettleResult> {
+  const { data, error } = await db.rpc("settle_reservation", {
+    p_reservation_id: reservationId,
+    p_actual_credits: Math.max(0, Math.ceil(input.actualCredits)),
+    p_provider: input.provider ?? null,
+    p_product_id: input.productId ?? null,
+    p_estimated_usd_cost: input.estimatedUsdCost ?? 0,
+    p_metadata: input.metadata ?? {},
+  });
+  if (error) throw mapRpcError(error);
+  const row = (Array.isArray(data) ? data[0] : data) as SettleResult;
+  return {
+    monthly_credits_remaining: row.monthly_credits_remaining,
+    topup_credits_balance: row.topup_credits_balance,
+    actual_deducted: row.actual_deducted,
+    clamped: Boolean(row.clamped),
+  };
+}
+
+/** Best-effort release of a reservation after a failed call; never throws. */
+export async function releaseReservation(db: Db, reservationId: string): Promise<void> {
+  try {
+    await settleReservation(db, reservationId, { actualCredits: 0 });
+  } catch (err) {
+    console.error(`[credits] could not release reservation ${reservationId}:`, err);
+  }
+}
+
 /** Platform Admin grant or adjustment (requires service_role DB client and non-empty reason). */
 export async function adminAdjustCredits(
   serviceDb: Db,

@@ -99,6 +99,19 @@ export function estimateCloudTextCallCredits(): number {
 }
 
 /**
+ * Credits one product needs on hand for a Cloud batch run: the copy ceiling,
+ * plus (when scenes run) the planning ceiling and one render per scene slot.
+ */
+export function estimateCloudBatchCreditsPerProduct(
+  sceneCount: number,
+  provider: ImageProviderId = "openai-gpt-image"
+): number {
+  const copy = estimateCloudTextCallCredits();
+  if (sceneCount <= 0) return copy;
+  return copy + estimateCloudTextCallCredits() + sceneCount * estimateSceneCredits(1, provider);
+}
+
+/**
  * Converts actual provider USD cost into integer credits.
  * Always rounds up and enforces a minimum of 1 credit per cloud call.
  */

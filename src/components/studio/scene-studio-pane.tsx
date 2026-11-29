@@ -36,6 +36,7 @@ import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ImageProviderId } from "@/services/image-provider-adapter";
 import type { AiCapabilities } from "@/lib/feature-flags";
+import { estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import {
   buildFlowAgentBrief,
   type PromptPackExportMode,
@@ -955,7 +956,9 @@ export function SceneStudioPane({
                       <Wand2 size={14} />
                       <span>
                         Cloud Generate All ({promptPack.prompts.length}
-                        {billingEnabled ? ` · ${promptPack.prompts.length * 4} cr` : ""})
+                        {billingEnabled
+                          ? ` · ${estimateSceneCredits(promptPack.prompts.length, provider)} cr`
+                          : ""})
                       </span>
                     </>
                   )}
@@ -1266,12 +1269,12 @@ export function SceneStudioPane({
                             ) : renderState.status === "done" ? (
                               <>
                                 <Wand2 size={13} />
-                                <span>Regenerate{billingEnabled ? " (4 cr)" : ""}</span>
+                                <span>Regenerate{billingEnabled ? ` (${estimateSceneCredits(1, provider)} cr)` : ""}</span>
                               </>
                             ) : (
                               <>
                                 <Wand2 size={13} />
-                                <span>Cloud Generate{billingEnabled ? " (4 cr)" : ""}</span>
+                                <span>Cloud Generate{billingEnabled ? ` (${estimateSceneCredits(1, provider)} cr)` : ""}</span>
                               </>
                             )}
                           </button>

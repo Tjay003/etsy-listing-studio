@@ -66,8 +66,9 @@ export interface SetApprovalParams {
  * Generates 1–4 AI scene variants for a source product:
  * 1. Resolves reference image from product_images.
  * 2. Fetches the image buffer into memory.
- * 3. Atomically deducts 4 credits per scene from credit_wallets + appends credit_ledger.
- * 4. Calls the ImageProviderAdapter (OpenAI gpt-image-1.5, Google NanoBanana, or Fake).
+ * 3. Reserves count x provider unit cost in credits (402 when the unreserved balance is short).
+ * 4. Calls the ImageProviderAdapter (OpenAI gpt-image-1.5, Google NanoBanana, or Fake), then
+ *    settles the reservation for the scenes actually generated (0 on provider error).
  * 5. Runs Strict Product Lock compositing if requested.
  * 6. Mandatory metadata scrub via sanitizeImageBuffer (0 EXIF / 0 C2PA).
  * 7. Uploads to Cloudflare R2 and persists to scene_variants table.

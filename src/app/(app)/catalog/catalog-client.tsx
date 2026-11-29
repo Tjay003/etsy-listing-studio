@@ -29,6 +29,8 @@ import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
 import { BatchQueueModal } from "@/components/studio/batch-queue-modal";
 import { parseQueueStateMessage } from "@/lib/harvest-queue-bridge";
 import { runCloudAutoBuildForProduct } from "@/lib/cloud-auto-build";
+import { estimateCloudBatchCreditsPerProduct } from "@/lib/ai-usage-pricing";
+import { DEFAULT_SCENE_SLOTS } from "@/lib/scene-blueprint";
 
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
@@ -767,7 +769,9 @@ export function CatalogClientView({
   }
 
   const selectedCount = selectedIds.length;
-  const creditsPerProduct = scenesEnabled ? 17 : 1;
+  const creditsPerProduct = estimateCloudBatchCreditsPerProduct(
+    scenesEnabled ? DEFAULT_SCENE_SLOTS.length : 0
+  );
   const estimatedCredits = selectedCount * creditsPerProduct;
 
   const copyJobsByProduct = new Map<string, JobRecord>();

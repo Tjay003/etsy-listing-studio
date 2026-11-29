@@ -36,7 +36,7 @@ import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ImageProviderId } from "@/services/image-provider-adapter";
 import type { AiCapabilities } from "@/lib/feature-flags";
-import { estimateSceneCredits } from "@/lib/ai-usage-pricing";
+import { DEFAULT_CREDITS_PER_USD, estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import {
   buildFlowAgentBrief,
   type PromptPackExportMode,
@@ -96,6 +96,8 @@ export interface SceneStudioPaneProps {
   workspaceId: string;
   product: StudioProduct;
   billingEnabled?: boolean;
+  /** Server CREDITS_PER_USD; estimates here must not read server-only env vars. */
+  creditsPerUsd?: number;
   aiCapabilities?: AiCapabilities;
   initialVariants?: SceneVariantRecord[];
   onVariantsUpdated?: (variants: SceneVariantRecord[]) => void;
@@ -133,6 +135,7 @@ export function SceneStudioPane({
   workspaceId,
   product,
   billingEnabled = false,
+  creditsPerUsd = DEFAULT_CREDITS_PER_USD,
   aiCapabilities,
   initialVariants = [],
   onVariantsUpdated,
@@ -957,7 +960,7 @@ export function SceneStudioPane({
                       <span>
                         Cloud Generate All ({promptPack.prompts.length}
                         {billingEnabled
-                          ? ` · ${estimateSceneCredits(promptPack.prompts.length, provider)} cr`
+                          ? ` · ${estimateSceneCredits(promptPack.prompts.length, provider, creditsPerUsd)} cr`
                           : ""})
                       </span>
                     </>
@@ -1269,12 +1272,12 @@ export function SceneStudioPane({
                             ) : renderState.status === "done" ? (
                               <>
                                 <Wand2 size={13} />
-                                <span>Regenerate{billingEnabled ? ` (${estimateSceneCredits(1, provider)} cr)` : ""}</span>
+                                <span>Regenerate{billingEnabled ? ` (${estimateSceneCredits(1, provider, creditsPerUsd)} cr)` : ""}</span>
                               </>
                             ) : (
                               <>
                                 <Wand2 size={13} />
-                                <span>Cloud Generate{billingEnabled ? ` (${estimateSceneCredits(1, provider)} cr)` : ""}</span>
+                                <span>Cloud Generate{billingEnabled ? ` (${estimateSceneCredits(1, provider, creditsPerUsd)} cr)` : ""}</span>
                               </>
                             )}
                           </button>

@@ -1204,6 +1204,7 @@ async function runCloudScenePlanning(
       product_id: productId,
       kind: "scene.prompts",
       status: "completed",
+      executor: "direct_api",
       instruction: "Cloud Vision scene prompt planning",
       target_fields: [],
       progress_stage: "completed",

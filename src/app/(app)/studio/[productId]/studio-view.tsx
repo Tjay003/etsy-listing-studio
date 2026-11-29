@@ -29,6 +29,8 @@ export interface StudioViewProps {
   copywritingMode: "cli_queue" | "direct_api";
   billingEnabled?: boolean;
   aiCapabilities?: AiCapabilities;
+  /** Server CREDITS_PER_USD, so client-side credit estimates match the server's reservations. */
+  creditsPerUsd?: number;
   product: any;
   images: any[];
   drafts: ListingDraftRecord[];
@@ -58,6 +60,7 @@ export function StudioView({
   copywritingMode,
   billingEnabled = false,
   aiCapabilities,
+  creditsPerUsd,
   product,
   images,
   drafts,
@@ -284,6 +287,7 @@ export function StudioView({
             <SceneStudioPane
               workspaceId={workspaceId}
               billingEnabled={billingEnabled}
+              creditsPerUsd={creditsPerUsd}
               aiCapabilities={aiCapabilities}
               product={{
                 id: product.id,

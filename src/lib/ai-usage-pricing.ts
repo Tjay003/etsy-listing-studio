@@ -10,7 +10,7 @@ export interface TokenUsageInput {
 }
 
 const DEFAULT_GEMINI_COPY_MODEL = "gemini-2.5-flash";
-const DEFAULT_CREDITS_PER_USD = 1000;
+export const DEFAULT_CREDITS_PER_USD = 1000;
 
 /**
  * USD pricing per 1M tokens for supported cloud copywriting models.
@@ -67,11 +67,19 @@ export const PROVIDER_UNIT_COSTS: Record<ImageProviderId, number> = {
   "google-nanobanana": 0.039,
 };
 
-/** Credits for `count` scenes on `provider` (reservation estimate and actual charge). */
-export function estimateSceneCredits(count: number, provider: ImageProviderId = "openai-gpt-image"): number {
+/**
+ * Credits for `count` scenes on `provider` (reservation estimate and actual charge).
+ * Client components must pass `creditsPerUsd` (from the server): the default
+ * reads the server-only CREDITS_PER_USD env var.
+ */
+export function estimateSceneCredits(
+  count: number,
+  provider: ImageProviderId = "openai-gpt-image",
+  creditsPerUsd: number = getCreditsPerUsd()
+): number {
   const scenes = Math.max(0, Math.floor(count));
   if (scenes === 0) return 0;
-  return usdToCredits(scenes * (PROVIDER_UNIT_COSTS[provider] ?? 0.041));
+  return usdToCredits(scenes * (PROVIDER_UNIT_COSTS[provider] ?? 0.041), creditsPerUsd);
 }
 
 /**
@@ -101,6 +109,7 @@ export function estimateCloudTextCallCredits(): number {
 /**
  * Credits one product needs on hand for a Cloud batch run: the copy ceiling,
  * plus (when scenes run) the planning ceiling and one render per scene slot.
+ * Server-only (reads model and pricing env vars); pass the result to clients.
  */
 export function estimateCloudBatchCreditsPerProduct(
   sceneCount: number,
@@ -115,9 +124,9 @@ export function estimateCloudBatchCreditsPerProduct(
  * Converts actual provider USD cost into integer credits.
  * Always rounds up and enforces a minimum of 1 credit per cloud call.
  */
-export function usdToCredits(usdCost: number): number {
+export function usdToCredits(usdCost: number, creditsPerUsd: number = getCreditsPerUsd()): number {
   if (!Number.isFinite(usdCost) || usdCost <= 0) {
     return 1;
   }
-  return Math.max(1, Math.ceil(usdCost * getCreditsPerUsd()));
+  return Math.max(1, Math.ceil(usdCost * creditsPerUsd));
 }

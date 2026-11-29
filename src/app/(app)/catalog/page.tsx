@@ -1,4 +1,6 @@
 import { requireAppSession } from "@/lib/app-session";
+import { estimateCloudBatchCreditsPerProduct } from "@/lib/ai-usage-pricing";
+import { resolveEffectiveSceneSlots, type SceneSlotConfig } from "@/lib/scene-blueprint";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import type { JobRecord } from "@/services/copywriting-service";
 import { listSourceProducts } from "@/services/ingest-service";
@@ -32,7 +34,7 @@ export default async function CatalogPage({
     db
       .from("jobs")
       .select(
-        "id, workspace_id, product_id, kind, status, instruction, target_fields, parent_draft_id, progress_stage, progress_percent, progress_message, error, started_at, finished_at, created_at, updated_at"
+        "id, workspace_id, product_id, kind, status, executor, attempts, instruction, target_fields, parent_draft_id, progress_stage, progress_percent, progress_message, error, started_at, finished_at, created_at, updated_at"
       )
       .eq("workspace_id", workspace.id)
       .in("kind", ["copywriting.create", "copywriting.tweak", "scene.prompts"])
@@ -90,6 +92,11 @@ export default async function CatalogPage({
   }
 
   const aiCapabilities = getAiCapabilities();
+  // Server-side: the estimate reads model and pricing env vars the browser does not have.
+  const sceneCount = aiCapabilities.scenesEnabled
+    ? resolveEffectiveSceneSlots(activeShop.scene_slots as SceneSlotConfig[] | null).length
+    : 0;
+  const cloudCreditsPerProduct = estimateCloudBatchCreditsPerProduct(sceneCount);
 
   return (
     <CatalogClientView
@@ -102,6 +109,7 @@ export default async function CatalogPage({
       initialSearch={initialSearch}
       billingEnabled={isBillingEnabled()}
       scenesEnabled={aiCapabilities.scenesEnabled}
+      cloudCreditsPerProduct={cloudCreditsPerProduct}
       copywritingMode={
         (workspace.copywriting_mode as "cli_queue" | "direct_api") || "cli_queue"
       }

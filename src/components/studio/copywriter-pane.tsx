@@ -27,6 +27,7 @@ import type {
 import { validateCopywritingDraft } from "@/lib/domain/contracts";
 import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
+import { buildRetryRequest } from "@/lib/job-retry";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
 
 export interface CopywriterPaneProps {
@@ -296,23 +297,9 @@ export function CopywriterPane({
     setTrialExceededBanner(null);
     startTransition(async () => {
       try {
-        const res =
-          failed.kind === "scene.prompts"
-            ? await fetch(
-                `/api/workspaces/${workspaceId}/products/${productId}/scene-prompts`,
-                { method: "POST" }
-              )
-            : await fetch(`/api/workspaces/${workspaceId}/jobs`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            productId,
-            kind: failed.kind,
-            instruction: failed.instruction || undefined,
-            targetFields: failed.target_fields?.length ? failed.target_fields : undefined,
-            parentDraftId: failed.parent_draft_id || undefined,
-          }),
-        });
+        // Keeps the failed job's mode: a Cloud job retries in Cloud, not on the worker queue.
+        const retry = buildRetryRequest(workspaceId, failed);
+        const res = await fetch(retry.url, retry.init);
 
         if (!res.ok) {
           await handleJobEnqueueError(res, "Failed to retry job");

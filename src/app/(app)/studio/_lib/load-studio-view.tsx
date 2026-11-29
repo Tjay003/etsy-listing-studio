@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import type { AppSession } from "@/lib/app-session";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
+import { getCreditsPerUsd } from "@/lib/ai-usage-pricing";
 import { getListingDrafts } from "@/services/copywriting-service";
 import { listSceneVariants } from "@/services/scene-generation-service";
 import { StudioView, type StudioRailProduct } from "../[productId]/studio-view";
@@ -170,6 +171,7 @@ export async function loadStudioProductView({
       copywritingMode={(workspace.copywriting_mode as any) || "cli_queue"}
       billingEnabled={isBillingEnabled()}
       aiCapabilities={getAiCapabilities()}
+      creditsPerUsd={getCreditsPerUsd()}
       product={product}
       images={images || []}
       drafts={drafts}

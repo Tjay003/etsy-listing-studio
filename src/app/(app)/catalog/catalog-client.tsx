@@ -29,8 +29,7 @@ import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
 import { BatchQueueModal } from "@/components/studio/batch-queue-modal";
 import { parseQueueStateMessage } from "@/lib/harvest-queue-bridge";
 import { runCloudAutoBuildForProduct } from "@/lib/cloud-auto-build";
-import { estimateCloudBatchCreditsPerProduct } from "@/lib/ai-usage-pricing";
-import { DEFAULT_SCENE_SLOTS } from "@/lib/scene-blueprint";
+import { buildRetryRequest } from "@/lib/job-retry";
 
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
@@ -56,6 +55,7 @@ export function CatalogClientView({
   initialSearch,
   billingEnabled = false,
   scenesEnabled = true,
+  cloudCreditsPerProduct = 0,
   copywritingMode = "cli_queue",
   copyStatusMap: initialCopyStatusMap = {},
 }: {
@@ -68,6 +68,8 @@ export function CatalogClientView({
   initialSearch: string;
   billingEnabled?: boolean;
   scenesEnabled?: boolean;
+  /** Server-computed Cloud batch estimate per product (copy + planning + one render per scene slot). */
+  cloudCreditsPerProduct?: number;
   copywritingMode?: "cli_queue" | "direct_api";
   copyStatusMap?: Record<string, ProductCopyStatus>;
 }) {
@@ -769,10 +771,7 @@ export function CatalogClientView({
   }
 
   const selectedCount = selectedIds.length;
-  const creditsPerProduct = estimateCloudBatchCreditsPerProduct(
-    scenesEnabled ? DEFAULT_SCENE_SLOTS.length : 0
-  );
-  const estimatedCredits = selectedCount * creditsPerProduct;
+  const estimatedCredits = selectedCount * cloudCreditsPerProduct;
 
   const copyJobsByProduct = new Map<string, JobRecord>();
   for (const job of jobs) {
@@ -798,23 +797,8 @@ export function CatalogClientView({
 
   // Retry a failed job from the batch queue by enqueueing a fresh copy of it.
   async function handleRetryJob(job: JobRecord) {
-    const res =
-      job.kind === "scene.prompts"
-        ? await fetch(
-            `/api/workspaces/${workspaceId}/products/${job.product_id}/scene-prompts`,
-            { method: "POST" }
-          )
-        : await fetch(`/api/workspaces/${workspaceId}/jobs`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              productId: job.product_id,
-              kind: job.kind,
-              instruction: job.instruction || undefined,
-              targetFields: job.target_fields?.length ? job.target_fields : undefined,
-              parentDraftId: job.parent_draft_id || undefined,
-            }),
-          });
+    const retry = buildRetryRequest(workspaceId, job);
+    const res = await fetch(retry.url, retry.init);
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
       setBatchMessage(`Retry failed: ${data.error || res.statusText}`);

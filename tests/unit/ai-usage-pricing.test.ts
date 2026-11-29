@@ -67,3 +67,18 @@ describe("ai usage pricing", () => {
     expect(estimateSceneCredits(2, "google-nanobanana")).toBe(78);
     expect(estimateSceneCredits(0)).toBe(0);
   });});
+
+describe("client-safe scene estimates", () => {
+  const saved = process.env.CREDITS_PER_USD;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.CREDITS_PER_USD;
+    else process.env.CREDITS_PER_USD = saved;
+  });
+
+  it("uses the server-provided creditsPerUsd instead of the env var", () => {
+    // In the browser CREDITS_PER_USD is undefined; the server passes its value as a prop.
+    process.env.CREDITS_PER_USD = "1";
+    expect(estimateSceneCredits(2, "openai-gpt-image", 500)).toBe(41);
+    expect(usdToCredits(0.02, 500)).toBe(10);
+  });
+});

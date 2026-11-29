@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { enqueueCopywritingJob } from "@/services/copywriting-service";
+import {
+  CloudCopyJobFailedError,
+  enqueueCopywritingJob,
+  executeDirectApiJob,
+} from "@/services/copywriting-service";
 import { InsufficientCreditsError } from "@/services/errors";
 import type { Db } from "@/services/errors";
 
@@ -19,6 +23,8 @@ function createMockMeteringDb(options: {
   const jobs: any[] = [];
   const drafts: any[] = [];
   const ledger: any[] = [];
+  const refunds: any[] = [];
+  let draftInsertFails = false;
   let jobSeq = 0;
 
   const makeBuilder = (table: string) => {
@@ -111,6 +117,9 @@ function createMockMeteringDb(options: {
         }
         if (table === "listing_drafts") {
           if (op === "insert") {
+            if (draftInsertFails) {
+              return { data: null, error: { message: "duplicate key value" } };
+            }
             const record = { id: `draft-${drafts.length + 1}`, ...payload };
             drafts.push(record);
             return { data: record, error: null };
@@ -126,6 +135,21 @@ function createMockMeteringDb(options: {
   const db: any = {
     from: (table: string) => makeBuilder(table),
     rpc: async (fn: string, args: any) => {
+      if (fn === "admin_adjust_credits") {
+        refunds.push(args);
+        wallet.topup_credits_balance += args.p_credits_delta;
+        return {
+          data: [
+            {
+              monthly_credits_remaining: wallet.monthly_credits_remaining,
+              topup_credits_balance: wallet.topup_credits_balance,
+              applied_delta: args.p_credits_delta,
+              ledger_id: "ledger-refund",
+            },
+          ],
+          error: null,
+        };
+      }
       if (fn !== "settle_usage_credits") {
         return { data: null, error: { message: `unexpected rpc ${fn}` } };
       }
@@ -154,7 +178,55 @@ function createMockMeteringDb(options: {
     },
   };
 
-  return { db: db as Db, wallet, jobs, ledger };
+  return {
+    db: db as Db,
+    wallet,
+    jobs,
+    ledger,
+    refunds,
+    failDraftInsert: () => {
+      draftInsertFails = true;
+    },
+  };
+}
+
+function validListing() {
+  return {
+    title: "Handmade Ceramic Mug, Cozy Stoneware Coffee Cup",
+    description: "Crafted stoneware mug.",
+    tags: ["ceramic mug", "coffee cup", "stoneware", "gift"],
+    category: "Home & Living",
+    price: null,
+  };
+}
+
+function geminiResponse(listing: Record<string, unknown>) {
+  const text = JSON.stringify({
+    listing,
+    evidence: [],
+    inspected_images: [],
+    conflicts: [],
+    omitted_fields: [],
+    warnings: [],
+    notes: "",
+  });
+  return new Response(
+    JSON.stringify({
+      candidates: [{ content: { parts: [{ text }] } }],
+      // $0.003 + $0.005 = $0.008 -> 8 credits
+      usageMetadata: { promptTokenCount: 10_000, candidatesTokenCount: 2_000, thoughtsTokenCount: 0 },
+    }),
+    { status: 200, headers: { "Content-Type": "application/json" } }
+  );
+}
+
+async function seedQueuedJob(db: Db): Promise<string> {
+  const { data } = await db
+    .from("jobs")
+    .insert({ workspace_id: "ws-1", product_id: "prod-1", kind: "copywriting.create", status: "queued", target_fields: [] })
+    .select()
+    .single();
+  return data.id;
 }
 
 describe("usage-based cloud metering", () => {
@@ -262,6 +334,81 @@ describe("usage-based cloud metering", () => {
 
     expect(wallet.topup_credits_balance).toBe(100);
     expect(ledger).toHaveLength(0);
+  });
+
+  it("marks the Cloud copy job failed (not stuck in processing) when the provider throws", async () => {
+    const { db, jobs, ledger } = createMockMeteringDb({
+      copywritingMode: "direct_api",
+      initialCredits: 100,
+    });
+
+    process.env.GEMINI_API_KEY = "test-key";
+    process.env.VITEST_MOCK_FETCH = "true";
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("network down"));
+
+    const err = await enqueueCopywritingJob(db, "ws-1", { productId: "prod-1" }).catch(
+      (e) => e
+    );
+
+    expect(err).toBeInstanceOf(CloudCopyJobFailedError);
+    expect(err.status).toBe(502);
+    expect(err.job.status).toBe("failed");
+    expect(err.job.error).toMatch(/Cloud copywriting failed/);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].status).toBe("failed");
+    expect(jobs[0].error).toMatch(/network down/);
+    expect(ledger).toHaveLength(0);
+  });
+
+  it("fails the job with 422 and settles no credits when the draft fails validation", async () => {
+    const { db, jobs, ledger, wallet } = createMockMeteringDb({
+      copywritingMode: "direct_api",
+      initialCredits: 100,
+    });
+
+    process.env.GEMINI_API_KEY = "test-key";
+    process.env.VITEST_MOCK_FETCH = "true";
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      geminiResponse({ ...validListing(), title: "A".repeat(200) })
+    );
+
+    const err = await enqueueCopywritingJob(db, "ws-1", { productId: "prod-1" }).catch(
+      (e) => e
+    );
+
+    expect(err).toBeInstanceOf(CloudCopyJobFailedError);
+    expect(err.status).toBe(422);
+    expect(jobs[0].status).toBe("failed");
+    expect(jobs[0].error).toMatch(/validation failed/i);
+    expect(ledger).toHaveLength(0);
+    expect(wallet.topup_credits_balance).toBe(100);
+  });
+
+  it("refunds settled credits when saving the draft fails after settlement", async () => {
+    const { db, jobs, ledger, wallet, failDraftInsert, refunds } = createMockMeteringDb({
+      copywritingMode: "direct_api",
+      initialCredits: 100,
+    });
+    failDraftInsert();
+
+    process.env.GEMINI_API_KEY = "test-key";
+    process.env.VITEST_MOCK_FETCH = "true";
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(geminiResponse(validListing()));
+
+    const err = await executeDirectApiJob(db, "ws-1", await seedQueuedJob(db), {
+      skipTrialCheck: true,
+      serviceDb: db,
+    }).catch((e) => e);
+
+    expect(err).toBeInstanceOf(CloudCopyJobFailedError);
+    expect(jobs[0].status).toBe("failed");
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0].credits_delta).toBe(-8);
+    expect(refunds).toHaveLength(1);
+    expect(refunds[0].p_credits_delta).toBe(8);
+    expect(refunds[0].p_reason).toBe("auto_refund_failed_job");
+    expect(refunds[0].p_metadata.job_id).toBe(jobs[0].id);
+    expect(wallet.topup_credits_balance).toBe(100);
   });
 
   it("never checks or deducts credits in cli_queue mode even at 0 credits", async () => {

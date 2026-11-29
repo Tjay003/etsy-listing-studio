@@ -23,7 +23,7 @@ function createMockMeteringDb(options: {
   const jobs: any[] = [];
   const drafts: any[] = [];
   const ledger: any[] = [];
-  const refunds: any[] = [];
+  const reservations: Array<{ id: string; credits: number; action_type: string; settled: boolean }> = [];
   let draftInsertFails = false;
   let jobSeq = 0;
 
@@ -135,20 +135,17 @@ function createMockMeteringDb(options: {
   const db: any = {
     from: (table: string) => makeBuilder(table),
     rpc: async (fn: string, args: any) => {
-      if (fn === "admin_adjust_credits") {
-        refunds.push(args);
-        wallet.topup_credits_balance += args.p_credits_delta;
-        return {
-          data: [
-            {
-              monthly_credits_remaining: wallet.monthly_credits_remaining,
-              topup_credits_balance: wallet.topup_credits_balance,
-              applied_delta: args.p_credits_delta,
-              ledger_id: "ledger-refund",
-            },
-          ],
-          error: null,
-        };
+      if (fn === "reserve_credits") {
+        const available = wallet.monthly_credits_remaining + wallet.topup_credits_balance;
+        const held = reservations
+          .filter((r) => !r.settled)
+          .reduce((sum, r) => sum + r.credits, 0);
+        if (available - held < args.p_credits) {
+          return { data: null, error: { message: "insufficient credits" } };
+        }
+        const id = `res-${reservations.length + 1}`;
+        reservations.push({ id, credits: args.p_credits, action_type: args.p_action_type, settled: false });
+        return { data: id, error: null };
       }
       if (fn === "complete_copywriting_job") {
         if (draftInsertFails) {
@@ -165,15 +162,26 @@ function createMockMeteringDb(options: {
         Object.assign(job, { status: "completed", progress_stage: "completed" });
         return { data: { outcome: "completed", status: "completed", draft, job }, error: null };
       }
-      if (fn !== "settle_usage_credits") {
+      if (fn !== "settle_reservation") {
         return { data: null, error: { message: `unexpected rpc ${fn}` } };
       }
+      const reservation = reservations.find((r) => r.id === args.p_reservation_id);
+      if (!reservation || reservation.settled) {
+        return { data: null, error: { message: "reservation not found" } };
+      }
+      reservation.settled = true;
       const available = wallet.monthly_credits_remaining + wallet.topup_credits_balance;
-      const actualDeducted = Math.min(available, args.p_credits);
-      const clamped = args.p_credits > available;
+      const actualDeducted = Math.min(available, args.p_actual_credits);
+      const clamped = args.p_actual_credits > available;
+      if (args.p_actual_credits === 0) {
+        return {
+          data: [{ ...wallet, actual_deducted: 0, clamped: false }],
+          error: null,
+        };
+      }
       wallet.topup_credits_balance = Math.max(0, wallet.topup_credits_balance - actualDeducted);
       ledger.push({
-        action_type: args.p_action_type,
+        action_type: reservation.action_type,
         provider: args.p_provider,
         credits_delta: -actualDeducted,
         estimated_usd_cost: args.p_estimated_usd_cost,
@@ -198,7 +206,7 @@ function createMockMeteringDb(options: {
     wallet,
     jobs,
     ledger,
-    refunds,
+    reservations,
     failDraftInsert: () => {
       draftInsertFails = true;
     },
@@ -282,10 +290,30 @@ describe("usage-based cloud metering", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it("deducts proportional credits from Gemini usageMetadata and clamps final credits at 0", async () => {
-    const { db, wallet, ledger } = createMockMeteringDb({
+  it("rejects with InsufficientCreditsError before any job or provider call when the balance is below the reservation ceiling", async () => {
+    // gemini-2.5-flash ceiling: 20k in ($0.006) + 8k out ($0.020) = $0.026 -> 26 credits
+    const { db, jobs, ledger, reservations } = createMockMeteringDb({
       copywritingMode: "direct_api",
-      initialCredits: 5,
+      initialCredits: 25,
+    });
+
+    process.env.GEMINI_API_KEY = "test-key";
+    process.env.VITEST_MOCK_FETCH = "true";
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    await expect(
+      enqueueCopywritingJob(db, "ws-1", { productId: "prod-1" })
+    ).rejects.toBeInstanceOf(InsufficientCreditsError);
+    expect(jobs).toHaveLength(0);
+    expect(ledger).toHaveLength(0);
+    expect(reservations).toHaveLength(0);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("reserves the ceiling, then settles the actual credits from Gemini usageMetadata after the draft is saved", async () => {
+    const { db, wallet, ledger, reservations } = createMockMeteringDb({
+      copywritingMode: "direct_api",
+      initialCredits: 30,
     });
 
     process.env.GEMINI_API_KEY = "test-key";
@@ -323,16 +351,19 @@ describe("usage-based cloud metering", () => {
 
     const job = await enqueueCopywritingJob(db, "ws-1", { productId: "prod-1" });
     expect(job.status).toBe("completed");
-    // Requested 8 credits ($0.008 * 1000), clamped to available 5
-    expect(wallet.topup_credits_balance).toBe(0);
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0]).toMatchObject({ credits: 26, action_type: "vision_copywriting", settled: true });
+    // Actual: $0.008 * 1000 = 8 credits
+    expect(wallet.topup_credits_balance).toBe(22);
     expect(ledger).toHaveLength(1);
-    expect(ledger[0].credits_delta).toBe(-5);
+    expect(ledger[0].action_type).toBe("vision_copywriting");
+    expect(ledger[0].credits_delta).toBe(-8);
     expect(ledger[0].estimated_usd_cost).toBeCloseTo(0.008, 6);
-    expect(ledger[0].metadata.clamped).toBe(true);
+    expect(ledger[0].metadata.clamped).toBe(false);
   });
 
-  it("deducts 0 credits when the cloud provider fails", async () => {
-    const { db, wallet, ledger } = createMockMeteringDb({
+  it("releases the reservation and deducts 0 credits when the cloud provider fails", async () => {
+    const { db, wallet, ledger, reservations } = createMockMeteringDb({
       copywritingMode: "direct_api",
       initialCredits: 100,
     });
@@ -349,6 +380,8 @@ describe("usage-based cloud metering", () => {
 
     expect(wallet.topup_credits_balance).toBe(100);
     expect(ledger).toHaveLength(0);
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0].settled).toBe(true);
   });
 
   it("marks the Cloud copy job failed (not stuck in processing) when the provider throws", async () => {
@@ -399,8 +432,8 @@ describe("usage-based cloud metering", () => {
     expect(wallet.topup_credits_balance).toBe(100);
   });
 
-  it("refunds settled credits when saving the draft fails after settlement", async () => {
-    const { db, jobs, ledger, wallet, failDraftInsert, refunds } = createMockMeteringDb({
+  it("releases the reservation and charges nothing when saving the draft fails", async () => {
+    const { db, jobs, ledger, wallet, failDraftInsert, reservations } = createMockMeteringDb({
       copywritingMode: "direct_api",
       initialCredits: 100,
     });
@@ -410,19 +443,13 @@ describe("usage-based cloud metering", () => {
     process.env.VITEST_MOCK_FETCH = "true";
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(geminiResponse(validListing()));
 
-    const err = await executeDirectApiJob(db, "ws-1", await seedQueuedJob(db), {
-      skipTrialCheck: true,
-      serviceDb: db,
-    }).catch((e) => e);
+    const err = await executeDirectApiJob(db, "ws-1", await seedQueuedJob(db)).catch((e) => e);
 
     expect(err).toBeInstanceOf(CloudCopyJobFailedError);
     expect(jobs[0].status).toBe("failed");
-    expect(ledger).toHaveLength(1);
-    expect(ledger[0].credits_delta).toBe(-8);
-    expect(refunds).toHaveLength(1);
-    expect(refunds[0].p_credits_delta).toBe(8);
-    expect(refunds[0].p_reason).toBe("auto_refund_failed_job");
-    expect(refunds[0].p_metadata.job_id).toBe(jobs[0].id);
+    expect(ledger).toHaveLength(0);
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0].settled).toBe(true);
     expect(wallet.topup_credits_balance).toBe(100);
   });
 

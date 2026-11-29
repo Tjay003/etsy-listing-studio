@@ -15,13 +15,13 @@ import {
 } from "@/lib/domain/contracts";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import {
-  adminAdjustCredits,
-  getWallet,
-  settleUsageCredits,
-  totalAvailableCredits,
+  releaseReservation,
+  reserveCredits,
+  settleReservation,
 } from "./credit-wallet-service";
 import {
   calculateTokenUsdCost,
+  estimateCloudTextCallCredits,
   getGeminiCopyModel,
   usdToCredits,
 } from "@/lib/ai-usage-pricing";
@@ -145,11 +145,16 @@ export async function consumeWorkspaceTrialQuota(
   return { allowed: true, used: used + 1, limit };
 }
 
-export async function ensurePositiveCreditBalance(db: Db, workspaceId: string): Promise<void> {
-  const wallet = await getWallet(db, workspaceId);
-  if (totalAvailableCredits(wallet) <= 0) {
-    throw new InsufficientCreditsError();
-  }
+/**
+ * Reserves the per-model ceiling for one Cloud vision text call (copy or
+ * scene-prompt planning). Throws InsufficientCreditsError when the unreserved
+ * Credit Wallet balance is below it.
+ */
+export async function reserveCloudTextCallCredits(db: Db, workspaceId: string): Promise<string> {
+  return reserveCredits(db, workspaceId, {
+    credits: estimateCloudTextCallCredits(),
+    actionType: "vision_copywriting",
+  });
 }
 
 export async function enqueueCopywritingJob(
@@ -186,9 +191,7 @@ export async function enqueueCopywritingJob(
   const useDirectApi =
     Boolean(params.forceDirectApi) || workspace.copywriting_mode === "direct_api";
 
-  if (useDirectApi) {
-    await ensurePositiveCreditBalance(db, workspaceId);
-  }
+  const reservationId = useDirectApi ? await reserveCloudTextCallCredits(db, workspaceId) : null;
 
   const { data: job, error: jobErr } = await db
     .from("jobs")
@@ -211,14 +214,13 @@ export async function enqueueCopywritingJob(
     .single();
 
   if (jobErr || !job) {
+    if (reservationId) await releaseReservation(db, reservationId);
     throw new Error(`Failed to enqueue job: ${jobErr?.message}`);
   }
 
   // Execute in-process when workspace or request uses Cloud direct_api mode
-  if (useDirectApi) {
-    const executed = await executeDirectApiJob(db, workspaceId, job.id, {
-      skipTrialCheck: true,
-    });
+  if (reservationId) {
+    const executed = await executeDirectApiJob(db, workspaceId, job.id, { reservationId });
     return executed.job;
   }
 
@@ -714,43 +716,25 @@ function shortErrorMessage(err: unknown): string {
 }
 
 /**
- * Best-effort refund of credits settled for a job whose draft could not be saved.
- * No RPC writes a `credit_refund` ledger row yet, so this uses the service_role
- * `admin_adjust_credits` RPC (ledger action `admin_adjustment`, reason `auto_refund_failed_job`).
+ * Runs one Cloud copy job in-process: reserve → generate → validate → save →
+ * settle. The Credit Wallet is only charged (the actual token cost) once the
+ * Listing Draft is saved; any earlier failure releases the reservation at 0.
+ * Pass `reservationId` when the caller already reserved (enqueue does, so an
+ * empty wallet never creates a job).
  */
-async function refundSettledCredits(
-  serviceDb: Db | undefined,
-  workspaceId: string,
-  jobId: string,
-  credits: number
-): Promise<void> {
-  if (credits <= 0) return;
-  try {
-    // Lazy import: admin-auth pulls in Next server helpers we don't want at module load.
-    const db = serviceDb ?? (await import("@/lib/admin-auth")).createServiceRoleClient();
-    await adminAdjustCredits(db, workspaceId, {
-      creditsDelta: credits,
-      reason: "auto_refund_failed_job",
-      adminEmail: "system",
-      metadata: { job_id: jobId, refund_type: "credit_refund" },
-    });
-  } catch (refundErr) {
-    console.error(`[copywriting] credit refund failed for job ${jobId}:`, refundErr);
-  }
-}
-
 export async function executeDirectApiJob(
   db: Db,
   workspaceId: string,
   jobId: string,
-  options?: { skipTrialCheck?: boolean; serviceDb?: Db }
+  options?: { reservationId?: string }
 ): Promise<{ draft: ListingDraftRecord; job: JobRecord }> {
-  if (!options?.skipTrialCheck) {
-    await ensurePositiveCreditBalance(db, workspaceId);
-  }
+  const reservationId =
+    options?.reservationId ?? (await reserveCloudTextCallCredits(db, workspaceId));
 
   let stage: "setup" | "provider" | "validation" | "save" = "setup";
-  let settledCredits = 0;
+  let saved: { draft: ListingDraftRecord; job: JobRecord };
+  let usage: VisionUsage;
+  let productId: string;
 
   try {
     // Claim the job first
@@ -768,6 +752,7 @@ export async function executeDirectApiJob(
       .eq("id", jobId);
 
     const context = await getJobContext(db, jobId);
+    productId = context.product.id;
 
     // Advance progress to synthesis
     await updateJobProgress(
@@ -780,7 +765,9 @@ export async function executeDirectApiJob(
 
     // Generate draft (if provider fails, 0 credits are deducted)
     stage = "provider";
-    const { draft: generatedDraft, usage } = await generateCopywritingDraftWithVision(context);
+    const generated = await generateCopywritingDraftWithVision(context);
+    const generatedDraft = generated.draft;
+    usage = generated.usage;
 
     // Advance progress to validation
     stage = "validation";
@@ -796,28 +783,9 @@ export async function executeDirectApiJob(
     const validated = await validateJobCompletion(db, jobId, generatedDraft);
 
     stage = "save";
-    const creditsUsed = usdToCredits(usage.estimatedUsdCost);
-    const settlement = await settleUsageCredits(db, workspaceId, {
-      amount: creditsUsed,
-      actionType: "vision_copywriting",
-      productId: context.product.id,
-      provider: usage.model,
-      estimatedUsdCost: usage.estimatedUsdCost,
-      metadata: {
-        job_id: jobId,
-        model: usage.model,
-        prompt_tokens: usage.promptTokens,
-        output_tokens: usage.outputTokens,
-        thinking_tokens: usage.thinkingTokens,
-      },
-    });
-    settledCredits = settlement.actual_deducted;
-
-    return await saveJobCompletion(db, validated);
+    saved = await saveJobCompletion(db, validated);
   } catch (err) {
-    if (settledCredits > 0) {
-      await refundSettledCredits(options?.serviceDb, workspaceId, jobId, settledCredits);
-    }
+    await releaseReservation(db, reservationId);
 
     let failedJob: JobRecord;
     try {
@@ -831,6 +799,28 @@ export async function executeDirectApiJob(
       err instanceof DraftValidationError ? 422 : stage === "provider" ? 502 : 500;
     throw new CloudCopyJobFailedError(failedJob, status, err);
   }
+
+  // The draft is saved: charge the actual token cost against the reservation.
+  // A settlement failure must not fail a saved job; the hold lapses in 10 minutes.
+  try {
+    await settleReservation(db, reservationId, {
+      actualCredits: usdToCredits(usage.estimatedUsdCost),
+      productId,
+      provider: usage.model,
+      estimatedUsdCost: usage.estimatedUsdCost,
+      metadata: {
+        job_id: jobId,
+        model: usage.model,
+        prompt_tokens: usage.promptTokens,
+        output_tokens: usage.outputTokens,
+        thinking_tokens: usage.thinkingTokens,
+      },
+    });
+  } catch (settleErr) {
+    console.error(`[copywriting] credit settlement failed for job ${jobId}:`, settleErr);
+  }
+
+  return saved;
 }
 
 export const executeDirectApiCopywriting = executeDirectApiJob;

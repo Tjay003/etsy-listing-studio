@@ -2,8 +2,8 @@ import crypto from "node:crypto";
 import JSZip from "jszip";
 import type { Db } from "./errors";
 import { NotFoundError, ValidationError } from "./errors";
-import { ensurePositiveCreditBalance, type JobRecord } from "./copywriting-service";
-import { settleUsageCredits } from "./credit-wallet-service";
+import { reserveCloudTextCallCredits, type JobRecord } from "./copywriting-service";
+import { releaseReservation, settleReservation } from "./credit-wallet-service";
 import {
   calculateTokenUsdCost,
   getGeminiCopyModel,
@@ -939,8 +939,55 @@ export async function planScenePromptsViaCloudApi(
     throw new NotFoundError("Product");
   }
 
-  await ensurePositiveCreditBalance(db, workspaceId);
+  // Reserve the per-model ceiling before any paid work; released at 0 on failure.
+  const reservationId = await reserveCloudTextCallCredits(db, workspaceId);
 
+  let planned: Awaited<ReturnType<typeof runCloudScenePlanning>>;
+  try {
+    planned = await runCloudScenePlanning(db, workspaceId, productId, product);
+  } catch (err) {
+    await releaseReservation(db, reservationId);
+    throw err;
+  }
+
+  const { pack, job, usage } = planned;
+  const estimatedUsdCost = calculateTokenUsdCost(usage.model, usage);
+  let creditsDeducted = 0;
+  try {
+    const settlement = await settleReservation(db, reservationId, {
+      actualCredits: usdToCredits(estimatedUsdCost),
+      productId,
+      provider: usage.model,
+      estimatedUsdCost,
+      metadata: {
+        kind: "scene_prompts",
+        job_id: job.id,
+        pack_id: pack.id,
+        model: usage.model,
+        prompt_tokens: usage.promptTokens,
+        output_tokens: usage.outputTokens,
+        thinking_tokens: usage.thinkingTokens,
+      },
+    });
+    creditsDeducted = settlement.actual_deducted;
+  } catch (settleErr) {
+    // The pack is saved; a settlement failure must not fail the request. The hold lapses in 10 minutes.
+    console.error(`[scene-prompts] credit settlement failed for job ${job.id}:`, settleErr);
+  }
+
+  return { pack, job, creditsDeducted };
+}
+
+async function runCloudScenePlanning(
+  db: Db,
+  workspaceId: string,
+  productId: string,
+  product: Record<string, unknown>
+): Promise<{
+  pack: ScenePromptPackPayload;
+  job: JobRecord;
+  usage: { model: string; promptTokens: number; outputTokens: number; thinkingTokens: number };
+}> {
   let sceneDesignTheme: string | null = null;
   let sceneSlots: SceneSlotConfig[] | null = null;
   if (product.shop_profile_id) {
@@ -1129,27 +1176,5 @@ export async function planScenePromptsViaCloudApi(
     prompts,
   });
 
-  const estimatedUsdCost = calculateTokenUsdCost(usage.model, usage);
-  const settlement = await settleUsageCredits(db, workspaceId, {
-    amount: usdToCredits(estimatedUsdCost),
-    actionType: "vision_copywriting",
-    productId,
-    provider: usage.model,
-    estimatedUsdCost,
-    metadata: {
-      kind: "scene_prompts",
-      job_id: jobRow.id,
-      pack_id: pack.id,
-      model: usage.model,
-      prompt_tokens: usage.promptTokens,
-      output_tokens: usage.outputTokens,
-      thinking_tokens: usage.thinkingTokens,
-    },
-  });
-
-  return {
-    pack,
-    job: jobRow as JobRecord,
-    creditsDeducted: settlement.actual_deducted,
-  };
+  return { pack, job: jobRow as JobRecord, usage };
 }

@@ -16,6 +16,7 @@ function createMockDb(initialCredits: number) {
   const ledger: any[] = [];
   const jobs: any[] = [];
   const packs: any[] = [];
+  const reservations: Array<{ id: string; credits: number; action_type: string; settled: boolean }> = [];
 
   const makeBuilder = (table: string) => {
     let op: "select" | "insert" = "select";
@@ -71,14 +72,29 @@ function createMockDb(initialCredits: number) {
   const db: any = {
     from: (table: string) => makeBuilder(table),
     rpc: async (fn: string, args: any) => {
-      if (fn !== "settle_usage_credits") {
+      if (fn === "reserve_credits") {
+        const available = wallet.monthly_credits_remaining + wallet.topup_credits_balance;
+        const held = reservations.filter((r) => !r.settled).reduce((s, r) => s + r.credits, 0);
+        if (available - held < args.p_credits) {
+          return { data: null, error: { message: "insufficient credits" } };
+        }
+        const id = `res-${reservations.length + 1}`;
+        reservations.push({ id, credits: args.p_credits, action_type: args.p_action_type, settled: false });
+        return { data: id, error: null };
+      }
+      if (fn !== "settle_reservation") {
         return { data: null, error: { message: `unexpected rpc ${fn}` } };
       }
+      const reservation = reservations.find((r) => r.id === args.p_reservation_id)!;
+      reservation.settled = true;
       const available = wallet.monthly_credits_remaining + wallet.topup_credits_balance;
-      const actual = Math.min(available, args.p_credits);
+      const actual = Math.min(available, args.p_actual_credits);
+      if (actual === 0) {
+        return { data: [{ ...wallet, actual_deducted: 0, clamped: false }], error: null };
+      }
       wallet.topup_credits_balance -= actual;
       ledger.push({
-        action_type: args.p_action_type,
+        action_type: reservation.action_type,
         provider: args.p_provider,
         product_id: args.p_product_id,
         credits_delta: -actual,
@@ -91,7 +107,7 @@ function createMockDb(initialCredits: number) {
             monthly_credits_remaining: wallet.monthly_credits_remaining,
             topup_credits_balance: wallet.topup_credits_balance,
             actual_deducted: actual,
-            clamped: args.p_credits > available,
+            clamped: args.p_actual_credits > available,
           },
         ],
         error: null,
@@ -99,7 +115,7 @@ function createMockDb(initialCredits: number) {
     },
   };
 
-  return { db: db as Db, wallet, ledger, jobs, packs };
+  return { db: db as Db, wallet, ledger, jobs, packs, reservations };
 }
 
 function geminiPlanResponse() {
@@ -181,13 +197,28 @@ describe("Cloud scene-prompt planning metering", () => {
     expect(wallet.topup_credits_balance).toBe(92);
   });
 
-  it("charges nothing when the provider fails", async () => {
-    const { db, ledger } = createMockDb(100);
+  it("rejects with InsufficientCreditsError when the balance is below the planning ceiling", async () => {
+    // gemini-2.5-flash ceiling: 20k in + 8k out = $0.026 -> 26 credits
+    const { db, ledger, jobs } = createMockDb(25);
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    await expect(planScenePromptsViaCloudApi(db, "ws-1", "prod-1")).rejects.toBeInstanceOf(
+      InsufficientCreditsError
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(ledger).toHaveLength(0);
+    expect(jobs).toHaveLength(0);
+  });
+
+  it("releases the reservation and charges nothing when the provider fails", async () => {
+    const { db, ledger, reservations } = createMockDb(100);
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response("boom", { status: 500 }));
 
     await expect(planScenePromptsViaCloudApi(db, "ws-1", "prod-1")).rejects.toThrow(
       /Gemini scene planning failed/
     );
     expect(ledger).toHaveLength(0);
+    expect(reservations).toHaveLength(1);
+    expect(reservations[0].settled).toBe(true);
   });
 });

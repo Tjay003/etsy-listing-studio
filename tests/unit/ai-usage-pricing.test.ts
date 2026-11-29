@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   calculateTokenUsdCost,
+  estimateCloudTextCallCeilingCredits,
+  estimateSceneCredits,
   getCreditsPerUsd,
   getGeminiCopyModel,
   usdToCredits,
@@ -55,4 +57,13 @@ describe("ai usage pricing", () => {
     expect(usdToCredits(0)).toBe(1);
     expect(usdToCredits(0.041)).toBe(41);
   });
-});
+  it("prices reservation ceilings per model and scenes per provider", () => {
+    delete process.env.CREDITS_PER_USD;
+    // 20k in + 8k out: flash $0.006 + $0.020 = 26 cr; pro $0.025 + $0.080 = 105 cr
+    expect(estimateCloudTextCallCeilingCredits("gemini-2.5-flash")).toBe(26);
+    expect(estimateCloudTextCallCeilingCredits("gemini-2.5-pro")).toBe(105);
+    // 3 x $0.041 = $0.123 -> 123 cr; 2 x $0.039 -> 78 cr; 0 scenes -> 0
+    expect(estimateSceneCredits(3, "openai-gpt-image")).toBe(123);
+    expect(estimateSceneCredits(2, "google-nanobanana")).toBe(78);
+    expect(estimateSceneCredits(0)).toBe(0);
+  });});

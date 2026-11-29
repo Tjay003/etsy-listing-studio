@@ -34,3 +34,10 @@
 - Scene prompts: the route claims the job first (`claimJobCompletion`, conditional `status = 'processing'` update); a completed job returns its saved pack, otherwise 409; a failed pack save releases the claim (`releaseJobCompletion`). Reference image ids (explicit or tile-resolved) that are not the product's `product_images` fall back to `reference_image_id`.
 - `Parent draft for tweak not found` is now a `NotFoundError`.
 - Not covered: `src/cli/worker.ts` direct-DB scene completion (`completeScenePrompts`) still saves the pack then updates the job unconditionally; `DraftValidationError` still maps to 500 in `toHttpError`.
+
+## Review fixes (Wave 1)
+- Scene-prompt completion is now one transaction: RPC `complete_scene_prompt_job(p_job_id, p_pack, p_progress_message)` in `20261130000004_wave1_review_fixes.sql` locks the job, inserts the pack and completes the job, mirroring `complete_copywriting_job`. A completed job returns its existing pack; any other non-processing status is a conflict. Service wrapper: `completeScenePromptJob` in `scene-prompt-service.ts`. The claim/release pair (`claimJobCompletion`, `releaseJobCompletion`) is gone, so there is no completed-but-no-pack window any more.
+- Both paths use it: the HTTP complete route (after reference-id resolution) and the direct-DB worker (`src/cli/worker.ts` `completeScenePrompts`).
+- `DraftValidationError` moved to `services/errors.ts` (still re-exported from `copywriting-service`) and maps to 422 in `toHttpError`.
+- `completeJob` fetches the job once (`validateJobCompletion` takes the job row; the Cloud path passes `context.job`, and the save RPC re-checks the status).
+- Tests: `tests/integration/atomic-job-completion.test.ts` (parallel scene completes → one pack; failed job → 409), `tests/unit/scene-prompt-complete-route.test.ts`, `tests/unit/http-errors.test.ts`.

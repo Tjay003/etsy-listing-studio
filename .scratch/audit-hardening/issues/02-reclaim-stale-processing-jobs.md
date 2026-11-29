@@ -37,3 +37,10 @@ If the local worker crashes, loses network, or the laptop sleeps mid-job, the jo
 - Deviation: added `jobs.executor` (set at enqueue) because nothing else marks a job as Cloud (`forceDirectApi` can run Cloud in a CLI workspace). Stale `direct_api` jobs fail with "Cloud job stopped responding".
 - Worker heartbeat every 60 s in `src/cli/worker.ts` and the standalone script. Retry buttons in the Studio copy pane and the batch queue modal (wired through `catalog-client.tsx`); `scene.prompts` retries post to the scene-prompts route.
 - Tests: `tests/integration/job-lease.test.ts`, heartbeat test in `tests/cli-worker.test.ts`, guardrail in `tests/unit/sql-security-guardrails.test.ts`.
+
+## Review fixes (Wave 1)
+- `failJob` now fails only a `processing` job and takes `{ attempt }` (the `attempts` value at claim time). The CLI worker and the HTTP workers (incl. the standalone script) send their attempt; `/fail` passes it through. A stale worker (after a lease re-queue) or a late failure after completion gets a `ConflictError` (409) and leaves the job alone.
+- Read-path lease: `listJobs` and `GET /jobs/:id` call `reclaim_stale_jobs` only when a fetched job is a stale `processing` job (`reclaimIfStale`), then re-read. A reclaim error is logged and never fails the read. `claimNextJob` keeps the strict call.
+- Retry keeps the job's mode: one `buildRetryRequest(workspaceId, job)` (`src/lib/job-retry.ts`) is used by the catalog and the Studio copy pane; `executor = 'direct_api'` jobs retry with `mode: "cloud"`. The catalog page now selects `executor, attempts`.
+- Note: jobs already in flight when `20261130000001_job_lease.sql` ran default to `executor = 'worker'`. Accepted, not fixed.
+- Tests: `tests/integration/atomic-job-completion.test.ts` (failJob fencing), `tests/unit/job-lease-reads.test.ts`, `tests/unit/job-retry.test.ts`.

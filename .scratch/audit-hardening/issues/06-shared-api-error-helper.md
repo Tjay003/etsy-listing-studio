@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** M8, M9
 **Estimated Effort:** Medium (mechanical, ~35 routes)
 
@@ -23,3 +23,11 @@
 - `grep -r 'msg.includes("token")' src/app` returns nothing.
 - No route returns raw Supabase/Postgres error text on a 500.
 - No API key appears in any request URL.
+
+## Comments
+- Added `UnauthorizedError`/`ForbiddenError`/`ValidationError` (`src/services/errors.ts`) and `toHttpError` (`src/lib/http-errors.ts`, test `tests/unit/http-errors.test.ts`). Matches by `instanceof` or by the literal `name`, so it survives bundle splits. Also maps `AdminAuthError` to its own status.
+- Every route catch that had the copied block (34 routes, plus `scrubber` and the draft-insert 500 in `drafts/route.ts`) now calls `toHttpError`. The local `errorStatus`/`errorResponse` helpers are gone. `storage/[...key]` keeps its own 400/404 handling.
+- Plain `Error`s that routes used to match by substring are now typed: auth in `api-auth.ts` and `worker-token-service.ts`; not-found in worker tokens and Sheets sync; validation (422) in ingest, scene batch upload, scene generation and Sheets sync (including user webhook failures). Inline "Unauthorized workspace access" throws in the jobs routes now throw `ForbiddenError`.
+- Deviations: `export/sheets` errors used to come back as 400 with `ok:false`. They now use the shared shape (422/404/500). `copywriting-service.ts` "Parent draft for tweak not found." is still a plain Error (now a 500), because ticket 01/02 owns that file. Only the Gemini header was changed there.
+- Gemini key now goes in `x-goog-api-key` in `copywriting-service.ts` and `scene-prompt-service.ts`.
+- Already failing before this change: `tests/integration/api-routes.test.ts`, 2 tests (revalidatePath invariant in the test env). They fail the same way on the base commit.

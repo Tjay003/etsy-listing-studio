@@ -1,5 +1,10 @@
 import type { Db } from "./errors";
-import { InsufficientCreditsError, NotFoundError, TrialQuotaExceededError } from "./errors";
+import {
+  ConflictError,
+  InsufficientCreditsError,
+  NotFoundError,
+  TrialQuotaExceededError,
+} from "./errors";
 import {
   type CopywritingResultDraftV1,
   type ImageRole,
@@ -427,8 +432,30 @@ export async function completeJob(
   jobId: string,
   draft: CopywritingResultDraftV1
 ): Promise<{ draft: ListingDraftRecord; job: JobRecord }> {
+  const job = await getJobById(db, jobId);
+  // Worker retry after a successful save (e.g. a network timeout): return the saved draft.
+  if (job.status === "completed") {
+    return getCompletedJobResult(db, job);
+  }
   const validated = await validateJobCompletion(db, jobId, draft);
   return saveJobCompletion(db, validated);
+}
+
+async function getCompletedJobResult(
+  db: Db,
+  job: JobRecord
+): Promise<{ draft: ListingDraftRecord; job: JobRecord }> {
+  const { data: drafts, error } = await db
+    .from("listing_drafts")
+    .select("*")
+    .eq("job_id", job.id)
+    .order("version", { ascending: false })
+    .limit(1);
+  if (error) throw new Error(`Failed to load listing draft: ${error.message}`);
+  if (!drafts || drafts.length === 0) {
+    throw new ConflictError("Job is completed but has no listing draft.");
+  }
+  return { draft: drafts[0] as ListingDraftRecord, job };
 }
 
 /** Merges tweak fields and validates a result draft without writing anything. */
@@ -439,7 +466,7 @@ async function validateJobCompletion(
 ): Promise<ValidatedCompletion> {
   const job = await getJobById(db, jobId);
   if (job.status !== "processing") {
-    throw new Error("Only a processing job can be completed.");
+    throw new ConflictError(`Job is ${job.status}; only a processing job can be completed.`);
   }
 
   let effectiveDraft = draft;
@@ -453,7 +480,7 @@ async function validateJobCompletion(
       .maybeSingle();
 
     if (!parent) {
-      throw new Error("Parent draft for tweak not found.");
+      throw new NotFoundError("Parent draft for tweak");
     }
 
     const selectedFields = new Set(job.target_fields);
@@ -524,35 +551,25 @@ async function validateJobCompletion(
   return { job, effectiveDraft, validationIssues };
 }
 
-/** Saves the validated draft as the next listing version and marks the job completed. */
+interface CompleteCopywritingJobRpcResult {
+  outcome: "completed" | "already_completed" | "conflict";
+  status: JobStatus;
+  draft: ListingDraftRecord | null;
+  job: JobRecord;
+}
+
+/**
+ * Saves the validated draft as the next listing version and marks the job
+ * completed in one transaction (`complete_copywriting_job` RPC). A job that is
+ * already completed returns its existing draft, so a retry never duplicates it.
+ */
 async function saveJobCompletion(
   db: Db,
   { job, effectiveDraft, validationIssues }: ValidatedCompletion
 ): Promise<{ draft: ListingDraftRecord; job: JobRecord }> {
-  const jobId = job.id;
-
-  // Find next version number for this product
-  const { data: existingDrafts } = await db
-    .from("listing_drafts")
-    .select("version")
-    .eq("product_id", job.product_id)
-    .order("version", { ascending: false })
-    .limit(1);
-
-  const nextVersion =
-    existingDrafts && existingDrafts.length > 0
-      ? existingDrafts[0].version + 1
-      : 1;
-
-  // Insert new listing_drafts record
-  const { data: newDraft, error: draftErr } = await db
-    .from("listing_drafts")
-    .insert({
-      product_id: job.product_id,
-      workspace_id: job.workspace_id,
-      job_id: job.id,
-      version: nextVersion,
-      parent_draft_id: job.parent_draft_id,
+  const { data, error } = await db.rpc("complete_copywriting_job", {
+    p_job_id: job.id,
+    p_draft: {
       title: effectiveDraft.listing.title,
       description: effectiveDraft.listing.description,
       tags: effectiveDraft.listing.tags,
@@ -563,41 +580,27 @@ async function saveJobCompletion(
       omitted_fields: effectiveDraft.omitted_fields || [],
       warnings: effectiveDraft.warnings || [],
       validation_issues: validationIssues,
-      review_status: "needs_review",
       review_note: effectiveDraft.notes || "",
-      created_at: new Date().toISOString(),
-    })
-    .select()
-    .single();
+    },
+  });
 
-  if (draftErr || !newDraft) {
-    throw new Error(`Failed to save listing draft: ${draftErr?.message}`);
+  if (error) {
+    if (error.code === "P0002") throw new NotFoundError("Job");
+    throw new Error(`Failed to save listing draft: ${error.message}`);
   }
 
-  // Update job to completed
-  const now = new Date().toISOString();
-  const { data: updatedJob, error: jobUpdateErr } = await db
-    .from("jobs")
-    .update({
-      status: "completed",
-      finished_at: now,
-      progress_stage: "completed",
-      progress_percent: 100,
-      progress_message: "Listing version saved.",
-      updated_at: now,
-    })
-    .eq("id", jobId)
-    .select()
-    .single();
-
-  if (jobUpdateErr || !updatedJob) {
-    throw new Error(`Failed to update job status: ${jobUpdateErr?.message}`);
+  const result = data as CompleteCopywritingJobRpcResult | null;
+  if (!result) {
+    throw new Error("Failed to save listing draft: empty response.");
+  }
+  if (result.outcome === "conflict") {
+    throw new ConflictError(`Job is ${result.status}; only a processing job can be completed.`);
+  }
+  if (!result.draft) {
+    throw new ConflictError("Job is completed but has no listing draft.");
   }
 
-  return {
-    draft: newDraft as ListingDraftRecord,
-    job: updatedJob as JobRecord,
-  };
+  return { draft: result.draft, job: result.job };
 }
 
 export async function failJob(

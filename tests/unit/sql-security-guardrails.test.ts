@@ -35,28 +35,37 @@ describe("SQL migration security guardrails", () => {
     expect(violations).toEqual([]);
   });
 
-  it("locks reclaim_stale_jobs to members/service_role: definer, pinned search_path, revoked from public and anon", () => {
-    const combinedSql = readMigrations()
-      .map((m) => m.sql)
-      .join("\n");
+  it.each(["reclaim_stale_jobs", "complete_copywriting_job"])(
+    "locks %s to members/service_role: definer, pinned search_path, revoked from public and anon",
+    (fnName) => {
+      const combinedSql = readMigrations()
+        .map((m) => m.sql)
+        .join("\n");
 
-    const header = combinedSql.match(
-      /create\s+(?:or\s+replace\s+)?function\s+public\.reclaim_stale_jobs\s*\([\s\S]*?\)\s*returns[\s\S]*?as\s+\$\$/i
-    );
-    expect(header).not.toBeNull();
-    expect(header![0]).toMatch(/security\s+definer/i);
-    expect(header![0]).toMatch(/set\s+search_path\s*=\s*public/i);
+      const header = combinedSql.match(
+        new RegExp(
+          `create\\s+(?:or\\s+replace\\s+)?function\\s+public\\.${fnName}\\s*\\([\\s\\S]*?\\)\\s*returns[\\s\\S]*?as\\s+\\$\\$`,
+          "i"
+        )
+      );
+      expect(header).not.toBeNull();
+      expect(header![0]).toMatch(/security\s+definer/i);
+      expect(header![0]).toMatch(/set\s+search_path\s*=\s*public/i);
 
-    const revokes = [
-      ...combinedSql.matchAll(
-        /revoke\s+execute\s+on\s+function\s+public\.reclaim_stale_jobs\s*\([^)]*\)\s+from\s+([^;]+);/gi
-      ),
-    ];
-    expect(revokes.length).toBeGreaterThan(0);
-    const lastRevoke = revokes[revokes.length - 1][1].toLowerCase();
-    expect(lastRevoke).toContain("public");
-    expect(lastRevoke).toContain("anon");
-  });
+      const revokes = [
+        ...combinedSql.matchAll(
+          new RegExp(
+            `revoke\\s+execute\\s+on\\s+function\\s+public\\.${fnName}\\s*\\([^)]*\\)\\s+from\\s+([^;]+);`,
+            "gi"
+          )
+        ),
+      ];
+      expect(revokes.length).toBeGreaterThan(0);
+      const lastRevoke = revokes[revokes.length - 1][1].toLowerCase();
+      expect(lastRevoke).toContain("public");
+      expect(lastRevoke).toContain("anon");
+    }
+  );
 
   it("revokes credit-granting RPCs (topup_credits, admin_adjust_credits) from authenticated users in the latest migration state", () => {
     const combinedSql = readMigrations()

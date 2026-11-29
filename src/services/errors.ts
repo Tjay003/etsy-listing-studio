@@ -50,4 +50,12 @@ export class ValidationError extends Error {
   }
 }
 
+/** The request conflicts with the resource's current state (e.g. completing a failed job). */
+export class ConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConflictError";
+  }
+}
+
 export type Db = SupabaseClient;

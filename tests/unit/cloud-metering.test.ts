@@ -150,6 +150,21 @@ function createMockMeteringDb(options: {
           error: null,
         };
       }
+      if (fn === "complete_copywriting_job") {
+        if (draftInsertFails) {
+          return { data: null, error: { message: "duplicate key value" } };
+        }
+        const job = jobs.find((j) => j.id === args.p_job_id);
+        const draft = {
+          id: `draft-${drafts.length + 1}`,
+          job_id: args.p_job_id,
+          version: drafts.length + 1,
+          ...args.p_draft,
+        };
+        drafts.push(draft);
+        Object.assign(job, { status: "completed", progress_stage: "completed" });
+        return { data: { outcome: "completed", status: "completed", draft, job }, error: null };
+      }
       if (fn !== "settle_usage_credits") {
         return { data: null, error: { message: `unexpected rpc ${fn}` } };
       }

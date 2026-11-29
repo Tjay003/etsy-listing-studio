@@ -22,7 +22,7 @@ The Nov 2026 audit found that production (Vercel) and the app's core flows have 
 
 ## Solution
 
-Twenty-one tickets in five groups, each a vertical slice with its own failing test first:
+Twenty-three tickets in six groups, each a vertical slice with its own failing test first:
 
 1. **Jobs & credits (01–06):** every job ends; validate before charging; atomic completion; meter scene planning; reserve credits before paid calls; one shared API error helper.
 2. **Uploads & access (07–11):** one file per request under 4 MB; workspace-scoped storage route; allowlisted image fetch; authenticated Cleaner with limits; session route without CORS and a pinned extension bridge.
@@ -30,7 +30,9 @@ Twenty-one tickets in five groups, each a vertical slice with its own failing te
 4. **Correctness (15–19):** validated draft edits; context edge cases; `maxDuration`; server-side Auto-Build; Analyze Inspo Image without CLI spawning.
 5. **Platform (20–21):** CI integration + build on Node 22; Next.js 15 / React 19 upgrade.
 
-**Out of scope:** local CLI worker sandboxing (`agy --dangerously-skip-permissions`, Windows `shell: true` quoting) — separate decision, see thread 2026-11-30. Tailwind 4, Members/invites, observability vendor.
+6. **Local worker (22–23):** find agy's least-privilege flags, then sandbox the CLI worker (no permission bypass, per-job jail folder, no `cmd.exe`, process-tree kill, fenced supplier text, data-only output).
+
+**Out of scope:** Tailwind 4, Members/invites, observability vendor.
 
 ## User Stories
 
@@ -40,7 +42,8 @@ Twenty-one tickets in five groups, each a vertical slice with its own failing te
 4. As an Operator on production, I can upload 6 photos, drop back 4 scenes and clean 5 images without errors.
 5. As an Operator, my supplier photos and scenes can only be fetched by members of my Workspace.
 6. As an Operator in dark mode, banners, chips and buttons use the theme's colors and stay readable; I can navigate by keyboard and see focus.
-7. As the maintainer, production runs a Next.js version with no critical or high advisories, and CI catches RLS and build regressions.
+7. As an Operator running the local worker, a malicious supplier listing cannot run commands or touch files on my PC.
+8. As the maintainer, production runs a Next.js version with no critical or high advisories, and CI catches RLS and build regressions.
 
 ## Implementation Decisions
 
@@ -53,7 +56,8 @@ Twenty-one tickets in five groups, each a vertical slice with its own failing te
 7. **Supplier image fetches are allowlisted** (AliExpress CDN hosts), `https` only, 15 s timeout, 15 MB cap, re-checked redirects.
 8. **Design tokens are the only colors.** No hex or default-palette classes in components; every class must exist in the v3 preset (guard test).
 9. **Next.js 15.5.29+ on Node 22**, done last on its own branch.
-10. **Migrations run one at a time** (tickets 02, 03, 05, 16, 18 touch SQL). Each new SQL function is added to `tests/unit/sql-security-guardrails.test.ts`.
+10. **The local worker never bypasses permissions.** Whatever the AI reads, the worst outcome is a rejected draft: CLI runs in a per-job temp folder, with no shell, read-only tools, and text passed only through files.
+11. **Migrations run one at a time** (tickets 02, 03, 05, 16, 18 touch SQL). Each new SQL function is added to `tests/unit/sql-security-guardrails.test.ts`.
 
 ## Testing Seams
 
@@ -92,8 +96,10 @@ Twenty-one tickets in five groups, each a vertical slice with its own failing te
 | 19 | Make Analyze Inspo Image work in production (needs triage) | 05 | M5 |
 | 20 | CI integration tests, build step, Node 22 | — | CI |
 | 21 | Upgrade to Next.js 15 and React 19 | 20, and all tickets that touch routes | C1 |
+| 22 | Spike: find agy's least-privilege flags (human, needs signed-in agy) | — | C2 |
+| 23 | Sandbox the local CLI worker | 22 | C2, M6 |
 
-**Frontier at start:** 01, 02, 06, 09, 11, 12, 13, 20 (batch 1–3 at a time; never two migration tickets together).
+**Frontier at start:** 01, 02, 06, 09, 11, 12, 13, 20, 22 (batch 1–3 at a time; never two migration tickets together).
 
 ## Done when
 

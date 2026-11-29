@@ -65,6 +65,15 @@ Written for ZejFlow builders (Claude CLI in Orca). Read this plus `AGENTS.md`, `
 | CI | `.github/workflows/ci.yml` |
 | Next config | `next.config.mjs` (`experimental.outputFileTracingIncludes`) |
 
+## Local worker (22–23)
+| What | Where |
+| --- | --- |
+| Provider argv (agy skip-permissions) | `src/cli/worker.ts:100` `buildProviderInvocation`; copy in `src/lib/standalone-worker-script.ts:83` |
+| One-line instruction + retry text | `worker.ts:512` (scene), `:574` (copy), retry builder `:579` |
+| Windows shell + quoting | `worker.ts:328` `shellQuote`, `:332` `defaultExecutor` (`shell: true`, `child.kill()` at `:348`) |
+| Prompt builders (supplier text) | `src/lib/copywriting/prompts.ts` `buildCopywritingPrompt`; `scene-prompt-service.ts` `buildScenePromptPackInstruction` |
+| Tests | `tests/cli-worker.test.ts`, `tests/unit/cli-jobs.test.ts` |
+
 ## Shared rules
 - New SQL functions: add to `tests/unit/sql-security-guardrails.test.ts`; `security definer set search_path = public`; revoke from `public, anon`.
 - Migrations one ticket at a time (02 → 03 → 05 → 16 → 18).

@@ -6,6 +6,7 @@ import {
   softDeleteProduct,
   setReferenceImage,
 } from "@/services/ingest-service";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
   request: Request,
@@ -20,16 +21,7 @@ export async function GET(
     );
     return NextResponse.json({ ok: true, product });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : msg.includes("not found")
-        ? 404
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }
 
@@ -69,15 +61,6 @@ export async function PATCH(
 
     return NextResponse.json({ ok: true, product: updated });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : msg.includes("not found")
-        ? 404
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }

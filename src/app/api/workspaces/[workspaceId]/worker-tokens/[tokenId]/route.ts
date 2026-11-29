@@ -1,18 +1,7 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { revokeWorkerToken } from "@/services/worker-token-service";
-
-function errorResponse(err: unknown) {
-  const msg = err instanceof Error ? err.message : "Internal server error";
-  const status = msg.includes("not found")
-    ? 404
-    : msg.includes("Authentication") || msg.includes("authentication token")
-    ? 401
-    : msg.includes("Unauthorized")
-    ? 403
-    : 500;
-  return NextResponse.json({ error: msg }, { status });
-}
+import { toHttpError } from "@/lib/http-errors";
 
 export async function DELETE(
   request: Request,
@@ -23,6 +12,6 @@ export async function DELETE(
     await revokeWorkerToken(authCtx.client, params.workspaceId, params.tokenId);
     return NextResponse.json({ ok: true });
   } catch (err: unknown) {
-    return errorResponse(err);
+    return toHttpError(err);
   }
 }

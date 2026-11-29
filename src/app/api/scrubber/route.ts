@@ -6,6 +6,7 @@ import {
   ScrubAudit,
 } from '@/services/image-metadata-scrubber';
 import JSZip from 'jszip';
+import { toHttpError } from '@/lib/http-errors';
 
 export interface ScrubbedFileResponse {
   original_name: string;
@@ -98,11 +99,8 @@ export async function POST(request: Request) {
       total_metadata_removed_bytes: totalMetadataRemoved,
       files: scrubbedFiles,
     });
-  } catch (error: any) {
-    return NextResponse.json(
-      { error: error?.message || 'Failed to scrub image metadata' },
-      { status: 500 },
-    );
+  } catch (error: unknown) {
+    return toHttpError(error);
   }
 }
 

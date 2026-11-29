@@ -1,6 +1,6 @@
-import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { buildCleanScenesZip } from "@/services/scene-prompt-service";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
   request: Request,
@@ -24,15 +24,6 @@ export async function GET(
       },
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : msg.includes("not found")
-        ? 404
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }

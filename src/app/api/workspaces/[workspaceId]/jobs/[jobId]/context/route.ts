@@ -3,6 +3,8 @@ import { getApiAuthContext } from "@/lib/api-auth";
 import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
 import { getJobById, getJobContext } from "@/services/copywriting-service";
 import { buildScenePromptPackInstruction } from "@/services/scene-prompt-service";
+import { toHttpError } from "@/lib/http-errors";
+import { ForbiddenError } from "@/services/errors";
 
 const COPYWRITING_RESPONSE_RULES =
   "Inspect the contact sheet image with your file-reading tool. Respond with ONLY the strict CopywritingResultDraftV1 JSON object, no prose and no markdown fences.";
@@ -20,7 +22,7 @@ export async function GET(
     });
     const job = await getJobById(authCtx.client, params.jobId);
     if (job.workspace_id !== params.workspaceId) {
-      throw new Error("Unauthorized workspace access");
+      throw new ForbiddenError("Unauthorized workspace access");
     }
 
     const context = await getJobContext(authCtx.client, params.jobId);
@@ -66,13 +68,6 @@ export async function GET(
 
     return NextResponse.json({ ok: true, context: serializedContext });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }

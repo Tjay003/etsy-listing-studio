@@ -6,13 +6,7 @@ import {
   planScenePromptsViaCloudApi,
   updateScenePromptPackSelections,
 } from "@/services/scene-prompt-service";
-
-function errorStatus(msg: string): number {
-  if (msg.includes("Authentication") || msg.includes("token")) return 401;
-  if (msg.includes("Unauthorized")) return 403;
-  if (msg.includes("not found") || msg.includes("NotFoundError")) return 404;
-  return 500;
-}
+import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
   request: Request,
@@ -51,8 +45,7 @@ export async function GET(
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: msg }, { status: errorStatus(msg) });
+    return toHttpError(err);
   }
 }
 
@@ -82,8 +75,7 @@ export async function POST(
     );
     return NextResponse.json({ ok: true, job }, { status: 202 });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: msg }, { status: errorStatus(msg) });
+    return toHttpError(err);
   }
 }
 
@@ -119,7 +111,6 @@ export async function PATCH(
 
     return NextResponse.json({ ok: true, pack });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: msg }, { status: errorStatus(msg) });
+    return toHttpError(err);
   }
 }

@@ -4,6 +4,7 @@ import {
   syncProductToGoogleSheets,
   syncBatchToGoogleSheets,
 } from "@/services/google-sheets-sync-service";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function POST(
   request: Request,
@@ -46,15 +47,6 @@ export async function POST(
       syncedIds: res.syncedIds,
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : msg.includes("not found")
-        ? 404
-        : 400;
-    return NextResponse.json({ ok: false, error: msg }, { status });
+    return toHttpError(err);
   }
 }

@@ -14,6 +14,8 @@ import {
   sortImagesForEvidenceSheet,
   type EvidenceSheetResult,
 } from "@/services/evidence-sheet";
+import { toHttpError } from "@/lib/http-errors";
+import { ForbiddenError } from "@/services/errors";
 
 interface ScenePromptCompleteBody {
   analysis?: ScenePromptOutput["analysis"] | null;
@@ -34,7 +36,7 @@ export async function POST(
     });
     const job = await getJobById(authCtx.client, params.jobId);
     if (job.workspace_id !== params.workspaceId) {
-      throw new Error("Unauthorized workspace access");
+      throw new ForbiddenError("Unauthorized workspace access");
     }
 
     const body = await request.json();
@@ -149,13 +151,6 @@ export async function POST(
     );
     return NextResponse.json({ ok: true, ...result });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }

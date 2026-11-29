@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { AdminAuthError, requirePlatformAdmin } from "@/lib/admin-auth";
+import { requirePlatformAdmin } from "@/lib/admin-auth";
 import { listAdminWorkspaces } from "@/services/admin-credits-service";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(request: Request) {
   try {
@@ -10,10 +11,6 @@ export async function GET(request: Request) {
     const workspaces = await listAdminWorkspaces(admin.serviceDb, q);
     return NextResponse.json({ ok: true, workspaces });
   } catch (err: unknown) {
-    if (err instanceof AdminAuthError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    return toHttpError(err);
   }
 }

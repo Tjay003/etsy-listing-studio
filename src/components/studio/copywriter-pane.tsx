@@ -291,6 +291,54 @@ export function CopywriterPane({
     });
   };
 
+  // Handler: Retry a failed job by enqueueing a fresh copy of it
+  const handleRetryJob = async (failed: JobRecord) => {
+    setTrialExceededBanner(null);
+    startTransition(async () => {
+      try {
+        const res =
+          failed.kind === "scene.prompts"
+            ? await fetch(
+                `/api/workspaces/${workspaceId}/products/${productId}/scene-prompts`,
+                { method: "POST" }
+              )
+            : await fetch(`/api/workspaces/${workspaceId}/jobs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productId,
+            kind: failed.kind,
+            instruction: failed.instruction || undefined,
+            targetFields: failed.target_fields?.length ? failed.target_fields : undefined,
+            parentDraftId: failed.parent_draft_id || undefined,
+          }),
+        });
+
+        if (!res.ok) {
+          await handleJobEnqueueError(res, "Failed to retry job");
+          return;
+        }
+
+        const data = await res.json();
+        setActiveJob(data.job);
+        showToast("Job re-queued.");
+
+        if (data.job?.status === "completed") {
+          const draftsRes = await fetch(
+            `/api/workspaces/${workspaceId}/products/${productId}/drafts`
+          );
+          if (draftsRes.ok) {
+            const draftsData = await draftsRes.json();
+            setDrafts(draftsData.drafts || []);
+            setSelectedVersionIndex(0);
+          }
+        }
+      } catch (e: any) {
+        showToast(`Error: ${e.message}`);
+      }
+    });
+  };
+
   // Handler: Trigger targeted field tweak
   const handleTriggerTweak = async (field: "title" | "description" | "tags" | "category") => {
     if (!tweakInstruction.trim()) {
@@ -723,6 +771,30 @@ export function CopywriterPane({
             {parseProgressMessage(activeJob.progress_message).summary || "Working on copywriting..."}
           </span>
           <span>{activeJob.progress_percent}%</span>
+        </div>
+      )}
+
+      {/* Failed Job Banner with Retry */}
+      {activeJob && activeJob.status === "failed" && (
+        <div
+          role="alert"
+          className="bg-[#FDE3E1] text-[#7F1D1D] border-b-2 border-line px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-bold"
+        >
+          <span className="inline-flex items-center gap-2 min-w-0">
+            <AlertTriangle size={14} className="shrink-0" />
+            <span className="break-words">
+              Job failed: {activeJob.error || "Unknown error"}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => handleRetryJob(activeJob)}
+            disabled={isPending}
+            className="inline-flex shrink-0 items-center gap-1.5 h-7 px-2.5 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-bg disabled:opacity-50 transition-all cursor-pointer"
+          >
+            <RotateCcw size={12} />
+            Retry
+          </button>
         </div>
       )}
 

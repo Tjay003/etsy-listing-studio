@@ -10,6 +10,7 @@ import {
   Loader2,
   ArrowRight,
   Layers,
+  RotateCcw,
 } from "lucide-react";
 import type { JobRecord } from "@/services/copywriting-service";
 import type { ProductWithDetails } from "@/services/ingest-service";
@@ -22,6 +23,7 @@ export interface BatchQueueModalProps {
   products: ProductWithDetails[];
   onInspectProduct: (productId: string) => void;
   onCancelJob?: (jobId: string) => void | Promise<void>;
+  onRetryJob?: (job: JobRecord) => void | Promise<void>;
 }
 
 type BatchFilter = "all" | "active" | "completed" | "failed";
@@ -94,10 +96,12 @@ export function BatchQueueModal({
   products,
   onInspectProduct,
   onCancelJob,
+  onRetryJob,
 }: BatchQueueModalProps) {
   const [filter, setFilter] = useState<BatchFilter>("all");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
   const [cancellingJobId, setCancellingJobId] = useState<string | null>(null);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -250,6 +254,16 @@ export function BatchQueueModal({
       await onCancelJob(jobId);
     } finally {
       setCancellingJobId(null);
+    }
+  }
+
+  async function handleRetry(job: JobRecord) {
+    if (!onRetryJob || retryingJobId) return;
+    setRetryingJobId(job.id);
+    try {
+      await onRetryJob(job);
+    } finally {
+      setRetryingJobId(null);
     }
   }
 
@@ -465,6 +479,7 @@ export function BatchQueueModal({
                       const isCompleted = job.status === "completed";
                       const isFailed = job.status === "failed";
                       const canCancel = Boolean(onCancelJob) && (isQueued || isRunning);
+                      const canRetry = Boolean(onRetryJob) && isFailed;
 
                       const badgeClass = isCompleted
                         ? "bg-ok-bg text-ok-fg border-line"
@@ -515,7 +530,10 @@ export function BatchQueueModal({
                                 <span>{statusText}</span>
                               </span>
 
-                              <span className="min-w-0 truncate font-mono text-[11px] text-muted">
+                              <span
+                                className="min-w-0 truncate font-mono text-[11px] text-muted"
+                                title={job.error ?? undefined}
+                              >
                                 {job.error
                                   ? `Error: ${job.error}`
                                   : parseProgressMessage(job.progress_message).summary ||
@@ -534,6 +552,18 @@ export function BatchQueueModal({
                                 <span>
                                   {cancellingJobId === job.id ? "Cancelling..." : "Cancel"}
                                 </span>
+                              </button>
+                            )}
+
+                            {canRetry && (
+                              <button
+                                type="button"
+                                onClick={() => handleRetry(job)}
+                                disabled={retryingJobId === job.id}
+                                className="inline-flex shrink-0 items-center gap-1 h-7 px-2.5 rounded-control border border-line bg-card text-ink font-display text-[11px] font-bold shadow-hard-xs hover:bg-bg disabled:opacity-50 whitespace-nowrap cursor-pointer"
+                              >
+                                <RotateCcw size={11} />
+                                <span>{retryingJobId === job.id ? "Retrying..." : "Retry"}</span>
                               </button>
                             )}
                           </div>

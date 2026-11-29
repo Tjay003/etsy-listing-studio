@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
-import { getJobById, getJobContext } from "@/services/copywriting-service";
+import { getJobById, getJobContext, reclaimStaleJobs } from "@/services/copywriting-service";
 
 export async function GET(
   request: Request,
@@ -16,6 +16,8 @@ export async function GET(
       return NextResponse.json({ ok: true, context });
     }
 
+    // Studio polls this endpoint, so apply the job lease here too.
+    await reclaimStaleJobs(authCtx.client, params.workspaceId);
     const job = await getJobById(authCtx.client, params.jobId);
     return NextResponse.json({ ok: true, job });
   } catch (err: unknown) {

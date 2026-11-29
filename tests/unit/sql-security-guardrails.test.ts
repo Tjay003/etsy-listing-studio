@@ -35,7 +35,7 @@ describe("SQL migration security guardrails", () => {
     expect(violations).toEqual([]);
   });
 
-  it.each(["reclaim_stale_jobs", "complete_copywriting_job"])(
+  it.each(["reclaim_stale_jobs", "complete_copywriting_job", "reserve_credits", "settle_reservation"])(
     "locks %s to members/service_role: definer, pinned search_path, revoked from public and anon",
     (fnName) => {
       const combinedSql = readMigrations()

@@ -6,6 +6,8 @@ import {
   deductCredits,
   getWallet,
   listLedger,
+  reserveCredits,
+  settleReservation,
   settleUsageCredits,
   topUpCredits,
   totalAvailableCredits,
@@ -182,6 +184,96 @@ describe("credit wallet", () => {
       requested_credits: 12,
       actual_deducted: 5,
       clamped: true,
+    });
+  });
+
+  describe("credit reservations", () => {
+    async function funded(credits: number) {
+      const ctx = await setup();
+      await adminAdjustCredits(adminClient(), ctx.workspaceId, {
+        creditsDelta: credits,
+        reason: "Reservation test grant",
+        adminEmail: "admin@studio.local",
+      });
+      return ctx;
+    }
+
+    it("holds reserved credits so a second reservation cannot exceed the unreserved balance", async () => {
+      const { op, workspaceId } = await funded(10);
+      await reserveCredits(op.client, workspaceId, { credits: 7, actionType: "vision_copywriting" });
+      await expect(
+        reserveCredits(op.client, workspaceId, { credits: 4, actionType: "vision_copywriting" })
+      ).rejects.toBeInstanceOf(InsufficientCreditsError);
+      // Reserving alone deducts nothing.
+      expect(totalAvailableCredits(await getWallet(op.client, workspaceId))).toBe(10);
+    });
+
+    it("settles the actual amount with the settle_usage_credits ledger shape and frees the rest", async () => {
+      const { op, workspaceId } = await funded(10);
+      const id = await reserveCredits(op.client, workspaceId, { credits: 8, actionType: "vision_copywriting" });
+      const settled = await settleReservation(op.client, id, {
+        actualCredits: 3,
+        provider: "gemini-2.5-flash",
+        estimatedUsdCost: 0.003,
+        metadata: { kind: "test" },
+      });
+      expect(settled).toMatchObject({ actual_deducted: 3, clamped: false, topup_credits_balance: 7 });
+
+      const ledger = await listLedger(op.client, workspaceId);
+      const row = ledger.find((l) => l.action_type === "vision_copywriting")!;
+      expect(row.credits_delta).toBe(-3);
+      expect(row.operator_id).toBe(op.id);
+      expect(Number(row.estimated_usd_cost)).toBeCloseTo(0.003);
+      expect(row.metadata).toMatchObject({ kind: "test", requested_credits: 3, actual_deducted: 3, reservation_id: id });
+
+      // The 5 unused reserved credits are spendable again.
+      await expect(
+        reserveCredits(op.client, workspaceId, { credits: 7, actionType: "scene_generation" })
+      ).resolves.toBeTypeOf("string");
+      // A reservation settles once.
+      await expect(settleReservation(op.client, id, { actualCredits: 1 })).rejects.toThrow(/already settled/);
+    });
+
+    it("releases at 0 credits without a ledger row", async () => {
+      const { op, workspaceId } = await funded(10);
+      const id = await reserveCredits(op.client, workspaceId, { credits: 10, actionType: "scene_generation" });
+      await settleReservation(op.client, id, { actualCredits: 0 });
+      expect(totalAvailableCredits(await getWallet(op.client, workspaceId))).toBe(10);
+      const ledger = await listLedger(op.client, workspaceId);
+      expect(ledger.some((l) => l.action_type === "scene_generation")).toBe(false);
+    });
+
+    it("never charges an overrun out of credits another in-flight call has reserved", async () => {
+      const { op, workspaceId } = await funded(10);
+      const first = await reserveCredits(op.client, workspaceId, { credits: 4, actionType: "vision_copywriting" });
+      await reserveCredits(op.client, workspaceId, { credits: 6, actionType: "vision_copywriting" });
+      const settled = await settleReservation(op.client, first, { actualCredits: 9 });
+      expect(settled).toMatchObject({ actual_deducted: 4, clamped: true });
+      expect(totalAvailableCredits(await getWallet(op.client, workspaceId))).toBe(6);
+    });
+
+    it("stops counting reservations older than 10 minutes", async () => {
+      const { op, workspaceId } = await funded(10);
+      const id = await reserveCredits(op.client, workspaceId, { credits: 10, actionType: "scene_generation" });
+      await adminClient()
+        .from("credit_reservations")
+        .update({ expires_at: new Date(Date.now() - 1000).toISOString() })
+        .eq("id", id);
+      await expect(
+        reserveCredits(op.client, workspaceId, { credits: 10, actionType: "scene_generation" })
+      ).resolves.toBeTypeOf("string");
+    });
+
+    it("does not let an operator reserve against or settle another workspace's reservation", async () => {
+      const a = await funded(10);
+      const b = await setup();
+      await expect(
+        reserveCredits(b.op.client, a.workspaceId, { credits: 1, actionType: "scene_generation" })
+      ).rejects.toThrow(/not found/i);
+      const id = await reserveCredits(a.op.client, a.workspaceId, { credits: 1, actionType: "scene_generation" });
+      await expect(settleReservation(b.op.client, id, { actualCredits: 1 })).rejects.toThrow(/not found/i);
+      const { data } = await b.op.client.from("credit_reservations").select("id").eq("id", id);
+      expect(data).toEqual([]);
     });
   });
 

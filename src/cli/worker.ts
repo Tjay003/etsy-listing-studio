@@ -410,6 +410,9 @@ interface ExecuteJobParams {
   completeCopywriting: (draft: CopywritingResultDraftV1) => Promise<void>;
 }
 
+/** Max quiet time between progress posts (well under the 15-min lease). */
+export const HEARTBEAT_MS = 60_000;
+
 async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: ProviderName }> {
   const { job } = params;
   const root = params.evidenceRoot ?? path.resolve(".scratch", "evidence");
@@ -481,6 +484,16 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
       scheduleProgressFlush();
     }
   };
+
+  // Job lease heartbeat: the server reclaims a processing job after 15 min
+  // without an update, so keep `updated_at` fresh while a quiet CLI runs.
+  const heartbeatTimer = setInterval(() => {
+    if (Date.now() - lastFlushAt < HEARTBEAT_MS) return;
+    lastFlushAt = Date.now();
+    void params
+      .updateProgress(currentStage, currentPercent, formatProgressMessage(currentSummary, logs))
+      .catch(() => {});
+  }, HEARTBEAT_MS);
 
   try {
     onLog(`Claimed job (providers: ${params.providers.join(" -> ")})`, true);
@@ -603,6 +616,7 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
     await flushProgressNow().catch(() => {});
     throw err;
   } finally {
+    clearInterval(heartbeatTimer);
     if (flushTimer) {
       clearTimeout(flushTimer);
       flushTimer = null;

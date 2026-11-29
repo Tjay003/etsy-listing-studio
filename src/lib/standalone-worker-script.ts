@@ -272,6 +272,18 @@ async function runWorker() {
     const jobDir = path.join(workRoot, job.id);
     fs.mkdirSync(jobDir, { recursive: true });
 
+    // Job lease heartbeat: the server reclaims a processing job after 15 min
+    // without an update, so post progress every minute while the CLI runs.
+    let heartbeatStage = "context";
+    let heartbeatPercent = 15;
+    let heartbeatMessage = "Local worker is preparing the job.";
+    const heartbeat = setInterval(() => {
+      apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/progress\`, {
+        method: "POST",
+        body: JSON.stringify({ stage: heartbeatStage, percent: heartbeatPercent, message: heartbeatMessage }),
+      }).catch(() => {});
+    }, 60_000);
+
     try {
       const ctxRes = await apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/context\`, {
         method: "GET",
@@ -286,12 +298,15 @@ async function runWorker() {
       fs.writeFileSync(sheetPath, Buffer.from(ctx.evidenceSheet.contactSheetBase64, "base64"));
       fs.writeFileSync(promptPath, ctx.serverPrompt, "utf8");
 
+      heartbeatStage = "synthesis";
+      heartbeatPercent = 50;
+      heartbeatMessage = \`Local CLI (\${providers.join(" -> ")}) is processing your listing.\`;
       await apiRequest(\`/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/progress\`, {
         method: "POST",
         body: JSON.stringify({
-          stage: "synthesis",
-          percent: 50,
-          message: \`Local CLI (\${providers.join(" -> ")}) is processing your listing.\`,
+          stage: heartbeatStage,
+          percent: heartbeatPercent,
+          message: heartbeatMessage,
         }),
       });
 
@@ -358,6 +373,7 @@ async function runWorker() {
         body: JSON.stringify({ error: String(err.message || err).slice(0, 1000) }),
       }).catch(() => {});
     } finally {
+      clearInterval(heartbeat);
       try { fs.rmSync(jobDir, { recursive: true, force: true }); } catch {}
     }
 

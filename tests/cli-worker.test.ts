@@ -1,9 +1,13 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildProviderInvocation,
   generateDraftViaCli,
   parseArgs,
   parseCliDraft,
+  runHttpWorker,
   selectProviders,
   type CommandExecutor,
 } from "@/cli/worker";
@@ -195,5 +199,70 @@ describe("generateDraftViaCli", () => {
       /validation failed after retry/
     );
     expect(exec).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("runHttpWorker heartbeat", () => {
+  it("posts a progress heartbeat at least every 2 minutes while the CLI runs", async () => {
+    vi.useFakeTimers();
+    try {
+      const evidenceRoot = fs.mkdtempSync(path.join(os.tmpdir(), "els-hb-"));
+      const job = {
+        id: "job-hb",
+        workspace_id: "ws-1",
+        product_id: "p-1",
+        kind: "copywriting.create",
+        status: "processing",
+        instruction: null,
+        target_fields: [],
+      };
+      const progressAt: number[] = [];
+      let claims = 0;
+      const fetchImpl = (async (url: string) => {
+        const u = String(url);
+        let body: unknown = { ok: true };
+        if (u.endsWith("/claim-next")) {
+          body = { ok: true, job: claims++ === 0 ? job : null };
+        } else if (u.endsWith("/context")) {
+          body = {
+            ok: true,
+            context: {
+              job,
+              product: { title: "Mug", specs: {} },
+              shopProfile: {},
+              evidenceSheet: { contactSheetBase64: "AA==", manifest: [] },
+            },
+          };
+        } else if (u.endsWith("/progress")) {
+          progressAt.push(Date.now());
+        }
+        return new Response(JSON.stringify(body), { status: 200 });
+      }) as unknown as typeof fetch;
+
+      const CLI_RUN_MS = 7 * 60_000;
+      let cliStartedAt = 0;
+      const exec: CommandExecutor = () =>
+        new Promise((resolve) => {
+          cliStartedAt = Date.now();
+          setTimeout(() => resolve({ stdout: "", stderr: "boom", code: 1 }), CLI_RUN_MS);
+        });
+
+      const run = runHttpWorker(
+        { apiUrl: "http://x.test", token: "t", workspaceId: "ws-1", once: true, pollMs: 10, provider: "claude" },
+        exec,
+        () => {},
+        fetchImpl,
+        evidenceRoot
+      );
+      await vi.advanceTimersByTimeAsync(CLI_RUN_MS + 5_000);
+      await run;
+
+      const during = progressAt.filter((t) => t >= cliStartedAt && t <= cliStartedAt + CLI_RUN_MS);
+      const points = [cliStartedAt, ...during, cliStartedAt + CLI_RUN_MS];
+      const maxGap = Math.max(...points.slice(1).map((t, i) => t - points[i]));
+      expect(maxGap).toBeLessThanOrEqual(2 * 60_000);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -5,11 +5,8 @@ import {
   enqueueCopywritingJob,
   listJobs,
 } from "@/services/copywriting-service";
-import {
-  InsufficientCreditsError,
-  TrialQuotaExceededError,
-} from "@/services/errors";
 import type { JobStatus } from "@/lib/domain/contracts";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function POST(
   request: Request,
@@ -43,43 +40,7 @@ export async function POST(
         { status: err.status }
       );
     }
-    if (
-      err instanceof InsufficientCreditsError ||
-      (err instanceof Error && err.name === "InsufficientCreditsError")
-    ) {
-      return NextResponse.json(
-        {
-          error: "Insufficient credits",
-          code: "INSUFFICIENT_CREDITS",
-          settingsUrl: "/settings",
-        },
-        { status: 402 }
-      );
-    }
-    if (
-      err instanceof TrialQuotaExceededError ||
-      (err instanceof Error && err.name === "TrialQuotaExceededError")
-    ) {
-      const trialErr = err as TrialQuotaExceededError;
-      return NextResponse.json(
-        {
-          error: trialErr.message,
-          code: "TRIAL_QUOTA_EXCEEDED",
-          used: trialErr.used ?? 10,
-          limit: trialErr.limit ?? 10,
-          settingsUrl: "/settings",
-        },
-        { status: 402 }
-      );
-    }
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }
 
@@ -103,13 +64,6 @@ export async function GET(
 
     return NextResponse.json({ ok: true, jobs });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }

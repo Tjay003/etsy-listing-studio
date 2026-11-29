@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { getListingDrafts } from "@/services/copywriting-service";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
   request: Request,
@@ -15,14 +16,7 @@ export async function GET(
     );
     return NextResponse.json({ ok: true, drafts });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }
 
@@ -69,21 +63,11 @@ export async function POST(
       .single();
 
     if (error || !draft) {
-      return NextResponse.json(
-        { error: error?.message || "Failed to create draft" },
-        { status: 500 }
-      );
+      throw new Error(`Failed to create draft: ${error?.message ?? "no row"}`);
     }
 
     return NextResponse.json({ ok: true, draft }, { status: 201 });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }

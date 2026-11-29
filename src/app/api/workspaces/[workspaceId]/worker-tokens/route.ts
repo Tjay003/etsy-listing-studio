@@ -4,18 +4,7 @@ import {
   createWorkerToken,
   listWorkerTokens,
 } from "@/services/worker-token-service";
-
-function errorResponse(err: unknown) {
-  const msg = err instanceof Error ? err.message : "Internal server error";
-  const status = msg.includes("not found")
-    ? 404
-    : msg.includes("Authentication") || msg.includes("authentication token")
-    ? 401
-    : msg.includes("Unauthorized")
-    ? 403
-    : 500;
-  return NextResponse.json({ error: msg }, { status });
-}
+import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
   request: Request,
@@ -26,7 +15,7 @@ export async function GET(
     const tokens = await listWorkerTokens(authCtx.client, params.workspaceId);
     return NextResponse.json({ ok: true, tokens });
   } catch (err: unknown) {
-    return errorResponse(err);
+    return toHttpError(err);
   }
 }
 
@@ -64,6 +53,6 @@ export async function POST(
     );
     return NextResponse.json({ ok: true, token, rawToken }, { status: 201 });
   } catch (err: unknown) {
-    return errorResponse(err);
+    return toHttpError(err);
   }
 }

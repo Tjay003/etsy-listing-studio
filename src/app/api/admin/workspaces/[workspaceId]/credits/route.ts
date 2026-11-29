@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
-import { AdminAuthError, requirePlatformAdmin } from "@/lib/admin-auth";
+import { requirePlatformAdmin } from "@/lib/admin-auth";
 import { grantOrAdjustWorkspaceCredits } from "@/services/admin-credits-service";
 import { totalAvailableCredits } from "@/services/credit-wallet-service";
-import { NotFoundError } from "@/services/errors";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function POST(
   request: Request,
@@ -41,13 +41,6 @@ export async function POST(
       result,
     });
   } catch (err: unknown) {
-    if (err instanceof AdminAuthError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    if (err instanceof NotFoundError) {
-      return NextResponse.json({ error: err.message }, { status: 404 });
-    }
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    return toHttpError(err);
   }
 }

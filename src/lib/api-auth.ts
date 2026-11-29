@@ -1,6 +1,7 @@
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
+import { ForbiddenError, UnauthorizedError } from "@/services/errors";
 import { ACTIVE_SHOP_COOKIE } from "@/lib/app-session";
 import { getActiveContext } from "@/services/workspace-service";
 import {
@@ -30,7 +31,7 @@ export async function getApiAuthContext(
 
     if (token.startsWith(WORKER_TOKEN_PREFIX)) {
       if (!options?.allowWorkerToken) {
-        throw new Error("Unauthorized: worker token not permitted for this endpoint");
+        throw new ForbiddenError("Unauthorized: worker token not permitted for this endpoint");
       }
 
       const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
@@ -71,12 +72,12 @@ export async function getApiAuthContext(
 
     const { data, error } = await client.auth.getUser(token);
     if (error || !data.user) {
-      throw new Error("Invalid or expired authentication token");
+      throw new UnauthorizedError("Invalid or expired authentication token");
     }
 
     const ctx = await getActiveContext(client);
     if (expectedWorkspaceId && ctx.workspace.id !== expectedWorkspaceId) {
-      throw new Error("Unauthorized workspace access");
+      throw new ForbiddenError("Unauthorized workspace access");
     }
 
     return {
@@ -93,12 +94,12 @@ export async function getApiAuthContext(
   const { data, error } = await db.auth.getUser();
 
   if (error || !data.user) {
-    throw new Error("Authentication required");
+    throw new UnauthorizedError("Authentication required");
   }
 
   const ctx = await getActiveContext(db);
   if (expectedWorkspaceId && ctx.workspace.id !== expectedWorkspaceId) {
-    throw new Error("Unauthorized workspace access");
+    throw new ForbiddenError("Unauthorized workspace access");
   }
 
   const cookieId = cookies().get(ACTIVE_SHOP_COOKIE)?.value;

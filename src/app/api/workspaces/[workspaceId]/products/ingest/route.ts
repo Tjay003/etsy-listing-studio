@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { ingestAliExpressProduct } from "@/services/ingest-service";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function POST(
   request: Request,
@@ -52,13 +53,6 @@ export async function POST(
       imageCounts: result.imageCounts,
     });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }

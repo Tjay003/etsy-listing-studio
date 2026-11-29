@@ -818,10 +818,10 @@ async function callGeminiVision(
     ...images.map((i) => ({ inlineData: { mimeType: i.mimeType, data: i.data } })),
   ];
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${apiKey}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: COPYWRITING_SYSTEM_PROMPT }] },
         contents: [{ parts }],

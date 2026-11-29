@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { getJobById, updateJobProgress } from "@/services/copywriting-service";
+import { toHttpError } from "@/lib/http-errors";
+import { ForbiddenError } from "@/services/errors";
 
 export async function POST(
   request: Request,
@@ -12,7 +14,7 @@ export async function POST(
     });
     const existing = await getJobById(authCtx.client, params.jobId);
     if (existing.workspace_id !== params.workspaceId) {
-      throw new Error("Unauthorized workspace access");
+      throw new ForbiddenError("Unauthorized workspace access");
     }
 
     const body = await request.json();
@@ -42,13 +44,6 @@ export async function POST(
 
     return NextResponse.json({ ok: true, job });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }

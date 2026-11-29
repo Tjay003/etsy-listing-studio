@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { AdminAuthError, requirePlatformAdmin } from "@/lib/admin-auth";
+import { requirePlatformAdmin } from "@/lib/admin-auth";
 import { getWorkspaceAdminLedger } from "@/services/admin-credits-service";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
   request: Request,
@@ -22,10 +23,6 @@ export async function GET(
     );
     return NextResponse.json({ ok: true, entries });
   } catch (err: unknown) {
-    if (err instanceof AdminAuthError) {
-      return NextResponse.json({ error: err.message }, { status: err.status });
-    }
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: msg }, { status: 500 });
+    return toHttpError(err);
   }
 }

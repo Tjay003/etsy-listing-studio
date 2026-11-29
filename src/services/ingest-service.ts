@@ -1,5 +1,5 @@
 import type { Db } from "./errors";
-import { NotFoundError } from "./errors";
+import { NotFoundError, ValidationError } from "./errors";
 import { getStorageService } from "./storage-service";
 import {
   formatItemNumber,
@@ -448,7 +448,7 @@ export async function ingestManualProduct(
   } = params;
 
   if (!files || files.length === 0) {
-    throw new Error("At least one photo file is required for manual product ingestion");
+    throw new ValidationError("At least one photo file is required for manual product ingestion");
   }
 
   // Atomically assign next item number

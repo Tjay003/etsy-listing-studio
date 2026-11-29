@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { cancelJob, getJobById } from "@/services/copywriting-service";
-import { NotFoundError } from "@/services/errors";
+import { toHttpError } from "@/lib/http-errors";
 
 export async function POST(
   request: Request,
@@ -21,16 +21,6 @@ export async function POST(
     const job = await cancelJob(authCtx.client, params.jobId);
     return NextResponse.json({ ok: true, job });
   } catch (err: unknown) {
-    if (err instanceof NotFoundError) {
-      return NextResponse.json({ error: err.message }, { status: 404 });
-    }
-    const msg = err instanceof Error ? err.message : "Internal server error";
-    const status =
-      msg.includes("Authentication") || msg.includes("token")
-        ? 401
-        : msg.includes("Unauthorized")
-        ? 403
-        : 500;
-    return NextResponse.json({ error: msg }, { status });
+    return toHttpError(err);
   }
 }

@@ -106,9 +106,11 @@ async function completeScenePromptJob(
     });
     return NextResponse.json({ ok: true, pack, job: claimed });
   } catch (err) {
-    await releaseJobCompletion(db, job.id).catch((releaseErr: unknown) =>
-      console.error(`[jobs] could not release completion of job ${job.id}:`, releaseErr)
-    );
+    try {
+      await releaseJobCompletion(db, job.id);
+    } catch (releaseErr) {
+      console.error(`[jobs] could not release completion of job ${job.id}:`, releaseErr);
+    }
     throw err;
   }
 }

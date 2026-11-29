@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 02 (migration order)
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** M1, M13
 **Estimated Effort:** Low
 
@@ -28,3 +28,9 @@
 ## Acceptance Criteria
 - Completing a job is idempotent and never creates duplicate drafts.
 - Scene prompt packs only reference images of their own Source Product.
+
+## Comments
+- Copywriting: new RPC `complete_copywriting_job(p_job_id, p_draft)` (`supabase/migrations/20261130000002_complete_copywriting_job.sql`) locks the job and Source Product rows, allocates `coalesce(max(version),0)+1`, inserts the Listing Draft and completes the job in one transaction. A completed job returns its existing draft (idempotent 200); any other non-processing status is a new typed `ConflictError` (409 via `toHttpError`). `completeJob` also short-circuits on an already-completed job before validating. Deviation: claim + draft insert are one RPC instead of "claim, then insert", so a failed insert can never leave a completed job without a draft.
+- Scene prompts: the route claims the job first (`claimJobCompletion`, conditional `status = 'processing'` update); a completed job returns its saved pack, otherwise 409; a failed pack save releases the claim (`releaseJobCompletion`). Reference image ids (explicit or tile-resolved) that are not the product's `product_images` fall back to `reference_image_id`.
+- `Parent draft for tweak not found` is now a `NotFoundError`.
+- Not covered: `src/cli/worker.ts` direct-DB scene completion (`completeScenePrompts`) still saves the pack then updates the job unconditionally; `DraftValidationError` still maps to 500 in `toHttpError`.

@@ -145,6 +145,7 @@ describe("POST jobs/[jobId]/complete (scene.prompts)", () => {
 
   it("releases the claim when saving the pack fails", async () => {
     auth(fakeClient());
+    vi.mocked(releaseJobCompletion).mockResolvedValue(undefined);
     vi.mocked(saveScenePromptPack).mockRejectedValueOnce(new Error("db down"));
 
     const res = await post({ flowPrompt: "flow", prompts: [] });

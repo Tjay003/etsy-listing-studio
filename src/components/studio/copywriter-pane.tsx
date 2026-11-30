@@ -85,6 +85,10 @@ export function CopywriterPane({
   );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isSavingDraft, setIsSavingDraft] = useState<boolean>(false);
+  // Drafts whose approval was revoked by a manual edit in this session.
+  const [editedSinceApproval, setEditedSinceApproval] = useState<Set<string>>(
+    () => new Set()
+  );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [trialExceededBanner, setTrialExceededBanner] = useState<string | null>(
     null
@@ -405,7 +409,12 @@ export function CopywriterPane({
         setDrafts((prev) => [savedDraft, ...prev]);
         setSelectedVersionIndex(0);
       }
-      showToast("Draft changes saved");
+      if (data.reapprovalRequired) {
+        setEditedSinceApproval((prev) => new Set(prev).add(savedDraft.id));
+        showToast("Edited — approve again");
+      } else {
+        showToast("Draft changes saved");
+      }
       return savedDraft;
     } catch (e: any) {
       showToast(`Error: ${e.message || "Failed to save draft changes"}`);
@@ -625,7 +634,12 @@ export function CopywriterPane({
                 <Check size={13} className="stroke-[3]" /> Approved
               </span>
             ) : (
-              <span>v{currentDraft.version} · Needs review</span>
+              <span>
+                v{currentDraft.version} ·{" "}
+                {editedSinceApproval.has(currentDraft.id)
+                  ? "Edited — approve again"
+                  : "Needs review"}
+              </span>
             )}
           </span>
         )}

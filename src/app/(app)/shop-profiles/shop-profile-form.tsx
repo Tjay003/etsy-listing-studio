@@ -10,6 +10,13 @@ import {
   ETSY_6_SCENE_SLOTS,
   type SceneSlotConfig,
 } from "@/lib/scene-blueprint";
+import {
+  findOversizedFile,
+  MAX_UPLOAD_BYTES,
+  OVERSIZE_UPLOAD_MESSAGE,
+  readJsonOrThrow,
+  TOTAL_OVERSIZE_UPLOAD_MESSAGE,
+} from "@/lib/single-file-upload";
 
 function Save() {
   const { pending } = useFormStatus();
@@ -51,18 +58,25 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
     if (selected.length > 4) {
       throw new Error("Please select up to 4 inspiration images.");
     }
+    const files = Array.from(selected);
+    // All images travel in one request, which Vercel caps at 4.5 MB.
+    if (findOversizedFile(files)) throw new Error(OVERSIZE_UPLOAD_MESSAGE);
+    if (files.reduce((sum, file) => sum + file.size, 0) > MAX_UPLOAD_BYTES) {
+      throw new Error(TOTAL_OVERSIZE_UPLOAD_MESSAGE);
+    }
     const formData = new FormData();
-    for (const file of Array.from(selected)) {
+    for (const file of files) {
       formData.append("files", file);
     }
     const res = await fetch(
       `/api/workspaces/${shop.workspace_id}/shop-profiles/${shop.id}/analyze-theme`,
       { method: "POST", body: formData }
     );
-    const data = (await res.json()) as { ok?: boolean; theme?: string; error?: string };
-    if (!res.ok || !data.theme) {
-      throw new Error(data.error || "Failed to analyze inspiration image.");
-    }
+    const data = await readJsonOrThrow<{ theme?: string }>(
+      res,
+      "Failed to analyze inspiration image"
+    );
+    if (!data.theme) throw new Error("Failed to analyze inspiration image.");
     return data.theme;
   }
 

@@ -169,13 +169,16 @@ describe("SceneGenerationService (Seam 2)", () => {
   it("rejects an unknown provider before reserving credits", async () => {
     const { op, workspaceId, product } = await createFixture();
     await grant(workspaceId, 200);
-    await expect(
-      generateScenesForProduct(op.client, {
-        workspaceId,
-        productId: product.id,
-        provider: "midjourney" as never,
-      })
-    ).rejects.toBeInstanceOf(ValidationError);
+    // Inherited Object.prototype names must not pass as providers either.
+    for (const provider of ["midjourney", "toString", "constructor", "__proto__"]) {
+      await expect(
+        generateScenesForProduct(op.client, {
+          workspaceId,
+          productId: product.id,
+          provider: provider as never,
+        })
+      ).rejects.toBeInstanceOf(ValidationError);
+    }
     const { count } = await adminClient()
       .from("credit_reservations")
       .select("id", { count: "exact", head: true })

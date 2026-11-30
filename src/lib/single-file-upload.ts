@@ -9,6 +9,10 @@ export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 export const OVERSIZE_UPLOAD_MESSAGE =
   "This file is over 4 MB. Resize it or use a smaller export.";
 
+/** For the rare request that must carry several files (inspiration images). */
+export const TOTAL_OVERSIZE_UPLOAD_MESSAGE =
+  "These images add up to more than 4 MB. Pick fewer or smaller images.";
+
 export function findOversizedFile<T extends { size: number }>(
   files: readonly T[]
 ): T | undefined {

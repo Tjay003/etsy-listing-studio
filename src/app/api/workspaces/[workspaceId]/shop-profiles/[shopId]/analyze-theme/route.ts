@@ -3,6 +3,16 @@ import { getApiAuthContext } from "@/lib/api-auth";
 import { getShopProfile } from "@/services/shop-profile-service";
 import { analyzeInspoTheme, type InspoImage } from "@/services/theme-analysis-service";
 import { toHttpError } from "@/lib/http-errors";
+import {
+  MAX_UPLOAD_BYTES,
+  OVERSIZE_UPLOAD_MESSAGE,
+  TOTAL_OVERSIZE_UPLOAD_MESSAGE,
+} from "@/lib/single-file-upload";
+
+// One Cloud vision call (with fallback) under the shared provider deadline.
+export const maxDuration = 300;
+export const runtime = "nodejs";
+
 
 const ALLOWED_MIME: Record<string, string> = {
   "image/jpeg": "image/jpeg",
@@ -48,6 +58,14 @@ export async function POST(
         { error: "Upload between 1 and 4 inspiration image files." },
         { status: 400 }
       );
+    }
+
+    if (uploadedFiles.some((file) => file.size > MAX_UPLOAD_BYTES)) {
+      return NextResponse.json({ error: OVERSIZE_UPLOAD_MESSAGE }, { status: 422 });
+    }
+    const totalBytes = uploadedFiles.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > MAX_UPLOAD_BYTES) {
+      return NextResponse.json({ error: TOTAL_OVERSIZE_UPLOAD_MESSAGE }, { status: 422 });
     }
 
     const images: InspoImage[] = await Promise.all(

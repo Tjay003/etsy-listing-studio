@@ -81,7 +81,7 @@ export async function generateScenesForProduct(
 ): Promise<GenerateScenesResult> {
   const { workspaceId, productId } = params;
   const provider: ImageProviderId = params.provider || "openai-gpt-image";
-  if (!(provider in PROVIDER_UNIT_COSTS)) {
+  if (!Object.hasOwn(PROVIDER_UNIT_COSTS, provider)) {
     throw new ValidationError(`Unknown image provider: ${String(provider)}`);
   }
   const count = Number.isInteger(params.count)

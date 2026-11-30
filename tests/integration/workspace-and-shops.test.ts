@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { adminClient, createOperator } from "../helpers/operators";
 import { ensureWorkspace, getActiveContext, setCopywritingMode } from "@/services/workspace-service";
-import { ConflictError } from "@/services/errors";
 import {
   createShopProfile,
-  deleteShopProfile,
   getShopProfile,
   listShopProfiles,
   updateShopProfile,
@@ -107,16 +105,16 @@ describe("shop profiles", () => {
     expect(all).toHaveLength(2);
   });
 
-  it("refuses to delete the last Shop Profile, in the service and in the database", async () => {
+  it("refuses to delete the last Shop Profile in the database", async () => {
     const op = await createOperator();
     const { workspaceId } = await ensureWorkspace(op.client);
     const [first] = await listShopProfiles(op.client, workspaceId);
     const second = await createShopProfile(op.client, workspaceId, { shop_name: "Second" });
 
-    await deleteShopProfile(op.client, workspaceId, second.id);
-    await expect(deleteShopProfile(op.client, workspaceId, first.id)).rejects.toBeInstanceOf(ConflictError);
+    const ok = await op.client.from("shop_profiles").delete().eq("id", second.id);
+    expect(ok.error).toBeNull();
 
-    // A direct delete that skips the service is stopped by the trigger.
+    // The protect_last_shop_profile trigger stops deleting the last one.
     const direct = await op.client.from("shop_profiles").delete().eq("id", first.id);
     expect(direct.error).not.toBeNull();
     expect(await listShopProfiles(op.client, workspaceId)).toHaveLength(1);

@@ -37,6 +37,7 @@ import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ImageProviderId } from "@/services/image-provider-adapter";
 import type { AiCapabilities } from "@/lib/feature-flags";
 import { SupplierImage } from "@/components/supplier-image";
+import { useLeaveWarning } from "@/hooks/use-leave-warning";
 import { DEFAULT_CREDITS_PER_USD, estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import {
   buildFlowAgentBrief,
@@ -189,6 +190,7 @@ export function SceneStudioPane({
     Record<string, { status: "idle" | "generating" | "done" | "error"; error?: string }>
   >({});
   const [isGeneratingAll, setIsGeneratingAll] = useState<boolean>(false);
+  useLeaveWarning(isAutoBuilding || isGeneratingAll);
   const [promptFlowModalOpen, setPromptFlowModalOpen] = useState<boolean>(false);
   const [visualConclusionOpen, setVisualConclusionOpen] = useState<boolean>(false);
 

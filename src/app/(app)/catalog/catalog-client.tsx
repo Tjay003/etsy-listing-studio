@@ -30,6 +30,7 @@ import { BatchQueueModal } from "@/components/studio/batch-queue-modal";
 import { parseQueueStateMessage } from "@/lib/harvest-queue-bridge";
 import { SupplierImage } from "@/components/supplier-image";
 import { runCloudAutoBuildForProduct } from "@/lib/cloud-auto-build";
+import { useLeaveWarning } from "@/hooks/use-leave-warning";
 import { buildRetryRequest } from "@/lib/job-retry";
 
 export interface ProductCopyStatus {
@@ -421,6 +422,7 @@ export function CatalogClientView({
   const [isBatchGenerating, setIsBatchGenerating] = useState(false);
   const [isBatchQueueingI2I, setIsBatchQueueingI2I] = useState(false);
   const [isCloudAutoBuilding, setIsCloudAutoBuilding] = useState(false);
+  useLeaveWarning(isCloudAutoBuilding);
   const [isDownloadingBatchZip, setIsDownloadingBatchZip] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
   const [batchMessage, setBatchMessage] = useState<string | null>(null);

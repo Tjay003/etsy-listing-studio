@@ -316,11 +316,16 @@ describe("CLI worker HTTP mode", () => {
       return new Response(JSON.stringify({ ok: true }), { status: 200 });
     }) as unknown as typeof fetch;
 
-    const mockExec: CommandExecutor = vi.fn(async () => ({
-      code: 0,
-      stderr: "",
-      stdout: JSON.stringify(validDraft),
-    }));
+    // What the CLI could see while it ran: its jail folder's contents.
+    let jailDir = "";
+    let jailFiles: string[] = [];
+    let sheetSeen: Buffer | null = null;
+    const mockExec: CommandExecutor = vi.fn(async (_cmd, _args, opts) => {
+      jailDir = opts.cwd;
+      jailFiles = fs.readdirSync(opts.cwd).sort();
+      sheetSeen = fs.readFileSync(path.join(opts.cwd, "contact-sheet.jpg"));
+      return { code: 0, stderr: "", stdout: JSON.stringify(validDraft) };
+    });
 
     const processed = await runHttpWorker(
       {
@@ -339,9 +344,10 @@ describe("CLI worker HTTP mode", () => {
 
     expect(processed).toBe(1);
     expect(mockExec).toHaveBeenCalledTimes(1);
-    expect(fs.readFileSync(path.join(evidenceRoot, "job-1", "contact-sheet.jpg"))).toEqual(
-      fakeSheetBytes
-    );
+    expect(sheetSeen).toEqual(fakeSheetBytes);
+    // The jail held only the job inputs (prompt, image and its index), and is deleted after the job.
+    expect(jailFiles).toEqual(["contact-sheet.jpg", "contact-sheet.json", "prompt.md"]);
+    expect(fs.existsSync(jailDir)).toBe(false);
 
     expect(calls.every((c) => c.auth === "Bearer els_wk_test_token")).toBe(true);
     expect(calls.map((c) => `${c.method} ${new URL(c.url).pathname}`)).toEqual(

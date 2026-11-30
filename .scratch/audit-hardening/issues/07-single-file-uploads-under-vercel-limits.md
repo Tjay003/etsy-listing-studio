@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 06
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** H3
 **Estimated Effort:** Medium
 
@@ -35,3 +35,10 @@ On production, 2–3 real photos fail with HTTP 413 and the client shows a JSON 
 ## Acceptance Criteria
 - On the Vercel deployment, a 6-photo raw upload (each ≤ 4 MB), a 4-scene drop-back and a 5-image Cleaner run all succeed.
 - Oversized files get the clear message, not a parse error.
+
+## Comments
+- Shared client helper `src/lib/single-file-upload.ts`: `uploadFilesOneByOne` (bounded concurrency, per-file results), 4 MB guard + agreed message, `readJsonOrThrow` / `errorMessageOf` for non-JSON error bodies (413 maps to the oversize message).
+- Harvest: product created with the first photo via `products/upload`, the rest go to new `POST products/[productId]/images` (`addManualProductImage` in `ingest-service.ts`, explicit `sortIndex`, `setAsReference` for the chosen reference). Button shows "Uploading n of N photos"; partial failures are listed and the product is kept.
+- Scene drop-back: one `scenes/batch-upload` call per file, 2 in parallel, grid merges as each lands. Remaining `res.json()` error paths in `scene-studio-pane.tsx` also switched to the non-JSON-safe helpers.
+- Cleaner: route takes exactly one file and returns the binary image with `X-Scrub-Audit` (ASCII-escaped compact JSON, trimmed to 4 KB). Server-side `?download=zip` removed; the page zips blobs with JSZip in the browser.
+- Deviation: `products/upload` still accepts several files (back-compat); the client sends one. Vercel acceptance run not done here (needs a deploy).

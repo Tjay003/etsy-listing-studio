@@ -362,7 +362,7 @@ export function BatchQueueModal({
                   >
                     <span>{pill.label}</span>
                     <span
-                      className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] ${
                         isActive ? "bg-accent text-white" : "bg-bg-2 text-muted"
                       }`}
                     >

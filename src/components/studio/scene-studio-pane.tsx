@@ -1448,7 +1448,7 @@ export function SceneStudioPane({
                         aria-label="Inspect 0 EXIF / 0 C2PA forensic audit"
                         title="Forensic audit: 0 EXIF / 0 C2PA"
                         onClick={() => setAuditVariant(v)}
-                        className="absolute left-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full border border-line/70 bg-card/85 text-[#14532D] shadow-hard-xs backdrop-blur-xs transition-all hover:scale-105 hover:bg-card cursor-pointer"
+                        className="absolute left-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full border border-line/70 bg-card/85 text-[#14532D] shadow-hard-xs transition-all hover:scale-105 hover:bg-card cursor-pointer"
                       >
                         <ShieldCheck size={14} />
                       </button>

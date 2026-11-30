@@ -18,9 +18,14 @@ module.exports = {
         sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
         mono: ['"JetBrains Mono"', 'ui-monospace', 'monospace'],
       },
+      // App-only additions, not yet in design-handoff/tokens/tailwind.preset.js (pending design-owner sign-off):
+      //   spacing 4.5 (18px) and boxShadow hard-xs (1px hard shadow on chips, icon badges, small buttons).
+      // tests/unit/tailwind-classes.test.ts fails if a component uses a class this preset cannot generate.
+      spacing: { 4.5: '1.125rem' },
       borderWidth: { DEFAULT: '2px', chip: '1.5px' },
       borderRadius: { card: '14px', control: '10px', sm: '8px' },
       boxShadow: {
+        'hard-xs': '1px 1px 0 var(--shadow)',
         'hard-sm': '2px 2px 0 var(--shadow)',
         'hard-md': '3px 3px 0 var(--shadow)',
         'hard-lg': '5px 5px 0 var(--shadow)',

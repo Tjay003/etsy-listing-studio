@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Db, NotFoundError } from "./errors";
+import { ConflictError, type Db, NotFoundError } from "./errors";
 import { SceneSlotsSchema, type SceneSlotConfig } from "@/lib/scene-blueprint";
 
 export interface ShopProfile {
@@ -104,4 +104,20 @@ export async function updateShopProfile(
   if (error) throw new Error(error.message);
   if (!data) throw new NotFoundError("Shop profile");
   return data as ShopProfile;
+}
+
+/**
+ * Deletes a Shop Profile. The last one in a workspace can't be deleted (also
+ * enforced by the protect_last_shop_profile trigger): ingests need an active shop.
+ */
+export async function deleteShopProfile(db: Db, workspaceId: string, id: string): Promise<void> {
+  const shops = await listShopProfiles(db, workspaceId);
+  if (!shops.some((s) => s.id === id)) throw new NotFoundError("Shop profile");
+  if (shops.length <= 1) throw new ConflictError("A workspace needs at least one shop profile.");
+
+  const { error } = await db.from("shop_profiles").delete().eq("workspace_id", workspaceId).eq("id", id);
+  if (error) {
+    if (error.code === "23514") throw new ConflictError("A workspace needs at least one shop profile.");
+    throw new Error(error.message);
+  }
 }

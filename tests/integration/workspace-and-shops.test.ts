@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createOperator } from "../helpers/operators";
+import { adminClient, createOperator } from "../helpers/operators";
 import { ensureWorkspace, getActiveContext, setCopywritingMode } from "@/services/workspace-service";
+import { ConflictError } from "@/services/errors";
 import {
   createShopProfile,
+  deleteShopProfile,
   getShopProfile,
   listShopProfiles,
   updateShopProfile,
@@ -103,6 +105,46 @@ describe("shop profiles", () => {
 
     const all = await listShopProfiles(op.client, workspaceId);
     expect(all).toHaveLength(2);
+  });
+
+  it("refuses to delete the last Shop Profile, in the service and in the database", async () => {
+    const op = await createOperator();
+    const { workspaceId } = await ensureWorkspace(op.client);
+    const [first] = await listShopProfiles(op.client, workspaceId);
+    const second = await createShopProfile(op.client, workspaceId, { shop_name: "Second" });
+
+    await deleteShopProfile(op.client, workspaceId, second.id);
+    await expect(deleteShopProfile(op.client, workspaceId, first.id)).rejects.toBeInstanceOf(ConflictError);
+
+    // A direct delete that skips the service is stopped by the trigger.
+    const direct = await op.client.from("shop_profiles").delete().eq("id", first.id);
+    expect(direct.error).not.toBeNull();
+    expect(await listShopProfiles(op.client, workspaceId)).toHaveLength(1);
+  });
+
+  it("still lets a whole workspace be deleted with its shops", async () => {
+    const op = await createOperator();
+    const { workspaceId } = await ensureWorkspace(op.client);
+    const { error } = await adminClient().from("workspaces").delete().eq("id", workspaceId);
+    expect(error).toBeNull();
+    const { data } = await adminClient().from("shop_profiles").select("id").eq("workspace_id", workspaceId);
+    expect(data).toEqual([]);
+  });
+
+  it("ensure_workspace recreates a default Shop Profile for a workspace that has none", async () => {
+    const op = await createOperator();
+    const admin = adminClient();
+    const { data: ws, error } = await admin
+      .from("workspaces")
+      .insert({ name: "Shopless", owner_id: op.id })
+      .select("id")
+      .single();
+    expect(error).toBeNull();
+    await admin.from("workspace_members").insert({ workspace_id: ws!.id, user_id: op.id, role: "owner" });
+
+    const ctx = await getActiveContext(op.client);
+    expect(ctx.workspace.id).toBe(ws!.id);
+    expect(ctx.shopProfiles).toHaveLength(1);
   });
 
   it("rejects an invalid Sheets webhook URL and item number", async () => {

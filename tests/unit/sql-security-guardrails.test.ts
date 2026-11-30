@@ -41,6 +41,7 @@ describe("SQL migration security guardrails", () => {
     "complete_scene_prompt_job",
     "reserve_credits",
     "settle_reservation",
+    "protect_last_shop_profile",
   ])(
     "locks %s to members/service_role: definer, pinned search_path, revoked from public and anon",
     (fnName) => {

@@ -114,7 +114,7 @@ export function HarvestClientView({
     total: number;
   } | null>(null);
 
-  function handleFilesSelected(newFiles: FileList | null) {
+  function handleFilesSelected(newFiles: FileList | File[] | null) {
     if (!newFiles) return;
     const array = Array.from(newFiles).filter((f) =>
       f.type.startsWith("image/")
@@ -124,6 +124,31 @@ export function HarvestClientView({
     }
     setDroppedFiles((prev) => [...prev, ...array].slice(0, 48));
   }
+
+  // Ctrl+V anywhere on the page adds copied images to the photo dropzone.
+  // Text pastes (e.g. URLs into the batch box) are left alone.
+  useEffect(() => {
+    function onPaste(e: ClipboardEvent) {
+      const images = Array.from(e.clipboardData?.files ?? []).filter((f) =>
+        f.type.startsWith("image/")
+      );
+      if (images.length === 0) return;
+      e.preventDefault();
+      // Clipboard images are all named "image.png"; give each a unique name.
+      const stamp = Date.now();
+      const named = images.map((f, i) => {
+        const ext = f.type.split("/")[1] || "png";
+        return new File([f], `pasted-${stamp}-${i + 1}.${ext}`, { type: f.type });
+      });
+      handleFilesSelected(named);
+      setUploadError(null);
+      document
+        .getElementById("dropzone")
+        ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+  }, []);
 
   function handleDrop(e: React.DragEvent) {
     e.preventDefault();
@@ -511,7 +536,7 @@ export function HarvestClientView({
               Supplier sent photos instead?
             </h2>
             <span className="text-xs text-muted">
-              Drop raw photos here to create a new product. Ready in Catalog as
+              Drop or paste raw photos here to create a new product. Ready in Catalog as
               soon as upload finishes.
             </span>
           </div>
@@ -553,7 +578,8 @@ export function HarvestClientView({
             >
               <Upload size={32} className="text-ink" />
               <span className="font-display text-base font-bold text-ink">
-                Drag photos here or <span className="underline">browse</span>
+                Drag photos here, paste with Ctrl+V, or{" "}
+                <span className="underline">browse</span>
               </span>
               <span className="font-mono text-xs text-muted">
                 JPG · PNG · WEBP · up to 48 images

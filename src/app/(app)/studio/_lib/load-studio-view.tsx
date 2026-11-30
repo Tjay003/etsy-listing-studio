@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import type { AppSession } from "@/lib/app-session";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import { getCreditsPerUsd } from "@/lib/ai-usage-pricing";
+import { pickStudioInitialJob } from "@/lib/job-retry";
 import { getListingDrafts } from "@/services/copywriting-service";
 import { listSceneVariants } from "@/services/scene-generation-service";
 import { StudioView, type StudioRailProduct } from "../[productId]/studio-view";
@@ -35,7 +36,8 @@ export async function loadStudioProductView({
     { data: images },
     drafts,
     variants,
-    { data: activeJob },
+    { data: runningJob },
+    { data: latestCopyJob },
     { data: shopProducts },
     { data: railImages },
     { data: railDrafts },
@@ -61,6 +63,15 @@ export async function loadStudioProductView({
       .eq("workspace_id", workspace.id)
       .eq("product_id", productId)
       .in("status", ["queued", "processing"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+    db
+      .from("jobs")
+      .select("*")
+      .eq("workspace_id", workspace.id)
+      .eq("product_id", productId)
+      .in("kind", ["copywriting.create", "copywriting.tweak"])
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
@@ -92,6 +103,8 @@ export async function loadStudioProductView({
   if (prodErr || !product) {
     notFound();
   }
+
+  const activeJob = pickStudioInitialJob(runningJob, latestCopyJob, drafts);
 
   const railSourceProducts = shopProducts || [];
   const railProductIdSet = new Set(railSourceProducts.map((p) => p.id));

@@ -790,16 +790,27 @@ export async function executeDirectApiJob(
   } catch (err) {
     await releaseReservation(reservationId);
 
+    const status =
+      err instanceof DraftValidationError ? 422 : stage === "provider" ? 502 : 500;
+    // Operators see jobs.error in the job list: validation messages are written
+    // for them; provider and database text is logged here, never stored.
+    if (status !== 422) {
+      console.error(`[copywriting] Cloud copy job ${jobId} failed (${stage}):`, err);
+    }
+    const storedError =
+      status === 422
+        ? shortErrorMessage(err)
+        : status === 502
+          ? "The Cloud copy provider failed. Please try again."
+          : "The Cloud copy job failed. Please try again.";
+
     let failedJob: JobRecord;
     try {
-      failedJob = await failJob(db, jobId, shortErrorMessage(err));
+      failedJob = await failJob(db, jobId, storedError);
     } catch (failErr) {
       console.error(`[copywriting] could not mark job ${jobId} failed:`, failErr);
       throw err;
     }
-
-    const status =
-      err instanceof DraftValidationError ? 422 : stage === "provider" ? 502 : 500;
     throw new CloudCopyJobFailedError(failedJob, status, err);
   }
 

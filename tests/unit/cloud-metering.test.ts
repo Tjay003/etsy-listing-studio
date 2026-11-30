@@ -380,7 +380,7 @@ describe("usage-based cloud metering", () => {
 
     await expect(
       enqueueCopywritingJob(db, "ws-1", { productId: "prod-1" })
-    ).rejects.toThrow(/Cloud copywriting failed/);
+    ).rejects.toThrow("The Cloud copy provider failed. Please try again.");
 
     expect(wallet.topup_credits_balance).toBe(100);
     expect(ledger).toHaveLength(0);
@@ -405,10 +405,12 @@ describe("usage-based cloud metering", () => {
     expect(err).toBeInstanceOf(CloudCopyJobFailedError);
     expect(err.status).toBe(502);
     expect(err.job.status).toBe("failed");
-    expect(err.job.error).toMatch(/Cloud copywriting failed/);
+    expect(err.job.error).toBe("The Cloud copy provider failed. Please try again.");
     expect(jobs).toHaveLength(1);
     expect(jobs[0].status).toBe("failed");
-    expect(jobs[0].error).toMatch(/network down/);
+    // Raw provider text is logged, never stored where Operators see it.
+    expect(jobs[0].error).not.toMatch(/network down/);
+    expect(jobs[0].error).toBe("The Cloud copy provider failed. Please try again.");
     expect(ledger).toHaveLength(0);
   });
 

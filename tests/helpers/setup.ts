@@ -6,6 +6,12 @@ import { localSupabaseEnv } from "./supabase-env";
 (globalThis as { WebSocket?: unknown }).WebSocket ??= WebSocket;
 
 vi.mock("server-only", () => ({}));
+// Route handlers call revalidatePath/revalidateTag, which throw outside a Next server.
+vi.mock("next/cache", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("next/cache")>()),
+  revalidatePath: vi.fn(),
+  revalidateTag: vi.fn(),
+}));
 
 const env = localSupabaseEnv();
 process.env.SUPABASE_URL ??= env.url;

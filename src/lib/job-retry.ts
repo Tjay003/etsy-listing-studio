@@ -42,3 +42,22 @@ export function buildRetryRequest(workspaceId: string, job: RetryableJob): Retry
     },
   };
 }
+
+type InitialJob = Pick<JobRecord, "status" | "created_at">;
+
+/**
+ * The job Studio's copy pane opens with. A queued or processing job wins;
+ * otherwise the latest copy job comes back when it failed and no draft is newer,
+ * so its Retry banner survives a page reload.
+ */
+export function pickStudioInitialJob<T extends InitialJob>(
+  runningJob: T | null,
+  latestCopyJob: T | null,
+  drafts: ReadonlyArray<{ created_at: string }>
+): T | null {
+  if (runningJob) return runningJob;
+  if (!latestCopyJob || latestCopyJob.status !== "failed") return null;
+  const failedAt = new Date(latestCopyJob.created_at).getTime();
+  const replaced = drafts.some((d) => new Date(d.created_at).getTime() > failedAt);
+  return replaced ? null : latestCopyJob;
+}

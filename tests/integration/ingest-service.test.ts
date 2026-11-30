@@ -5,6 +5,7 @@ import { listShopProfiles } from "@/services/shop-profile-service";
 import {
   ingestAliExpressProduct,
   ingestManualProduct,
+  addManualProductImage,
   listSourceProducts,
   softDeleteProduct,
   setReferenceImage,
@@ -138,6 +139,75 @@ describe("IngestService (Seam B)", () => {
     // Verify raw file stored in storage service
     const downloaded = await memoryStorage.download(images![0].r2_key!);
     expect(downloaded.toString()).toBe("candle-front-raw-data");
+  });
+
+  it("adds raw photos one per call to an existing manual product and can move the reference", async () => {
+    const op = await createOperator();
+    const { workspaceId } = await ensureWorkspace(op.client);
+    const [shop] = await listShopProfiles(op.client, workspaceId);
+
+    const created = await ingestManualProduct(op.client, {
+      workspaceId,
+      shopProfileId: shop.id,
+      title: "Linen tote",
+      files: [{ filename: "front.jpg", buffer: Buffer.from("front"), contentType: "image/jpeg" }],
+    });
+    const productId = created.product.id;
+
+    const side = await addManualProductImage(op.client, {
+      workspaceId,
+      productId,
+      sortIndex: 1,
+      file: { filename: "side view.png", buffer: Buffer.from("side"), contentType: "image/png" },
+    });
+    // Without an explicit index the image is appended after the last one.
+    const back = await addManualProductImage(op.client, {
+      workspaceId,
+      productId,
+      setAsReference: true,
+      file: { filename: "back.jpg", buffer: Buffer.from("back"), contentType: "image/jpeg" },
+    });
+
+    expect(side.sort_index).toBe(1);
+    expect(back.sort_index).toBe(2);
+    expect((await memoryStorage.download(side.r2_key!)).toString()).toBe("side");
+
+    const { data: images } = await op.client
+      .from("product_images")
+      .select("id, sort_index, storage_kind")
+      .eq("product_id", productId)
+      .order("sort_index");
+    expect(images?.map((i) => i.sort_index)).toEqual([0, 1, 2]);
+    expect(images?.every((i) => i.storage_kind === "r2")).toBe(true);
+
+    const { data: product } = await op.client
+      .from("source_products")
+      .select("reference_image_id")
+      .eq("id", productId)
+      .single();
+    expect(product?.reference_image_id).toBe(back.id);
+  });
+
+  it("refuses to add a photo to a product in another workspace", async () => {
+    const owner = await createOperator();
+    const { workspaceId } = await ensureWorkspace(owner.client);
+    const [shop] = await listShopProfiles(owner.client, workspaceId);
+    const created = await ingestManualProduct(owner.client, {
+      workspaceId,
+      shopProfileId: shop.id,
+      files: [{ filename: "a.jpg", buffer: Buffer.from("a") }],
+    });
+
+    const intruder = await createOperator();
+    const { workspaceId: intruderWs } = await ensureWorkspace(intruder.client);
+
+    await expect(
+      addManualProductImage(intruder.client, {
+        workspaceId: intruderWs,
+        productId: created.product.id,
+        file: { filename: "x.jpg", buffer: Buffer.from("x") },
+      })
+    ).rejects.toThrow(/not found/i);
   });
 
   it("lists, searches, updates and soft-deletes source products", async () => {

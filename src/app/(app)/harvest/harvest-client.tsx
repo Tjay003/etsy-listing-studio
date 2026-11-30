@@ -26,6 +26,12 @@ import {
   toQueueItemViews,
   type QueueItemView,
 } from "@/lib/harvest-queue-bridge";
+import {
+  OVERSIZE_UPLOAD_MESSAGE,
+  findOversizedFile,
+  readJsonOrThrow,
+  uploadFilesOneByOne,
+} from "@/lib/single-file-upload";
 
 export function HarvestClientView({
   workspaceId,
@@ -103,6 +109,10 @@ export function HarvestClientView({
     productId?: string;
   } | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<{
+    done: number;
+    total: number;
+  } | null>(null);
 
   function handleFilesSelected(newFiles: FileList | null) {
     if (!newFiles) return;
@@ -127,35 +137,81 @@ export function HarvestClientView({
       return;
     }
 
+    const oversized = findOversizedFile(droppedFiles);
+    if (oversized) {
+      setUploadError(`${oversized.name}: ${OVERSIZE_UPLOAD_MESSAGE}`);
+      return;
+    }
+
     setIsUploading(true);
     setUploadError(null);
     setUploadSuccess(null);
+    setUploadProgress({ done: 0, total: droppedFiles.length });
 
     try {
+      // Vercel caps request bodies at 4.5 MB: create the product with the
+      // first photo, then add the rest one request each.
+      const [first, ...rest] = droppedFiles;
       const formData = new FormData();
       formData.append("shopProfileId", shopProfileId);
       formData.append("title", workingTitle || "Manual Supplier Product");
       formData.append("notes", notes);
-      formData.append("referenceIndex", String(referenceIndex));
-
-      droppedFiles.forEach((file) => {
-        formData.append("files", file);
-      });
+      formData.append("referenceIndex", "0");
+      formData.append("files", first);
 
       const res = await fetch(`/api/workspaces/${workspaceId}/products/upload`, {
         method: "POST",
         body: formData,
       });
+      const data = await readJsonOrThrow<{
+        itemNumber: string;
+        product?: { id: string };
+      }>(res, "Upload failed");
+      const productId = data.product?.id;
+      if (!productId) throw new Error("Upload failed: no product returned");
+      setUploadProgress({ done: 1, total: droppedFiles.length });
 
-      if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(errText || "Upload failed");
+      let done = 1;
+      const results = await uploadFilesOneByOne(
+        rest,
+        async (file, i) => {
+          const sortIndex = i + 1;
+          const imageForm = new FormData();
+          imageForm.append("file", file);
+          imageForm.append("sortIndex", String(sortIndex));
+          if (sortIndex === referenceIndex) {
+            imageForm.append("setAsReference", "true");
+          }
+          const imageRes = await fetch(
+            `/api/workspaces/${workspaceId}/products/${productId}/images`,
+            { method: "POST", body: imageForm }
+          );
+          return readJsonOrThrow(imageRes, "Photo upload failed");
+        },
+        {
+          concurrency: 2,
+          onSettled: () => {
+            done++;
+            setUploadProgress({ done, total: droppedFiles.length });
+          },
+        }
+      );
+
+      const failed = results
+        .map((r, i) => (r.ok ? null : `${rest[i].name}: ${r.error.message}`))
+        .filter((m): m is string => m !== null);
+      if (failed.length > 0) {
+        setUploadError(
+          `${failed.length} of ${droppedFiles.length} photos failed. ${failed.join(" ")}`
+        );
       }
 
-      const data = await res.json();
       setUploadSuccess({
-        message: `Product created as ${data.itemNumber}! Ready in Catalog.`,
-        productId: data.product?.id,
+        message:
+          failed.length > 0
+            ? `Product created as ${data.itemNumber} with ${droppedFiles.length - failed.length} photos.`
+            : `Product created as ${data.itemNumber}! Ready in Catalog.`,
+        productId,
       });
       setDroppedFiles([]);
       setWorkingTitle("");
@@ -170,6 +226,7 @@ export function HarvestClientView({
       );
     } finally {
       setIsUploading(false);
+      setUploadProgress(null);
     }
   }
 
@@ -596,7 +653,11 @@ export function HarvestClientView({
               {isUploading ? (
                 <>
                   <Loader2 size={18} className="animate-spin" />
-                  <span>Uploading...</span>
+                  <span aria-live="polite">
+                    {uploadProgress
+                      ? `Uploading ${uploadProgress.done} of ${uploadProgress.total} photos...`
+                      : "Uploading..."}
+                  </span>
                 </>
               ) : (
                 <>

@@ -1,4 +1,5 @@
-import sharp, { type Metadata } from 'sharp';
+import sharp, { type Metadata, type OutputInfo, type SharpOptions } from 'sharp';
+import { ValidationError } from './errors';
 export * from './image-metadata-types';
 import {
   type SupportedImageFormat,
@@ -10,6 +11,13 @@ import {
   type SanitizedImageResult,
   formatBytes,
 } from './image-metadata-types';
+
+/**
+ * Every sharp() call caps decoded size at 40 MP so a small decompression-bomb
+ * file cannot exhaust memory, and fails on decode errors (not warnings).
+ */
+export const MAX_INPUT_PIXELS = 40_000_000;
+const SHARP_LIMITS: SharpOptions = { limitInputPixels: MAX_INPUT_PIXELS, failOn: 'error' };
 
 const FORBIDDEN_SIGNATURES = [
   'c2pa',
@@ -33,7 +41,7 @@ const FORBIDDEN_SIGNATURES = [
 export async function inspectImageMetadata(buffer: Buffer): Promise<DetailedImageInspection> {
   let sharpMeta: Metadata | undefined;
   try {
-    sharpMeta = await sharp(buffer).metadata();
+    sharpMeta = await sharp(buffer, SHARP_LIMITS).metadata();
   } catch {
     // Sharp might fail on raw or corrupted buffers, but we still parse container segments manually
   }
@@ -279,7 +287,7 @@ export async function sanitizeImageBuffer(
   const quality = options.quality ?? 95;
 
   // Step 1: Decode to raw uncompressed sRGB pixel bytes (auto-orienting via .rotate())
-  let pipeline = sharp(inputBuffer).rotate().toColorspace('srgb');
+  let pipeline = sharp(inputBuffer, SHARP_LIMITS).rotate().toColorspace('srgb');
 
   if (options.width || options.height) {
     pipeline = pipeline.resize(options.width, options.height, {
@@ -288,10 +296,23 @@ export async function sanitizeImageBuffer(
     });
   }
 
-  const { data, info } = await pipeline.raw().toBuffer({ resolveWithObject: true });
+  let decoded: { data: Buffer; info: OutputInfo };
+  try {
+    decoded = await pipeline.raw().toBuffer({ resolveWithObject: true });
+  } catch (err) {
+    // Undecodable input or over the pixel limit is a client error, not a crash.
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new ValidationError(
+      /pixel limit/i.test(reason)
+        ? `Image is larger than ${MAX_INPUT_PIXELS / 1_000_000} megapixels`
+        : 'Image could not be decoded',
+    );
+  }
+  const { data, info } = decoded;
 
   // Step 2: Re-encode from raw uncompressed pixel bytes into fresh container
   const encoder = sharp(data, {
+    ...SHARP_LIMITS,
     raw: {
       width: info.width,
       height: info.height,
@@ -350,7 +371,7 @@ export async function sanitizeImageBuffer(
  * Throws an Error if any metadata or provenance signature is detected.
  */
 export async function assertZeroMetadataAndC2PA(buffer: Buffer): Promise<void> {
-  const meta = await sharp(buffer).metadata();
+  const meta = await sharp(buffer, SHARP_LIMITS).metadata();
 
   if (meta.exif || meta.xmp || meta.iptc || meta.icc || meta.comments?.length) {
     throw new Error('Sanitized Asset leaked EXIF, XMP, IPTC, ICC, or comment metadata');

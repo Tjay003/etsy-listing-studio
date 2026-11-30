@@ -1,108 +1,206 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { deflateSync } from 'node:zlib';
 import { POST } from '../../src/app/api/scrubber/route';
+import { getApiAuthContext } from '../../src/lib/api-auth';
+import { UnauthorizedError } from '../../src/services/errors';
 import {
   createSyntheticTaintedJpeg,
   createSyntheticTaintedPng,
 } from '../helpers/synthetic-images';
-import JSZip from 'jszip';
+import {
+  SCRUB_AUDIT_HEADER,
+  decodeScrubAuditHeader,
+} from '../../src/services/image-metadata-types';
 import sharp from 'sharp';
 
+vi.mock('../../src/lib/api-auth', () => ({ getApiAuthContext: vi.fn() }));
+const mockedAuth = vi.mocked(getApiAuthContext);
+
+function signInAs(workspaceId: string) {
+  mockedAuth.mockResolvedValue({
+    workspaceId,
+    activeShopId: 'shop-1',
+    user: { id: 'user-1', email: 'op@example.com' },
+    authMethod: 'session',
+    client: {} as never,
+  });
+}
+
+function crc32(buf: Buffer): number {
+  let c = ~0;
+  for (const byte of buf) {
+    c ^= byte;
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1));
+  }
+  return ~c >>> 0;
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const len = Buffer.alloc(4);
+  len.writeUInt32BE(data.length);
+  const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(body));
+  return Buffer.concat([len, body, crc]);
+}
+
+/** A tiny PNG whose header claims width x height pixels (decompression bomb). */
+function pngWithHeader(width: number, height: number): Buffer {
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8; // bit depth
+  ihdr[9] = 2; // RGB
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    pngChunk('IHDR', ihdr),
+    pngChunk('IDAT', deflateSync(Buffer.alloc(1024))),
+    pngChunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+beforeEach(() => {
+  mockedAuth.mockReset();
+  signInAs(`ws-${Math.random().toString(36).slice(2)}`);
+});
+
+function scrubRequest(
+  files: Array<{ data: Buffer; type: string; name: string }>,
+  outputFormat = 'keep',
+) {
+  const formData = new FormData();
+  for (const f of files) {
+    formData.append('file', new Blob([f.data], { type: f.type }), f.name);
+  }
+  formData.append('output_format', outputFormat);
+  return new Request('http://localhost:3000/api/scrubber', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
 describe('Scrubber API Route POST /api/scrubber', () => {
-  it('scrubs a single tainted JPEG uploaded via FormData and returns audit details', async () => {
+  it('returns the cleaned JPEG as a binary body with a parseable X-Scrub-Audit header', async () => {
     const taintedJpeg = await createSyntheticTaintedJpeg(40, 40);
 
-    const formData = new FormData();
-    const blob = new Blob([taintedJpeg], { type: 'image/jpeg' });
-    formData.append('files', blob, 'hero-shot.jpg');
-    formData.append('output_format', 'keep');
-
-    const req = new Request('http://localhost:3000/api/scrubber', {
-      method: 'POST',
-      body: formData,
-    });
-
-    const res = await POST(req);
+    const res = await POST(
+      scrubRequest([{ data: taintedJpeg, type: 'image/jpeg', name: 'hero-shot.jpg' }]),
+    );
     expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('image/jpeg');
 
-    const data = await res.json();
-    expect(data.success).toBe(true);
-    expect(data.files).toHaveLength(1);
-    expect(data.files[0].original_name).toBe('hero-shot.jpg');
-    expect(data.files[0].clean_name).toMatch(/clean_hero-shot\.jpg|hero-shot_clean\.jpg/);
-    expect(data.files[0].audit.clean_verified).toBe(true);
-    expect(data.files[0].audit.after_metadata_bytes).toBe(0);
-    expect(data.files[0].audit.before_metadata_bytes).toBeGreaterThan(0);
-    expect(data.files[0].data_base64).toBeDefined();
+    const header = res.headers.get(SCRUB_AUDIT_HEADER);
+    expect(header).toBeTruthy();
+    expect(header!.length).toBeLessThanOrEqual(4096);
+    expect(/^[\x20-\x7e]*$/.test(header!)).toBe(true);
 
-    // Verify the returned image data is a valid clean JPEG
-    const cleanBuffer = Buffer.from(data.files[0].data_base64, 'base64');
+    const audit = decodeScrubAuditHeader(header!);
+    expect(audit.clean_verified).toBe(true);
+    expect(audit.after_metadata_bytes).toBe(0);
+    expect(audit.before_metadata_bytes).toBeGreaterThan(0);
+    expect(audit.output_format).toBe('jpeg');
+    expect(audit.detected_chunks.length).toBeGreaterThan(0);
+
+    const cleanBuffer = Buffer.from(await res.arrayBuffer());
     const meta = await sharp(cleanBuffer).metadata();
     expect(meta.format).toBe('jpeg');
     expect(meta.width).toBe(40);
     expect(meta.height).toBe(40);
     expect(meta.exif).toBeUndefined();
+    expect(audit.after_size_bytes).toBe(cleanBuffer.length);
   });
 
-  it('scrubs multiple batch files (JPEG + PNG) and aggregates removed metadata stats', async () => {
-    const taintedJpeg = await createSyntheticTaintedJpeg(32, 32);
+  it('keeps PNG output for a PNG input', async () => {
     const taintedPng = await createSyntheticTaintedPng(32, 32);
 
-    const formData = new FormData();
-    formData.append('files', new Blob([taintedJpeg], { type: 'image/jpeg' }), 'flatlay.jpg');
-    formData.append('files', new Blob([taintedPng], { type: 'image/png' }), 'banner.png');
-    formData.append('output_format', 'keep');
-
-    const req = new Request('http://localhost:3000/api/scrubber', {
-      method: 'POST',
-      body: formData,
-    });
-
-    const res = await POST(req);
+    const res = await POST(
+      scrubRequest([{ data: taintedPng, type: 'image/png', name: 'banner.png' }]),
+    );
     expect(res.status).toBe(200);
-
-    const data = await res.json();
-    expect(data.success).toBe(true);
-    expect(data.files_scrubbed_count).toBe(2);
-    expect(data.total_metadata_removed_bytes).toBeGreaterThan(0);
-    expect(data.files).toHaveLength(2);
-    expect(data.files[0].audit.output_format).toBe('jpeg');
-    expect(data.files[1].audit.output_format).toBe('png');
+    expect(res.headers.get('content-type')).toBe('image/png');
+    expect(decodeScrubAuditHeader(res.headers.get(SCRUB_AUDIT_HEADER)!).output_format).toBe('png');
   });
 
-  it('supports returning a clean ZIP archive directly when download=zip is requested', async () => {
-    const taintedJpeg = await createSyntheticTaintedJpeg(32, 32);
-    const taintedPng = await createSyntheticTaintedPng(32, 32);
+  it('rejects more than one file per request with 400', async () => {
+    const taintedJpeg = await createSyntheticTaintedJpeg(16, 16);
+    const res = await POST(
+      scrubRequest([
+        { data: taintedJpeg, type: 'image/jpeg', name: 'a.jpg' },
+        { data: taintedJpeg, type: 'image/jpeg', name: 'b.jpg' },
+      ]),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/one file/i);
+  });
 
-    const formData = new FormData();
-    formData.append('files', new Blob([taintedJpeg], { type: 'image/jpeg' }), 'photo1.jpg');
-    formData.append('files', new Blob([taintedPng], { type: 'image/png' }), 'photo2.png');
+  it('rejects requests without a session with 401', async () => {
+    mockedAuth.mockRejectedValue(new UnauthorizedError());
+    const taintedJpeg = await createSyntheticTaintedJpeg(16, 16);
 
-    const req = new Request('http://localhost:3000/api/scrubber?download=zip', {
-      method: 'POST',
-      body: formData,
-    });
+    const res = await POST(
+      scrubRequest([{ data: taintedJpeg, type: 'image/jpeg', name: 'a.jpg' }]),
+    );
+    expect(res.status).toBe(401);
+  });
 
-    const res = await POST(req);
-    expect(res.status).toBe(200);
-    expect(res.headers.get('content-type')).toBe('application/zip');
-    expect(res.headers.get('content-disposition')).toContain('attachment; filename="sanitized_assets.zip"');
+  it('rejects a 50,000 x 50,000 PNG header with 422 and keeps serving', async () => {
+    const bomb = pngWithHeader(50_000, 50_000);
+    expect(bomb.length).toBeLessThan(10_000);
 
-    const zipBuffer = Buffer.from(await res.arrayBuffer());
-    const zip = await JSZip.loadAsync(zipBuffer);
-    const fileNames = Object.keys(zip.files);
-    expect(fileNames.length).toBe(2);
-    expect(fileNames.some((f) => f.includes('photo1'))).toBe(true);
-    expect(fileNames.some((f) => f.includes('photo2'))).toBe(true);
+    const res = await POST(scrubRequest([{ data: bomb, type: 'image/png', name: 'bomb.png' }]));
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/megapixels/);
+
+    const taintedJpeg = await createSyntheticTaintedJpeg(16, 16);
+    const after = await POST(
+      scrubRequest([{ data: taintedJpeg, type: 'image/jpeg', name: 'ok.jpg' }]),
+    );
+    expect(after.status).toBe(200);
+  });
+
+  it('rejects files over 4 MB with 422', async () => {
+    const big = Buffer.alloc(4 * 1024 * 1024 + 1);
+    const res = await POST(scrubRequest([{ data: big, type: 'image/jpeg', name: 'big.jpg' }]));
+    expect(res.status).toBe(422);
+    expect((await res.json()).error).toMatch(/4 MB/);
+  });
+
+  it('rejects non-image MIME types with 422', async () => {
+    const res = await POST(
+      scrubRequest([{ data: Buffer.from('hello'), type: 'text/plain', name: 'notes.txt' }]),
+    );
+    expect(res.status).toBe(422);
+  });
+
+  it('allows 60 files per minute per workspace, then answers 429', async () => {
+    signInAs('ws-rate-limit');
+    // Rejected-but-counted requests keep this fast: the limit is per file sent.
+    for (let i = 0; i < 60; i++) {
+      const res = await POST(
+        scrubRequest([{ data: Buffer.from('x'), type: 'text/plain', name: `n${i}.txt` }]),
+      );
+      expect(res.status).toBe(422);
+    }
+    const limited = await POST(
+      scrubRequest([{ data: Buffer.from('x'), type: 'text/plain', name: 'n61.txt' }]),
+    );
+    expect(limited.status).toBe(429);
+
+    // Another workspace is unaffected.
+    signInAs('ws-other');
+    const other = await POST(
+      scrubRequest([{ data: Buffer.from('x'), type: 'text/plain', name: 'o.txt' }]),
+    );
+    expect(other.status).toBe(422);
   });
 
   it('rejects empty payloads with 400 Bad Request', async () => {
-    const formData = new FormData();
-    const req = new Request('http://localhost:3000/api/scrubber', {
-      method: 'POST',
-      body: formData,
-    });
-
-    const res = await POST(req);
+    const res = await POST(
+      new Request('http://localhost:3000/api/scrubber', {
+        method: 'POST',
+        body: new FormData(),
+      }),
+    );
     expect(res.status).toBe(400);
   });
 });

@@ -3,7 +3,6 @@ import { createOperator } from "../helpers/operators";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { ensureWorkspace } from "@/services/workspace-service";
 import { createShopProfile } from "@/services/shop-profile-service";
-import { ForbiddenError } from "@/services/errors";
 
 async function bearerRequest(op: Awaited<ReturnType<typeof createOperator>>, shopId?: string) {
   const { data } = await op.client.auth.getSession();
@@ -39,15 +38,37 @@ describe("getApiAuthContext with a Bearer token (extension)", () => {
     expect(ctx.activeShopId).toBe(first!.id);
   });
 
-  it("rejects a shop id from another workspace", async () => {
+  it("falls back to the first shop for a stale (deleted or unknown) shop id", async () => {
+    const op = await createOperator();
+    const { workspaceId } = await ensureWorkspace(op.client);
+    const first = await firstShopId(op);
+
+    const ctx = await getApiAuthContext(
+      await bearerRequest(op, "00000000-0000-4000-8000-000000000000"),
+      workspaceId
+    );
+    expect(ctx.activeShopId).toBe(first);
+  });
+
+  it("never selects a shop from another workspace, falling back to the caller's first shop", async () => {
     const alice = await createOperator();
     const bob = await createOperator();
     const { workspaceId } = await ensureWorkspace(alice.client);
     const b = await ensureWorkspace(bob.client);
     const bobShop = await createShopProfile(bob.client, b.workspaceId, { shop_name: "Bob's" });
 
-    await expect(
-      getApiAuthContext(await bearerRequest(alice, bobShop.id), workspaceId)
-    ).rejects.toBeInstanceOf(ForbiddenError);
+    const ctx = await getApiAuthContext(await bearerRequest(alice, bobShop.id), workspaceId);
+    expect(ctx.activeShopId).not.toBe(bobShop.id);
+    expect(ctx.activeShopId).toBe(await firstShopId(alice));
   });
 });
+
+async function firstShopId(op: Awaited<ReturnType<typeof createOperator>>) {
+  const { data } = await op.client
+    .from("shop_profiles")
+    .select("id")
+    .order("created_at", { ascending: true })
+    .limit(1)
+    .single();
+  return data!.id as string;
+}

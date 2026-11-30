@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { addManualProductImage } from "@/services/ingest-service";
 import { toHttpError } from "@/lib/http-errors";
+import { readUploadedImage } from "@/lib/uploaded-image";
 
 /**
  * Adds one raw photo to an existing Source Product. Harvest sends each photo
@@ -23,6 +24,9 @@ export async function POST(
       );
     }
 
+    // Size cap and type from the file's bytes, never the client's `file.type`.
+    const photo = await readUploadedImage(file);
+
     const sortIndexRaw = formData.get("sortIndex");
     let sortIndex: number | undefined;
     if (typeof sortIndexRaw === "string" && sortIndexRaw !== "") {
@@ -40,11 +44,7 @@ export async function POST(
       productId: params.productId,
       sortIndex,
       setAsReference: formData.get("setAsReference") === "true",
-      file: {
-        filename: file.name || "upload.jpg",
-        buffer: Buffer.from(await file.arrayBuffer()),
-        contentType: file.type || "image/jpeg",
-      },
+      file: { filename: file.name || "upload.jpg", ...photo },
     });
 
     return NextResponse.json({ ok: true, image });

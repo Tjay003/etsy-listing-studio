@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import path from "node:path";
-import { getApiAuthContext } from "@/lib/api-auth";
+import { getVerifiedSessionClient } from "@/lib/api-auth";
 import { toHttpError } from "@/lib/http-errors";
 import {
   getStorageService,
@@ -18,11 +18,15 @@ const EXTENSION_TYPES: Record<string, string> = {
 
 const notFound = () => NextResponse.json({ error: "Not found" }, { status: 404 });
 
+/** Types the browser may render inline; everything else is served as a download. */
+const INLINE_TYPES = new Set(Object.values(EXTENSION_TYPES).concat("image/heic"));
+
 /**
  * Serves stored objects to members of the owning Workspace only. The R2 bucket
- * is private, so this route is the sole gate. Keys outside the caller's
- * `workspaces/<workspaceId>/` prefix return 404 (not 403) so key existence is
- * never revealed.
+ * is private, so this route is the sole gate. The workspace comes from the key
+ * (`workspaces/<workspaceId>/...`), so a member of several workspaces can read
+ * each one's files. Keys outside a workspace the caller belongs to return 404
+ * (not 403) so key existence is never revealed.
  */
 export async function GET(
   request: Request,
@@ -45,15 +49,22 @@ export async function GET(
     return NextResponse.json({ error: "Invalid storage key" }, { status: 400 });
   }
 
-  let workspaceId: string;
+  let client: Awaited<ReturnType<typeof getVerifiedSessionClient>>;
   try {
-    ({ workspaceId } = await getApiAuthContext(request));
+    client = await getVerifiedSessionClient(request);
   } catch (err) {
     return toHttpError(err);
   }
 
   const key = segments.join("/");
-  if (!workspaceId || !key.startsWith(`workspaces/${workspaceId}/`)) {
+  const [root, workspaceId] = segments;
+  if (root !== "workspaces" || !workspaceId || segments.length < 3) {
+    return notFound();
+  }
+  const { data: isMember, error: memberError } = await client.rpc("is_workspace_member", {
+    ws: workspaceId,
+  });
+  if (memberError || isMember !== true) {
     return notFound();
   }
 
@@ -73,17 +84,27 @@ export async function GET(
       body = await activeStorage.download(key);
     }
 
-    const resolvedType =
+    const storedType = (
       contentType ??
       EXTENSION_TYPES[path.extname(key).toLowerCase()] ??
-      "application/octet-stream";
+      ""
+    )
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    const inline = INLINE_TYPES.has(storedType);
     return new NextResponse(new Uint8Array(body), {
       status: 200,
       headers: {
-        "Content-Type": resolvedType,
+        // Only known image types render inline; anything else (e.g. HTML or
+        // SVG stored before uploads were sniffed) downloads instead of running
+        // on this origin.
+        "Content-Type": inline ? storedType : "application/octet-stream",
+        ...(inline ? {} : { "Content-Disposition": "attachment" }),
+        "X-Content-Type-Options": "nosniff",
         "Content-Length": String(body.length),
         "Cache-Control": "private, max-age=86400",
-        Vary: "Cookie",
+        Vary: "Cookie, Authorization",
       },
     });
   } catch (err: unknown) {

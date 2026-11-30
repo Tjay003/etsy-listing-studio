@@ -19,6 +19,39 @@ export interface ApiAuthContext {
   authMethod: "session" | "worker_token";
 }
 
+/**
+ * Cheap session check for hot read paths (e.g. stored images): verifies the
+ * JWT with getClaims() like the middleware, without loading the active
+ * workspace or shops. Returns a client acting as the user, so RLS and
+ * `auth.uid()`-based RPCs (is_workspace_member) apply. Worker tokens are refused.
+ */
+export async function getVerifiedSessionClient(request: Request): Promise<SupabaseClient> {
+  const authHeader = request.headers.get("authorization");
+  if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
+    const token = authHeader.slice(7).trim();
+    if (token.startsWith(WORKER_TOKEN_PREFIX)) {
+      throw new ForbiddenError("Unauthorized: worker token not permitted for this endpoint");
+    }
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
+    const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
+    if (!supabaseUrl || !anonKey) throw new Error("Supabase configuration missing");
+    const client = createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: `Bearer ${token}` } },
+      auth: { persistSession: false },
+    });
+    const { data, error } = await client.auth.getClaims(token);
+    if (error || !data?.claims?.sub) {
+      throw new UnauthorizedError("Invalid or expired authentication token");
+    }
+    return client;
+  }
+
+  const db = createSupabaseServerClient();
+  const { data, error } = await db.auth.getClaims();
+  if (error || !data?.claims?.sub) throw new UnauthorizedError("Authentication required");
+  return db;
+}
+
 export async function getApiAuthContext(
   request: Request,
   expectedWorkspaceId?: string,
@@ -83,15 +116,13 @@ export async function getApiAuthContext(
     }
 
     // Bearer callers (the extension) have no shop cookie; they name their
-    // selected Shop Profile in a header instead.
+    // selected Shop Profile in a header instead. An id that is not one of this
+    // workspace's shops (stale after a delete, or foreign) falls back to the
+    // first shop, the same way an unknown shop cookie does.
     const requestedShopId = request.headers.get(SHOP_PROFILE_HEADER)?.trim();
-    let activeShop: (typeof ctx.shopProfiles)[number] | undefined = ctx.shopProfiles[0];
-    if (requestedShopId) {
-      activeShop = ctx.shopProfiles.find((s) => s.id === requestedShopId);
-      if (!activeShop) {
-        throw new ForbiddenError("Shop profile not found in this workspace");
-      }
-    }
+    const activeShop =
+      (requestedShopId && ctx.shopProfiles.find((s) => s.id === requestedShopId)) ||
+      ctx.shopProfiles[0];
 
     return {
       client,

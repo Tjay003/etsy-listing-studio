@@ -10,9 +10,9 @@ import { toHttpError } from '@/lib/http-errors';
 import { getApiAuthContext } from '@/lib/api-auth';
 import { createRateLimiter } from '@/lib/rate-limit';
 import { ValidationError } from '@/services/errors';
+import { MAX_UPLOAD_BYTES, OVERSIZE_UPLOAD_MESSAGE } from '@/lib/single-file-upload';
 
 const OUTPUT_FORMATS: OutputFormatChoice[] = ['keep', 'jpeg', 'png', 'webp'];
-const MAX_FILE_BYTES = 4 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -63,8 +63,8 @@ export async function POST(request: Request) {
     }
 
     const [file] = files;
-    if (file.size > MAX_FILE_BYTES) {
-      throw new ValidationError('This file is over 4 MB. Resize it or use a smaller export.');
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new ValidationError(OVERSIZE_UPLOAD_MESSAGE);
     }
     if (!ALLOWED_MIME_TYPES.has(file.type)) {
       throw new ValidationError('Unsupported file type. Use JPEG, PNG, WebP, AVIF, GIF or HEIC.');

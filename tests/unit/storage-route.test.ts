@@ -1,12 +1,12 @@
 import { describe, it, expect, afterAll, beforeEach, vi } from "vitest";
 
 vi.mock("@/lib/api-auth", () => ({
-  getApiAuthContext: vi.fn(),
+  getVerifiedSessionClient: vi.fn(),
 }));
 
 import { rmSync } from "node:fs";
 import path from "node:path";
-import { getApiAuthContext } from "@/lib/api-auth";
+import { getVerifiedSessionClient } from "@/lib/api-auth";
 import { UnauthorizedError } from "@/services/errors";
 import { GET } from "@/app/api/storage/[...key]/route";
 import {
@@ -16,7 +16,15 @@ import {
 
 const WORKSPACE_ID = `vitest-ws-${Date.now()}`;
 const OTHER_WORKSPACE_ID = `vitest-other-${Date.now()}`;
+const SECOND_WORKSPACE_ID = `vitest-second-${Date.now()}`;
 const PREFIX = `workspaces/${WORKSPACE_ID}/products/p1/raw`;
+
+/** Workspaces the signed-in caller belongs to (is_workspace_member). */
+let memberOf: Set<string>;
+const rpc = vi.fn(async (fn: string, args: { ws: string }) => ({
+  data: fn === "is_workspace_member" && memberOf.has(args.ws),
+  error: null,
+}));
 
 function call(segments: string[]) {
   return GET(new Request("http://localhost/api/storage/x"), {
@@ -30,18 +38,18 @@ function own(...rest: string[]) {
 
 describe("GET /api/storage/[...key]", () => {
   beforeEach(() => {
-    vi.mocked(getApiAuthContext).mockReset();
-    vi.mocked(getApiAuthContext).mockResolvedValue({
-      client: {} as never,
-      user: { id: "user-1", email: "owner@example.com" },
-      workspaceId: WORKSPACE_ID,
-      activeShopId: "shop-1",
-      authMethod: "session",
-    });
+    memberOf = new Set([WORKSPACE_ID]);
+    rpc.mockClear();
+    vi.mocked(getVerifiedSessionClient).mockReset();
+    vi.mocked(getVerifiedSessionClient).mockResolvedValue({ rpc } as never);
   });
 
   afterAll(() => {
     rmSync(path.resolve(LOCAL_STORAGE_ROOT, "workspaces", WORKSPACE_ID), {
+      recursive: true,
+      force: true,
+    });
+    rmSync(path.resolve(LOCAL_STORAGE_ROOT, "workspaces", SECOND_WORKSPACE_ID), {
       recursive: true,
       force: true,
     });
@@ -61,12 +69,14 @@ describe("GET /api/storage/[...key]", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Content-Type")).toBe("image/png");
     expect(res.headers.get("Cache-Control")).toBe("private, max-age=86400");
-    expect(res.headers.get("Vary")).toBe("Cookie");
+    expect(res.headers.get("Vary")).toBe("Cookie, Authorization");
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(res.headers.get("Content-Disposition")).toBeNull();
     expect(Buffer.from(await res.arrayBuffer())).toEqual(Buffer.from([1, 2, 3]));
   });
 
   it("rejects a signed-out request with 401", async () => {
-    vi.mocked(getApiAuthContext).mockRejectedValue(new UnauthorizedError());
+    vi.mocked(getVerifiedSessionClient).mockRejectedValue(new UnauthorizedError());
     await new LocalDiskStorageService().upload({
       key: `${PREFIX}/secret.png`,
       body: Buffer.from([7]),
@@ -82,6 +92,31 @@ describe("GET /api/storage/[...key]", () => {
       contentType: "image/png",
     });
     expect((await call(foreignKey.split("/"))).status).toBe(404);
+  });
+
+  it("serves files from every workspace the caller is a member of", async () => {
+    memberOf.add(SECOND_WORKSPACE_ID);
+    const key = `workspaces/${SECOND_WORKSPACE_ID}/products/p3/raw/photo.png`;
+    await new LocalDiskStorageService().upload({
+      key,
+      body: Buffer.from([8]),
+      contentType: "image/png",
+    });
+    expect((await call(key.split("/"))).status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith("is_workspace_member", { ws: SECOND_WORKSPACE_ID });
+  });
+
+  it("downloads non-image stored types instead of rendering them", async () => {
+    await new LocalDiskStorageService().upload({
+      key: `${PREFIX}/page.html`,
+      body: Buffer.from("<script>alert(1)</script>"),
+      contentType: "text/html",
+    });
+    const res = await call(own("page.html"));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Content-Type")).toBe("application/octet-stream");
+    expect(res.headers.get("Content-Disposition")).toBe("attachment");
+    expect(res.headers.get("X-Content-Type-Options")).toBe("nosniff");
   });
 
   it("returns 404 for keys outside any workspace prefix", async () => {

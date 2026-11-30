@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { ingestManualProduct } from "@/services/ingest-service";
 import { toHttpError } from "@/lib/http-errors";
+import { readUploadedImage } from "@/lib/uploaded-image";
 
 export async function POST(
   request: Request,
@@ -39,12 +40,8 @@ export async function POST(
     for (const entry of fileEntries) {
       if (entry && typeof entry === "object" && "arrayBuffer" in entry) {
         const file = entry as File;
-        const arrayBuffer = await file.arrayBuffer();
-        files.push({
-          filename: file.name || "upload.jpg",
-          buffer: Buffer.from(arrayBuffer),
-          contentType: file.type || "image/jpeg",
-        });
+        // Size cap and type from the file's bytes, never the client's `file.type`.
+        files.push({ filename: file.name || "upload.jpg", ...(await readUploadedImage(file)) });
       }
     }
 

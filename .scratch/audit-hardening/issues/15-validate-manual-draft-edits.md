@@ -33,3 +33,7 @@
 - An approved draft whose fields actually change goes to `needs_review`; the response has `reapprovalRequired` and the copy pane shows "Edited — approve again" (toast + status text, no styling changes).
 - The whole merged draft is validated, so an old draft that already broke a rule can't be saved until that rule is fixed too.
 - Test: `tests/unit/draft-patch-route.test.ts`.
+
+## Review fixes (tickets 07–20)
+
+- Draft POST (manual create) now runs the same validate-before-write as PATCH through `src/services/draft-edit-validation.ts`: Etsy limits, then shop banned phrases. Blocking issues return 422 with `issues`, and warnings are stored in `validation_issues`.

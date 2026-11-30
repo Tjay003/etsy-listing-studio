@@ -42,3 +42,10 @@ On production, 2–3 real photos fail with HTTP 413 and the client shows a JSON 
 - Scene drop-back: one `scenes/batch-upload` call per file, 2 in parallel, grid merges as each lands. Remaining `res.json()` error paths in `scene-studio-pane.tsx` also switched to the non-JSON-safe helpers.
 - Cleaner: route takes exactly one file and returns the binary image with `X-Scrub-Audit` (ASCII-escaped compact JSON, trimmed to 4 KB). Server-side `?download=zip` removed; the page zips blobs with JSZip in the browser.
 - Deviation: `products/upload` still accepts several files (back-compat); the client sends one. Vercel acceptance run not done here (needs a deploy).
+
+## Review fixes (tickets 07–20)
+
+- `products/[productId]/images` and `products/upload` now cap each photo at 4 MB server-side and take the type from the file's bytes (`src/lib/uploaded-image.ts`: JPEG, PNG, WebP, AVIF, GIF, HEIC). The sniffed type is stored, never `file.type`. Anything else gets a 422.
+- `/api/storage/[...key]` sends `X-Content-Type-Options: nosniff`. Stored types that are not images are served as `application/octet-stream` with `Content-Disposition: attachment`.
+- Storage auth is now a cheap `getClaims()` check (`getVerifiedSessionClient`) plus `is_workspace_member` for the workspace named in the key, so a member of several workspaces can read files from all of them.
+- The scrubber route imports `MAX_UPLOAD_BYTES` and `OVERSIZE_UPLOAD_MESSAGE` from `single-file-upload.ts`.

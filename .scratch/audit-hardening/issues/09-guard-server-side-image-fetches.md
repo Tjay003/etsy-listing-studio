@@ -36,3 +36,8 @@ Related: `r2_key` on `product_images` is also member-writable, so a member can p
 - `ImageFetchSource.workspaceId` is a required (nullable) field, so every caller has to pass it: `r2` keys must start with `workspaces/<workspaceId>/`, and a missing id refuses all `r2` reads. Callers pass the job, row or route workspace: `copywriting-service`, `evidence-sheet` (`options.workspaceId`), `scene-generation-service`, `scene-prompt-service` (new `workspaceId` option on `buildPromptPackZip`, field on `BatchFlowAgentZipEntry`; `buildCleanScenesZip` uses its param), and `listing-pack-export-service` (new `workspaceId` on `CreateListingPackOptions`). The 4 export routes pass `authCtx.workspaceId`.
 - `ingestAliExpressProduct` rejects the whole ingest (422) if any main, variation or description URL fails the allowlist, before touching the DB. Extra test: `tests/unit/ingest-image-allowlist.test.ts`.
 - Side effect: listing-pack exports no longer fetch a scene's `public_url` when it is a `/api/storage/...` or `R2_PUBLIC_BASE_URL` link. Those variants always have an `r2_key`, which is fetched first, so this is not a regression in practice.
+
+## Review fixes (tickets 07–20)
+
+- Ingest no longer rejects a whole product over one bad image. `http:` and `//` supplier URLs are upgraded to https (`normalizeSupplierImageUrl`). Main, variation and description images still outside the allowlist are dropped one by one. The ingest is refused only when main images were sent and none of them survive.
+- The extension's `cleanDescImageUrl` also upgrades `http:` to `https:`.

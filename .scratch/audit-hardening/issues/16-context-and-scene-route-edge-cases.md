@@ -34,3 +34,9 @@ Small correctness gaps found in the audit:
 - Bearer requests: `X-Shop-Profile-Id` picks the active shop; a shop that isn't in the workspace gets 403. The extension sends it on ingest and job calls (`studioHeaders`). Test: `tests/integration/api-auth-shop-header.test.ts`.
 - Migration `20261130000005_protect_last_shop.sql`: the `protect_last_shop_profile` trigger blocks deleting a workspace's last shop (workspace deletes still cascade) and `ensure_workspace` recreates a default shop when there is none. New `deleteShopProfile` service returns ConflictError for the last shop (no UI calls it yet). Tests are in `workspace-and-shops.test.ts` and the SQL guardrails.
 - Scenes: count that isn't an integer -> 1; unknown provider -> ValidationError (422) before any reservation; each variant is saved on its own (a failed upload/insert skips it and cleans up its object), the reservation is settled for the number saved, and nothing is charged if none were saved. `generateScenesForProduct` now returns `{ variants, creditsDeducted }` with `creditsDeducted` from the settle RPC (0 if settlement failed). Tests are in `scene-generation-service.test.ts`.
+
+## Review fixes (tickets 07–20)
+
+- A stale `X-Shop-Profile-Id` (deleted, unknown or from another workspace) now falls back to the workspace's first shop instead of returning 403. A shop outside the caller's workspace is still never selected.
+- The scene provider check uses `Object.hasOwn(PROVIDER_UNIT_COSTS, provider)`, so names inherited from the prototype such as `toString` are refused.
+- Removed the unused `deleteShopProfile` and its test. The `protect_last_shop_profile` trigger, and its test, stay.

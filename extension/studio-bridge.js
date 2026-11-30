@@ -4,6 +4,9 @@
 // Injected into the Etsy Listing Studio web app tab.
 // Synchronizes active session, workspace, and shop profile to the extension.
 
+// Keep in sync with manifest.json "version".
+const BRIDGE_VERSION = "2.1.0";
+
 (async function initStudioBridge() {
   console.log("[Studio-Bridge] Injected on Studio web app origin:", window.location.origin);
 
@@ -81,7 +84,7 @@
 
   // Mark document with extension connection status
   document.documentElement.setAttribute("data-etsy-extension-connected", "true");
-  window.postMessage({ type: "ETSY_EXTENSION_PONG", version: "2.0.0" }, "*");
+  window.postMessage({ type: "ETSY_EXTENSION_PONG", version: BRIDGE_VERSION }, "*");
 
   // Initial sync on page load
   await syncSession();
@@ -94,7 +97,7 @@
       syncSession();
     }
     if (event.data && event.data.type === "ETSY_EXTENSION_PING") {
-      window.postMessage({ type: "ETSY_EXTENSION_PONG", version: "2.0.0" }, "*");
+      window.postMessage({ type: "ETSY_EXTENSION_PONG", version: BRIDGE_VERSION }, "*");
     }
     const queueAction = event.data && QUEUE_ACTIONS[event.data.type];
     if (queueAction) {

@@ -19,6 +19,25 @@ function extractAliExpressId(urlStr) {
   return match ? match[1] : "";
 }
 
+// The only origins allowed to hand the extension a Studio session. Must match
+// the studio-bridge matches in manifest.json.
+const STUDIO_ORIGINS = [
+  "https://etsy-listing-studio-eight.vercel.app",
+  "http://localhost:3000",
+  "http://127.0.0.1:3000",
+];
+const DEFAULT_STUDIO_URL = "http://localhost:3000";
+
+function isStudioOrigin(origin) {
+  return typeof origin === "string" && STUDIO_ORIGINS.includes(origin);
+}
+
+/** Studio base URL for API calls; a stored studioUrl off the allowlist is ignored. */
+function getStudioUrl(session) {
+  const url = (session && session.studioUrl ? String(session.studioUrl) : "").replace(/\/+$/, "");
+  return isStudioOrigin(url) ? url : DEFAULT_STUDIO_URL;
+}
+
 function isAllowedAliDomain(urlStr) {
   try {
     const hostname = new URL(urlStr).hostname.toLowerCase();
@@ -227,7 +246,7 @@ async function uploadScrapedProduct(scrapedData, tabUrl, tabId) {
     throw new Error("No active Studio session. Please sign in to Listing Studio.");
   }
 
-  const studioUrl = (session.studioUrl || "http://localhost:3000").replace(/\/+$/, "");
+  const studioUrl = getStudioUrl(session);
   const workspaceId = session.workspace.id;
   const shopProfileId = session.activeShop?.id;
 
@@ -287,7 +306,7 @@ async function enqueueCopywritingJob(productId) {
   if (!session || !session.accessToken || !session.workspace?.id) {
     throw new Error("No active Studio session. Please sign in to Listing Studio.");
   }
-  const studioUrl = (session.studioUrl || "http://localhost:3000").replace(/\/+$/, "");
+  const studioUrl = getStudioUrl(session);
   const res = await fetch(`${studioUrl}/api/workspaces/${session.workspace.id}/jobs`, {
     method: "POST",
     headers: {
@@ -425,8 +444,19 @@ async function processQueueItemOnce() {
 // ------------------------------------------
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   if (request.action === "STUDIO_AUTH_SYNC") {
-    console.log("[Background] Received STUDIO_AUTH_SYNC:", request.session?.user?.email);
-    chrome.storage.local.set({ studioSession: request.session });
+    // Only the Studio's own pages may hand over a session; any other page
+    // (e.g. another local dev server) could otherwise redirect scraped data.
+    const origin = sender && sender.origin;
+    if (!isStudioOrigin(origin) || !request.session || typeof request.session !== "object") {
+      console.warn("[Background] Ignored STUDIO_AUTH_SYNC from untrusted origin:", origin);
+      sendResponse({ ok: false, error: "Untrusted origin" });
+      return true;
+    }
+    console.log("[Background] Received STUDIO_AUTH_SYNC:", request.session.user?.email);
+    const claimed = String(request.session.studioUrl || "").replace(/\/+$/, "");
+    chrome.storage.local.set({
+      studioSession: { ...request.session, studioUrl: isStudioOrigin(claimed) ? claimed : origin },
+    });
     sendResponse({ ok: true });
     return true;
   }

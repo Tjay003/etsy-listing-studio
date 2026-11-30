@@ -95,6 +95,106 @@ describe("studio bridge message contract", () => {
   });
 });
 
+const backgroundSource = readFileSync(
+  path.resolve(process.cwd(), "extension/background.js"),
+  "utf8"
+);
+
+type MessageListener = (
+  request: Record<string, unknown>,
+  sender: Record<string, unknown>,
+  sendResponse: (r: unknown) => void
+) => unknown;
+
+function loadBackground() {
+  const stored: Record<string, unknown> = {};
+  let onMessage: MessageListener | null = null;
+  const listener = { addListener: vi.fn() };
+  const chrome = {
+    webRequest: { onCompleted: listener },
+    tabs: { onRemoved: listener, onUpdated: listener },
+    runtime: {
+      id: "ext-id",
+      onMessage: {
+        addListener: (fn: MessageListener) => {
+          onMessage = fn;
+        },
+      },
+    },
+    storage: {
+      local: {
+        set: vi.fn(async (v: Record<string, unknown>) => Object.assign(stored, v)),
+        get: vi.fn(async () => ({ ...stored })),
+      },
+      session: { get: vi.fn(async () => ({})), set: vi.fn(async () => {}) },
+    },
+  };
+  const ctx = vm.createContext({
+    chrome,
+    console: { log: () => {}, warn: () => {}, error: () => {} },
+    URL,
+    setTimeout,
+  });
+  vm.runInContext(backgroundSource, ctx);
+  const send = (session: Record<string, unknown>, origin: string) => {
+    const responses: unknown[] = [];
+    onMessage!(
+      { action: "STUDIO_AUTH_SYNC", session },
+      { id: "ext-id", origin, url: `${origin}/catalog`, tab: { id: 1 } },
+      (r) => responses.push(r)
+    );
+    return responses[0] as { ok: boolean };
+  };
+  return { stored, send };
+}
+
+describe("background STUDIO_AUTH_SYNC origin allowlist", () => {
+  const session = { accessToken: "tok", workspace: { id: "ws" }, studioUrl: "" };
+
+  it("rejects a session synced from another localhost dev server", () => {
+    const { stored, send } = loadBackground();
+    const res = send({ ...session, studioUrl: "http://localhost:5173" }, "http://localhost:5173");
+    expect(res.ok).toBe(false);
+    expect(stored.studioSession).toBeUndefined();
+  });
+
+  it.each([
+    "https://etsy-listing-studio-eight.vercel.app",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+  ])("accepts a session synced from the Studio origin %s", (origin) => {
+    const { stored, send } = loadBackground();
+    const res = send({ ...session, studioUrl: origin }, origin);
+    expect(res.ok).toBe(true);
+    expect((stored.studioSession as { studioUrl: string }).studioUrl).toBe(origin);
+  });
+
+  it("ignores a studioUrl that is not an allowlisted Studio origin", () => {
+    const { stored, send } = loadBackground();
+    send({ ...session, studioUrl: "https://evil.test" }, "http://localhost:3000");
+    expect((stored.studioSession as { studioUrl: string }).studioUrl).toBe(
+      "http://localhost:3000"
+    );
+  });
+});
+
+describe("extension manifest", () => {
+  const manifest = JSON.parse(
+    readFileSync(path.resolve(process.cwd(), "extension/manifest.json"), "utf8")
+  ) as { content_scripts: Array<{ js: string[]; matches: string[] }> };
+
+  it("injects the studio bridge only on Studio origins", () => {
+    const bridge = manifest.content_scripts.find((c) => c.js.includes("studio-bridge.js"));
+    expect(bridge?.matches.sort()).toEqual(
+      [
+        "http://127.0.0.1:3000/*",
+        "http://localhost:3000/*",
+        "https://etsy-listing-studio-eight.vercel.app/*",
+      ].sort()
+    );
+  });
+});
+
 describe("harvest queue view mapping", () => {
   it("parses state messages and rejects others", () => {
     expect(parseQueueStateMessage({ type: "nope" })).toBeNull();

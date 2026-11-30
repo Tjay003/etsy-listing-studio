@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Etsy Listing Studio - Product Scraper",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "Scrapes AliExpress supplier listings, provides in-page 1-click ingest pill, and runs automated bulk harvest queues directly into Etsy Listing Studio with zero byte bucket overhead.",
   "icons": {
     "16": "icons/icon16.png",
@@ -39,10 +39,8 @@
     {
       "matches": [
         "https://etsy-listing-studio-eight.vercel.app/*",
-        "http://localhost/*",
-        "http://127.0.0.1/*",
-        "http://localhost:*/*",
-        "http://127.0.0.1:*/*"
+        "http://localhost:3000/*",
+        "http://127.0.0.1:3000/*"
       ],
       "js": ["studio-bridge.js"],
       "run_at": "document_idle"
@@ -50,10 +48,8 @@
   ],
   "host_permissions": [
     "https://etsy-listing-studio-eight.vercel.app/*",
-    "http://localhost/*",
-    "http://127.0.0.1/*",
-    "http://localhost:*/*",
-    "http://127.0.0.1:*/*",
+    "http://localhost:3000/*",
+    "http://127.0.0.1:3000/*",
     "https://*.alicdn.com/*",
     "https://*.aliexpress-media.com/*",
     "https://*.aliexpress.com/*",
@@ -62,10 +58,8 @@
   "externally_connectable": {
     "matches": [
       "https://etsy-listing-studio-eight.vercel.app/*",
-      "http://localhost/*",
-      "http://127.0.0.1/*",
-      "http://localhost:*/*",
-      "http://127.0.0.1:*/*"
+      "http://localhost:3000/*",
+      "http://127.0.0.1:3000/*"
     ]
   }
 }

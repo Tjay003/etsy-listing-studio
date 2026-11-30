@@ -499,8 +499,7 @@ export async function ingestManualProduct(
 
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
-    const cleanFilename = file.filename.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const r2Key = `workspaces/${workspaceId}/products/${product.id}/raw/${i}_${cleanFilename}`;
+    const r2Key = rawImageKey(workspaceId, product.id, i, file.filename);
 
     await storage.upload({
       key: r2Key,
@@ -549,6 +548,91 @@ export async function ingestManualProduct(
       description: 0,
     },
   };
+}
+
+function rawImageKey(
+  workspaceId: string,
+  productId: string,
+  sortIndex: number,
+  filename: string
+): string {
+  const cleanFilename = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
+  return `workspaces/${workspaceId}/products/${productId}/raw/${sortIndex}_${cleanFilename}`;
+}
+
+export interface AddManualProductImageParams {
+  workspaceId: string;
+  productId: string;
+  /** Position among the product's main images; defaults to after the last one. */
+  sortIndex?: number;
+  /** Make this image the product's reference image. */
+  setAsReference?: boolean;
+  file: IngestManualParams["files"][number];
+}
+
+/**
+ * Adds one raw photo to an existing Source Product. Harvest creates the
+ * product with the first photo, then sends the rest one request each so no
+ * request exceeds Vercel's 4.5 MB body limit.
+ */
+export async function addManualProductImage(
+  db: Db,
+  params: AddManualProductImageParams
+): Promise<ProductImageRecord> {
+  const { workspaceId, productId, file, setAsReference = false } = params;
+
+  const { data: product, error: productErr } = await db
+    .from("source_products")
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .maybeSingle();
+  if (productErr || !product) {
+    throw new NotFoundError("Product");
+  }
+
+  let sortIndex = params.sortIndex;
+  if (sortIndex === undefined) {
+    const { data: last } = await db
+      .from("product_images")
+      .select("sort_index")
+      .eq("product_id", productId)
+      .order("sort_index", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    sortIndex = last ? (last.sort_index as number) + 1 : 0;
+  }
+
+  const r2Key = rawImageKey(workspaceId, productId, sortIndex, file.filename);
+  await getStorageService().upload({
+    key: r2Key,
+    body: file.buffer,
+    contentType: file.contentType || "image/jpeg",
+  });
+
+  const { data: image, error: insertErr } = await db
+    .from("product_images")
+    .insert({
+      product_id: productId,
+      workspace_id: workspaceId,
+      role: "main",
+      sort_index: sortIndex,
+      storage_kind: "r2",
+      remote_url: null,
+      r2_key: r2Key,
+      variation_name: null,
+    })
+    .select()
+    .single();
+  if (insertErr || !image) {
+    throw new Error(`Failed to insert product image: ${insertErr?.message}`);
+  }
+
+  if (setAsReference) {
+    await setReferenceImage(db, workspaceId, productId, image.id);
+  }
+
+  return image as ProductImageRecord;
 }
 
 export interface ListSourceProductsParams {

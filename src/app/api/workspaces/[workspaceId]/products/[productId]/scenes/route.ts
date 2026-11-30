@@ -1,11 +1,6 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { getAiCapabilities } from "@/lib/feature-flags";
-import { usdToCredits } from "@/lib/ai-usage-pricing";
-import {
-  PROVIDER_UNIT_COSTS,
-  type ImageProviderId,
-} from "@/services/image-provider-adapter";
 import {
   generateScenesForProduct,
   listSceneVariants,
@@ -48,22 +43,22 @@ export async function POST(
 
     const body = await request.json();
 
-    const variants = await generateScenesForProduct(authCtx.client, {
-      workspaceId: params.workspaceId,
-      productId: params.productId,
-      referenceImageId: body.reference_image_id || body.referenceImageId,
-      provider: body.provider,
-      presetKey: body.preset_key ?? body.presetKey,
-      customPrompt: body.custom_prompt ?? body.customPrompt,
-      strictProductLock: Boolean(
-        body.strict_product_lock ?? body.strictProductLock
-      ),
-      count: body.count ? Number(body.count) : 1,
-    });
-
-    const provider = (body.provider || "openai-gpt-image") as ImageProviderId;
-    const creditsDeducted = usdToCredits(
-      variants.length * (PROVIDER_UNIT_COSTS[provider] ?? 0.041)
+    // The service rejects an unknown provider (422) and treats a
+    // non-integer count as 1, so "abc" can't become NaN.
+    const { variants, creditsDeducted } = await generateScenesForProduct(
+      authCtx.client,
+      {
+        workspaceId: params.workspaceId,
+        productId: params.productId,
+        referenceImageId: body.reference_image_id || body.referenceImageId,
+        provider: body.provider,
+        presetKey: body.preset_key ?? body.presetKey,
+        customPrompt: body.custom_prompt ?? body.customPrompt,
+        strictProductLock: Boolean(
+          body.strict_product_lock ?? body.strictProductLock
+        ),
+        count: body.count == null ? 1 : Number(body.count),
+      }
     );
 
     return NextResponse.json({ ok: true, variants, creditsDeducted });

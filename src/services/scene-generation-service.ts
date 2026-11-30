@@ -71,16 +71,22 @@ export interface SetApprovalParams {
  * 4. Calls the ImageProviderAdapter (OpenAI gpt-image-1.5, Google NanoBanana, or Fake).
  * 5. Mandatory metadata scrub via sanitizeImageBuffer (0 EXIF / 0 C2PA).
  * 6. Uploads to Cloudflare R2 and persists to scene_variants table.
- * 7. Settles the reservation for the scenes generated. Any failure before the
- *    scenes are saved releases it at 0; a settlement failure is only logged.
+ * 7. Settles the reservation for the scenes actually saved (a variant whose
+ *    upload or insert fails is skipped). If nothing is saved the reservation is
+ *    released at 0; a settlement failure is only logged.
  */
 export async function generateScenesForProduct(
   db: Db,
   params: GenerateSceneRequest
-): Promise<SceneVariantRecord[]> {
+): Promise<GenerateScenesResult> {
   const { workspaceId, productId } = params;
   const provider: ImageProviderId = params.provider || "openai-gpt-image";
-  const count = Math.min(Math.max(params.count ?? 1, 1), 4);
+  if (!(provider in PROVIDER_UNIT_COSTS)) {
+    throw new ValidationError(`Unknown image provider: ${String(provider)}`);
+  }
+  const count = Number.isInteger(params.count)
+    ? Math.min(Math.max(params.count as number, 1), 4)
+    : 1;
   const strictLock = Boolean(params.strictProductLock);
 
   // 1. Verify product
@@ -188,21 +194,24 @@ export async function generateScenesForProduct(
     throw err;
   }
 
-  // 8. The scenes are saved: settle the reservation for the scenes actually generated.
+  // 8. The scenes are saved: settle the reservation for the scenes actually saved.
   //    A settlement failure must not discard paid images; the hold lapses in 10 minutes.
-  const unitCost = PROVIDER_UNIT_COSTS[provider] ?? 0.041;
+  const unitCost = PROVIDER_UNIT_COSTS[provider];
+  let creditsDeducted = 0;
   try {
-    await settleReservation(getCreditSettlementDb(), reservationId, {
-      actualCredits: estimateSceneCredits(generatedVariants.length, provider),
+    const settled = await settleReservation(getCreditSettlementDb(), reservationId, {
+      actualCredits: estimateSceneCredits(savedVariants.length, provider),
       provider,
       productId,
-      estimatedUsdCost: generatedVariants.length * unitCost,
+      estimatedUsdCost: savedVariants.length * unitCost,
       metadata: {
         preset_key: params.presetKey ?? null,
         strict_product_lock: strictLock,
-        count: generatedVariants.length,
+        count: savedVariants.length,
+        generated: generatedVariants.length,
       },
     });
+    creditsDeducted = settled.actual_deducted;
   } catch (settleErr) {
     console.error(
       `[scenes] credit settlement failed for reservation ${reservationId} (product ${productId}):`,
@@ -210,75 +219,101 @@ export async function generateScenesForProduct(
     );
   }
 
-  return savedVariants;
+  return { variants: savedVariants, creditsDeducted };
+}
+
+export interface GenerateScenesResult {
+  variants: SceneVariantRecord[];
+  /** Credits the settlement RPC actually charged (0 if settlement failed). */
+  creditsDeducted: number;
+}
+
+interface SaveVariantMeta {
+  workspaceId: string;
+  productId: string;
+  sourceImageId: string;
+  provider: ImageProviderId;
+  presetKey: string | null;
+  prompt: string;
+  strictLock: boolean;
 }
 
 async function saveGeneratedVariants(
   db: Db,
   generatedVariants: GeneratedVariantResult[],
-  meta: {
-    workspaceId: string;
-    productId: string;
-    sourceImageId: string;
-    provider: ImageProviderId;
-    presetKey: string | null;
-    prompt: string;
-    strictLock: boolean;
-  }
+  meta: SaveVariantMeta
 ): Promise<SceneVariantRecord[]> {
-  const storage = getStorageService();
   const savedVariants: SceneVariantRecord[] = [];
+  let firstError: unknown = null;
 
+  // Save each variant on its own so one failed upload doesn't discard the
+  // others; the caller charges only for what was saved.
   for (const gen of generatedVariants) {
-    const variantId = crypto.randomUUID();
-
-    // Mandatory metadata scrubbing: re-encoded raw pixel buffer
-    const sanitized = await sanitizeImageBuffer(gen.buffer, {
-      format: "jpeg",
-      quality: 95,
-    });
-
-    const r2Key = `workspaces/${meta.workspaceId}/products/${meta.productId}/scenes/${variantId}.jpg`;
-
-    const uploadRes = await storage.upload({
-      key: r2Key,
-      body: sanitized.sanitized_buffer,
-      contentType: "image/jpeg",
-    });
-
-    const record = {
-      id: variantId,
-      product_id: meta.productId,
-      workspace_id: meta.workspaceId,
-      source_image_id: meta.sourceImageId,
-      provider: meta.provider,
-      model_id: gen.modelId,
-      preset_key: meta.presetKey,
-      prompt: meta.prompt,
-      strict_product_lock: meta.strictLock,
-      r2_key: r2Key,
-      public_url: uploadRes.publicUrl,
-      width: sanitized.audit.width || 1024,
-      height: sanitized.audit.height || 1024,
-      format: "jpeg" as const,
-      scrub_audit: sanitized.audit,
-      approved: false,
-    };
-
-    const { data: inserted, error: insertErr } = await db
-      .from("scene_variants")
-      .insert(record)
-      .select("*")
-      .single();
-
-    if (insertErr || !inserted) {
-      throw new Error(`Failed to persist scene variant: ${insertErr?.message}`);
+    try {
+      savedVariants.push(await saveGeneratedVariant(db, gen, meta));
+    } catch (err) {
+      firstError ??= err;
+      console.error(`[scenes] failed to save a variant for product ${meta.productId}:`, err);
     }
-
-    savedVariants.push(inserted as SceneVariantRecord);
   }
 
+  if (savedVariants.length === 0 && firstError) throw firstError;
   return savedVariants;
+}
+
+async function saveGeneratedVariant(
+  db: Db,
+  gen: GeneratedVariantResult,
+  meta: SaveVariantMeta
+): Promise<SceneVariantRecord> {
+  const storage = getStorageService();
+  const variantId = crypto.randomUUID();
+
+  // Mandatory metadata scrubbing: re-encoded raw pixel buffer
+  const sanitized = await sanitizeImageBuffer(gen.buffer, {
+    format: "jpeg",
+    quality: 95,
+  });
+
+  const r2Key = `workspaces/${meta.workspaceId}/products/${meta.productId}/scenes/${variantId}.jpg`;
+
+  const uploadRes = await storage.upload({
+    key: r2Key,
+    body: sanitized.sanitized_buffer,
+    contentType: "image/jpeg",
+  });
+
+  const record = {
+    id: variantId,
+    product_id: meta.productId,
+    workspace_id: meta.workspaceId,
+    source_image_id: meta.sourceImageId,
+    provider: meta.provider,
+    model_id: gen.modelId,
+    preset_key: meta.presetKey,
+    prompt: meta.prompt,
+    strict_product_lock: meta.strictLock,
+    r2_key: r2Key,
+    public_url: uploadRes.publicUrl,
+    width: sanitized.audit.width || 1024,
+    height: sanitized.audit.height || 1024,
+    format: "jpeg" as const,
+    scrub_audit: sanitized.audit,
+    approved: false,
+  };
+
+  const { data: inserted, error: insertErr } = await db
+    .from("scene_variants")
+    .insert(record)
+    .select("*")
+    .single();
+
+  if (insertErr || !inserted) {
+    await storage.delete(r2Key).catch(() => {});
+    throw new Error(`Failed to persist scene variant: ${insertErr?.message}`);
+  }
+
+  return inserted as SceneVariantRecord;
 }
 
 /**

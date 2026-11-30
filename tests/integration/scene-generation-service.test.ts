@@ -10,7 +10,7 @@ import {
   InsufficientCreditsError,
   setCreditSettlementDbForTesting,
 } from "@/services/credit-wallet-service";
-import type { Db } from "@/services/errors";
+import { ValidationError, type Db } from "@/services/errors";
 import {
   generateScenesForProduct,
   listSceneVariants,
@@ -110,7 +110,7 @@ describe("SceneGenerationService (Seam 2)", () => {
     const startWallet = await getWallet(op.client, workspaceId);
 
     // Request generation of 2 scenes (2 * $0.041 = $0.082 -> 82 credits)
-    const variants = await generateScenesForProduct(op.client, {
+    const { variants } = await generateScenesForProduct(op.client, {
       workspaceId,
       productId: product.id,
       provider: "openai-gpt-image",
@@ -146,6 +146,105 @@ describe("SceneGenerationService (Seam 2)", () => {
     expect(inspection.hasXmp).toBe(false);
   });
 
+  async function grant(workspaceId: string, credits: number) {
+    await adminClient().rpc("admin_adjust_credits", {
+      p_workspace_id: workspaceId,
+      p_credits_delta: credits,
+      p_reason: "Scene edge-case grant",
+      p_admin_email: "admin@studio.local",
+    });
+  }
+
+  it("treats a non-integer count as 1 scene", async () => {
+    const { op, workspaceId, product } = await createFixture();
+    await grant(workspaceId, 200);
+    const { variants } = await generateScenesForProduct(op.client, {
+      workspaceId,
+      productId: product.id,
+      count: Number("abc"),
+    });
+    expect(variants).toHaveLength(1);
+  });
+
+  it("rejects an unknown provider before reserving credits", async () => {
+    const { op, workspaceId, product } = await createFixture();
+    await grant(workspaceId, 200);
+    await expect(
+      generateScenesForProduct(op.client, {
+        workspaceId,
+        productId: product.id,
+        provider: "midjourney" as never,
+      })
+    ).rejects.toBeInstanceOf(ValidationError);
+    const { count } = await adminClient()
+      .from("credit_reservations")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId);
+    expect(count).toBe(0);
+  });
+
+  it("returns the credits actually settled, matching the wallet change", async () => {
+    const { op, workspaceId, product } = await createFixture();
+    await grant(workspaceId, 200);
+    const before = await getWallet(op.client, workspaceId);
+    const { creditsDeducted } = await generateScenesForProduct(op.client, {
+      workspaceId,
+      productId: product.id,
+      provider: "google-nanobanana",
+      count: 2,
+    });
+    const after = await getWallet(op.client, workspaceId);
+    expect(creditsDeducted).toBe(78); // 2 x $0.039 at 1000 credits/USD
+    expect(before.topup_credits_balance - after.topup_credits_balance).toBe(78);
+  });
+
+  it("keeps and charges only the scenes that were saved when an upload fails", async () => {
+    const { op, workspaceId, product } = await createFixture();
+    await grant(workspaceId, 200);
+    let uploads = 0;
+    const failing = new MemoryStorageService("https://test-r2.local");
+    const realUpload = failing.upload.bind(failing);
+    failing.upload = async (input) => {
+      uploads += 1;
+      if (uploads === 2) throw new Error("R2 down");
+      return realUpload(input);
+    };
+    setStorageServiceForTesting(failing);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const before = await getWallet(op.client, workspaceId);
+    const { variants, creditsDeducted } = await generateScenesForProduct(op.client, {
+      workspaceId,
+      productId: product.id,
+      provider: "openai-gpt-image",
+      count: 2,
+    });
+    const after = await getWallet(op.client, workspaceId);
+
+    expect(variants).toHaveLength(1);
+    expect(await listSceneVariants(op.client, workspaceId, product.id)).toHaveLength(1);
+    expect(creditsDeducted).toBe(41);
+    expect(before.topup_credits_balance - after.topup_credits_balance).toBe(41);
+  });
+
+  it("charges nothing when no scene could be saved", async () => {
+    const { op, workspaceId, product } = await createFixture();
+    await grant(workspaceId, 200);
+    const failing = new MemoryStorageService("https://test-r2.local");
+    failing.upload = async () => {
+      throw new Error("R2 down");
+    };
+    setStorageServiceForTesting(failing);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const before = await getWallet(op.client, workspaceId);
+    await expect(
+      generateScenesForProduct(op.client, { workspaceId, productId: product.id, count: 2 })
+    ).rejects.toThrow(/R2 down/);
+    const after = await getWallet(op.client, workspaceId);
+    expect(after.topup_credits_balance).toBe(before.topup_credits_balance);
+  });
+
   it("keeps the saved scenes when settling the reservation fails after the paid call", async () => {
     const { op, workspaceId, product } = await createFixture();
     await adminClient().rpc("admin_adjust_credits", {
@@ -159,7 +258,7 @@ describe("SceneGenerationService (Seam 2)", () => {
       rpc: async () => ({ data: null, error: { message: "settle exploded" } }),
     } as unknown as Db);
     try {
-      const variants = await generateScenesForProduct(op.client, {
+      const { variants } = await generateScenesForProduct(op.client, {
         workspaceId,
         productId: product.id,
         provider: "openai-gpt-image",
@@ -243,7 +342,9 @@ describe("SceneGenerationService (Seam 2)", () => {
       p_admin_email: "admin@studio.local",
     });
 
-    const [variant] = await generateScenesForProduct(op.client, {
+    const {
+      variants: [variant],
+    } = await generateScenesForProduct(op.client, {
       workspaceId,
       productId: product.id,
       provider: "openai-gpt-image",
@@ -293,7 +394,9 @@ describe("SceneGenerationService (Seam 2)", () => {
       p_admin_email: "admin@studio.local",
     });
 
-    const [variant] = await generateScenesForProduct(op.client, {
+    const {
+      variants: [variant],
+    } = await generateScenesForProduct(op.client, {
       workspaceId,
       productId: product.id,
       provider: "openai-gpt-image",

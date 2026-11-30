@@ -2,6 +2,11 @@ import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { getListingDrafts } from "@/services/copywriting-service";
 import { toHttpError } from "@/lib/http-errors";
+import {
+  DraftFieldsSchema,
+  invalidDraftResponse,
+  validateDraftFields,
+} from "@/services/draft-edit-validation";
 
 export async function GET(
   request: Request,
@@ -26,7 +31,16 @@ export async function POST(
 ) {
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
-    const body = await request.json();
+    const parsed = DraftFieldsSchema.safeParse(await request.json().catch(() => null));
+    if (!parsed.success) return invalidDraftResponse(parsed.error.issues);
+    const fields = {
+      title: parsed.data.title ?? "",
+      description: parsed.data.description ?? "",
+      category: parsed.data.category ?? "",
+      tags: parsed.data.tags ?? [],
+    };
+    const validation = await validateDraftFields(authCtx.client, params, fields);
+    if (!validation.ok) return validation.response;
 
     const { data: existing } = await authCtx.client
       .from("listing_drafts")
@@ -47,17 +61,13 @@ export async function POST(
         version: nextVersion,
         review_status: "draft",
         review_note: "Manual edit",
-        title: typeof body.title === "string" ? body.title : "",
-        description:
-          typeof body.description === "string" ? body.description : "",
-        category: typeof body.category === "string" ? body.category : "",
-        tags: Array.isArray(body.tags) ? body.tags : [],
+        ...fields,
         evidence: [],
         inspected_images: [],
         conflicts: [],
         omitted_fields: [],
         warnings: [],
-        validation_issues: [],
+        validation_issues: validation.issues,
       })
       .select("*")
       .single();

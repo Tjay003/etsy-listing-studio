@@ -6,6 +6,7 @@ vi.mock("@/lib/api-auth", () => ({
 
 import { getApiAuthContext } from "@/lib/api-auth";
 import { PATCH } from "@/app/api/workspaces/[workspaceId]/products/[productId]/drafts/[draftId]/route";
+import { POST } from "@/app/api/workspaces/[workspaceId]/products/[productId]/drafts/route";
 
 type Row = Record<string, unknown>;
 
@@ -15,9 +16,11 @@ type Row = Record<string, unknown>;
  */
 function fakeDb(tables: Record<string, Row[]>) {
   const updates: Array<{ table: string; payload: Row }> = [];
+  const inserts: Array<{ table: string; row: Row }> = [];
   function from(table: string) {
     const filters: Array<[string, unknown]> = [];
     let payload: Row | null = null;
+    let insertRow: Row | null = null;
     const matching = () =>
       (tables[table] ?? []).filter((row) =>
         filters.every(([col, val]) => row[col] === val)
@@ -28,6 +31,12 @@ function fakeDb(tables: Record<string, Row[]>) {
         payload = p;
         return builder;
       },
+      insert: (row: Row) => {
+        insertRow = row;
+        return builder;
+      },
+      order: () => builder,
+      limit: () => builder,
       eq: (col: string, val: unknown) => {
         filters.push([col, val]);
         return builder;
@@ -39,6 +48,12 @@ function fakeDb(tables: Record<string, Row[]>) {
       },
     };
     async function run() {
+      if (insertRow) {
+        const row = { id: `${table}-${inserts.length + 1}`, ...insertRow };
+        inserts.push({ table, row });
+        (tables[table] ??= []).push(row);
+        return { data: row, error: null };
+      }
       const rows = matching();
       if (payload) {
         updates.push({ table, payload });
@@ -48,7 +63,7 @@ function fakeDb(tables: Record<string, Row[]>) {
     }
     return builder;
   }
-  return { client: { from } as never, updates };
+  return { client: { from } as never, updates, inserts };
 }
 
 function approvedDraft(overrides: Row = {}): Row {
@@ -155,5 +170,51 @@ describe("PATCH listing draft", () => {
   it("returns 404 for a draft outside the product", async () => {
     setup(approvedDraft({ product_id: "other" }));
     expect((await patch({ title: "New" })).status).toBe(404);
+  });
+});
+
+async function post(body: unknown) {
+  const req = new Request("http://localhost/api/x", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+  const res = await POST(req, { params: { workspaceId: "ws-1", productId: "prod-1" } });
+  return { status: res.status, data: await res.json() };
+}
+
+describe("POST listing draft (manual create)", () => {
+  beforeEach(() => setup());
+
+  const valid = {
+    title: "Brass Candle Holder",
+    description: "Solid brass candle holder for the dining table.",
+    category: "Home & Living",
+    tags: ["brass candle"],
+  };
+
+  it("rejects more than 13 tags or a 141-char title with 422 and writes nothing", async () => {
+    const tags = Array.from({ length: 14 }, (_, i) => `tag ${i}`);
+    expect((await post({ ...valid, tags })).status).toBe(422);
+    expect((await post({ ...valid, title: "a".repeat(141) })).status).toBe(422);
+    expect(db.inserts).toHaveLength(0);
+  });
+
+  it("rejects the shop's banned phrase with the blocking issue", async () => {
+    setup(approvedDraft(), "best quality");
+    const { status, data } = await post({ ...valid, description: "The best quality holder." });
+    expect(status).toBe(422);
+    expect(data.issues).toEqual([expect.objectContaining({ code: "shop_banned_phrase_in_copy" })]);
+    expect(db.inserts).toHaveLength(0);
+  });
+
+  it("creates the draft and stores warnings in validation_issues", async () => {
+    const wordy =
+      "One two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen";
+    const { status, data } = await post({ ...valid, title: wordy });
+    expect(status).toBe(201);
+    expect(data.draft).toMatchObject({ title: wordy, review_status: "draft" });
+    expect(data.draft.validation_issues).toEqual([
+      expect.objectContaining({ code: "title_wordy", severity: "warning" }),
+    ]);
   });
 });

@@ -872,7 +872,7 @@ export function CatalogClientView({
               <span
                 className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold whitespace-nowrap ${
                   batchActiveCount > 0
-                    ? "bg-accent text-white"
+                    ? "bg-accent text-accent-on"
                     : "bg-bg-2 text-ink border border-line"
                 }`}
               >

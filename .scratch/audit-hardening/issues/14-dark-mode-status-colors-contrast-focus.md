@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 12
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** U3, U4, U5
 **Estimated Effort:** Low–Medium
 
@@ -26,3 +26,10 @@
 - Studio copy pane, Sheets and batch queue look correct in dark mode (compare with `design-handoff/screens/07-StudioDark.png`).
 - No `text-white` on orange; every interactive element shows a visible focus ring with the keyboard.
 - The guard test passes with 0 hex color classes outside the allowlist.
+
+## Comments
+- All hex and default-palette color classes in `src/**/*.tsx` now use tokens: status pairs → `ok/warn/info/danger` `-bg`/`-fg`; `text-white` on orange → `text-accent-on` (incl. `hover:`); Pending text → `text-accent-text`; tweak boxes (`bg-amber-50`) → `bg-accent-soft` + `text-accent-text`; checkbox → `accent-accent`. Chips that used the non-existent `border-1.5` now use `border-chip`.
+- Preset additions: `live` (`var(--live-dot)`) for connected dots; amber "waiting" dots use `bg-warn-fg`. Log consoles (copywriter flow modal, scene pane log, sheets script preview) keep a dark look in both themes through fixed `terminal.*` preset colors, documented as app-only in the preset.
+- Batch queue: Copy filter/badge → info pair, I2I (was purple, no token) → accent pair.
+- New `.focus-ring` component class in `globals.css` (`outline-none` + `focus-visible:ring-2 ring-accent ring-offset-2 ring-offset-bg`) replaces every `outline-none` / `focus:outline-none` (19 elements).
+- Guard: `tests/unit/ui-color-guard.test.ts` fails on `-[#hex]` color classes, default palette / `white` / `black` color classes (modal scrims `bg-black/NN` allowed; `brand-logo.tsx` allowlisted) and on `outline-none` without a focus-visible style. Not visually checked in a browser (no Playwright run per brief).

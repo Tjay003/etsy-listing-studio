@@ -20,7 +20,7 @@ export default function ExtensionStatusDot() {
           aria-label="Chrome Extension not detected — click to set up"
           data-testid="extension-status"
         >
-          <span className="inline-flex rounded-full h-2 w-2 bg-[#D97706] shrink-0" />
+          <span className="inline-flex rounded-full h-2 w-2 bg-warn-fg shrink-0" />
           <Puzzle size={13} className="sm:hidden shrink-0 text-muted" aria-hidden />
           <span className="hidden sm:inline font-display text-xs font-bold text-ink">
             Setup extension
@@ -35,8 +35,8 @@ export default function ExtensionStatusDot() {
           data-testid="extension-status"
         >
           <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 bg-[#22A05A]" />
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-[#22A05A]" />
+            <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 bg-live" />
+            <span className="relative inline-flex rounded-full h-2 w-2 bg-live" />
           </span>
           <span className="font-display text-[11px] sm:text-xs font-bold text-ink">
             Extension ready

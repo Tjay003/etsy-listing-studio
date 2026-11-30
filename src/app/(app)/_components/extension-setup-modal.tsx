@@ -71,14 +71,14 @@ export default function ExtensionSetupModal({
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {isConnected ? (
                 <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-line bg-bg-2 px-2.5 py-0.5 font-mono text-[11px] font-bold text-ink">
-                  <span className="h-2 w-2 rounded-full bg-[#22A05A]" />
+                  <span className="h-2 w-2 rounded-full bg-live" />
                   <span>
                     Extension ready{version ? ` · v${version}` : ""}
                   </span>
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 rounded-full border-2 border-line bg-bg-2 px-2.5 py-0.5 font-mono text-[11px] font-bold text-ink">
-                  <span className="h-2 w-2 rounded-full bg-[#D97706]" />
+                  <span className="h-2 w-2 rounded-full bg-warn-fg" />
                   <span>Not detected</span>
                 </span>
               )}
@@ -170,7 +170,7 @@ export default function ExtensionSetupModal({
                 >
                   {copiedUrl ? (
                     <>
-                      <Check size={12} className="text-[#22A05A]" />
+                      <Check size={12} className="text-ok-fg" />
                       <span>Copied</span>
                     </>
                   ) : (

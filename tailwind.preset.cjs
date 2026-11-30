@@ -12,6 +12,9 @@ module.exports = {
         warn: { bg: 'var(--warn-bg)', fg: 'var(--warn-fg)' },
         info: { bg: 'var(--info-bg)', fg: 'var(--info-fg)' },
         danger: { bg: 'var(--danger-bg)', fg: 'var(--danger-fg)' },
+        live: 'var(--live-dot)',
+        // App-only: log consoles stay dark in both themes (fixed values, not theme tokens).
+        terminal: { bg: '#18181B', fg: '#F7F3EC', ok: '#6EE7B7', live: '#34D399', err: '#FB7185' },
       },
       fontFamily: {
         display: ['"Space Grotesk"', 'system-ui', 'sans-serif'],

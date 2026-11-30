@@ -257,7 +257,7 @@ export default function AdminDashboardClient({
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search email, Discord, or workspace..."
               aria-label="Search workspaces"
-              className="w-full rounded-control border-2 border-line bg-bg py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted focus:outline-none"
+              className="w-full rounded-control border-2 border-line bg-bg py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted focus-ring"
             />
           </div>
         </div>
@@ -410,7 +410,7 @@ export default function AdminDashboardClient({
               </label>
 
               {adjustError && (
-                <p className="rounded-control border border-line bg-[#FDE3E1] px-3 py-2 text-xs font-semibold text-[#7F1D1D]">
+                <p className="rounded-control border border-line bg-danger-bg px-3 py-2 text-xs font-semibold text-danger-fg">
                   {adjustError}
                 </p>
               )}
@@ -471,7 +471,7 @@ export default function AdminDashboardClient({
                   <Loader2 size={20} className="animate-spin" />
                 </div>
               ) : ledgerError ? (
-                <p className="text-sm text-[#7F1D1D]">{ledgerError}</p>
+                <p className="text-sm text-danger-fg">{ledgerError}</p>
               ) : ledgerEntries.length === 0 ? (
                 <p className="text-sm text-muted">No ledger entries yet.</p>
               ) : (

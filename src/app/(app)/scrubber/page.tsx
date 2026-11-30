@@ -205,7 +205,7 @@ export default function ScrubberPage() {
               <select
                 value={outputFormat}
                 onChange={(e) => setOutputFormat(e.target.value)}
-                className="cursor-pointer border-0 bg-transparent text-xs font-bold text-ink outline-none"
+                className="cursor-pointer border-0 bg-transparent text-xs font-bold text-ink focus-ring"
               >
                 <option value="keep">Keep format</option>
                 <option value="jpeg">JPEG q95</option>

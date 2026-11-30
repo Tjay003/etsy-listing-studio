@@ -323,7 +323,7 @@ export function SheetsClientView({
             <div className="flex flex-1 flex-col justify-between gap-4">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="w-2.5 h-2.5 shrink-0 rounded-full bg-[#22A05A]" />
+                  <span className="w-2.5 h-2.5 shrink-0 rounded-full bg-live" />
                   <h2 className="font-display text-lg font-bold text-ink truncate">
                     Connected to {activeShop.shop_name}
                   </h2>
@@ -383,7 +383,7 @@ export function SheetsClientView({
                 {/* Step 1 */}
                 <li className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-[#DDF1E4] text-[#14532D] flex items-center justify-center font-mono text-[10px] font-bold">
+                    <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-ok-bg text-ok-fg flex items-center justify-center font-mono text-[10px] font-bold">
                       ✓
                     </span>
                     <span className="font-medium text-ink">1. Copy Apps Script v3 template</span>
@@ -399,7 +399,7 @@ export function SheetsClientView({
 
                 {/* Step 2 */}
                 <li className="flex items-center gap-2">
-                  <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-[#DDF1E4] text-[#14532D] flex items-center justify-center font-mono text-[10px] font-bold">
+                  <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-ok-bg text-ok-fg flex items-center justify-center font-mono text-[10px] font-bold">
                     ✓
                   </span>
                   <span className="font-medium text-ink">2. Deploy as Web App (anyone with link)</span>
@@ -422,7 +422,7 @@ export function SheetsClientView({
                   value={webhookUrlInput}
                   onChange={(e) => setWebhookUrlInput(e.target.value)}
                   placeholder="https://script.google.com/macros/s/.../exec"
-                  className="flex-1 min-w-0 h-10 px-3 rounded-control border-2 border-line bg-bg text-ink font-mono text-xs outline-none focus:border-accent"
+                  className="flex-1 min-w-0 h-10 px-3 rounded-control border-2 border-line bg-bg text-ink font-mono text-xs focus-ring focus:border-accent"
                 />
                 <button
                   type="button"
@@ -514,8 +514,8 @@ export function SheetsClientView({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-[#14532D] whitespace-nowrap">
-              <span className="w-2 h-2 rounded-full bg-[#22A05A]" />
+            <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-ok-fg whitespace-nowrap">
+              <span className="w-2 h-2 rounded-full bg-live" />
               {pendingRows.length === 0 ? "All rows up to date" : `${pendingRows.length} pending sync`}
             </span>
             <button
@@ -577,10 +577,10 @@ export function SheetsClientView({
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold font-mono ${
                             statusLabel === "Published"
-                              ? "bg-[#DDF1E4] text-[#14532D] border-line"
+                              ? "bg-ok-bg text-ok-fg border-line"
                               : statusLabel === "Approved"
-                              ? "bg-[#E0E8FD] text-[#1E3A8A] border-line"
-                              : "bg-[#FBEFC9] text-[#713F12] border-line"
+                              ? "bg-info-bg text-info-fg border-line"
+                              : "bg-warn-bg text-warn-fg border-line"
                           }`}
                         >
                           {statusLabel}
@@ -654,7 +654,7 @@ export function SheetsClientView({
                             minute: "2-digit",
                           })
                         ) : (
-                          <span className="text-[#B23E05] font-bold">Pending</span>
+                          <span className="text-accent-text font-bold">Pending</span>
                         )}
                       </span>
                     </div>
@@ -803,7 +803,7 @@ export function SheetsClientView({
                           type="checkbox"
                           checked={photosReady}
                           readOnly
-                          className="w-4 h-4 accent-[#F1641E] rounded cursor-default"
+                          className="w-4 h-4 accent-accent rounded cursor-default"
                         />
                       </td>
 
@@ -812,10 +812,10 @@ export function SheetsClientView({
                         <span
                           className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-bold font-mono ${
                             statusLabel === "Published"
-                              ? "bg-[#DDF1E4] text-[#14532D] border-line"
+                              ? "bg-ok-bg text-ok-fg border-line"
                               : statusLabel === "Approved"
-                              ? "bg-[#E0E8FD] text-[#1E3A8A] border-line"
-                              : "bg-[#FBEFC9] text-[#713F12] border-line"
+                              ? "bg-info-bg text-info-fg border-line"
+                              : "bg-warn-bg text-warn-fg border-line"
                           }`}
                         >
                           {statusLabel}
@@ -873,7 +873,7 @@ export function SheetsClientView({
                             minute: "2-digit",
                           })
                         ) : (
-                          <span className="text-[#B23E05] font-bold">Pending</span>
+                          <span className="text-accent-text font-bold">Pending</span>
                         )}
                       </td>
 
@@ -956,7 +956,7 @@ export function SheetsClientView({
             </div>
 
             {/* Code Body */}
-            <div className="flex-1 overflow-auto p-4 bg-[#1e293b] text-slate-100 font-mono text-xs">
+            <div className="flex-1 overflow-auto p-4 bg-terminal-bg text-terminal-fg font-mono text-xs">
               <pre className="whitespace-pre">{scriptTemplate}</pre>
             </div>
           </div>

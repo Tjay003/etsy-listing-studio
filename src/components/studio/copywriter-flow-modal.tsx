@@ -362,7 +362,7 @@ function NodeCard({
 
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border-1.5 border-line bg-card text-ink">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border-chip border-line bg-card text-ink">
             {state === "completed" ? (
               <Check size={14} className="stroke-[3]" />
             ) : state === "active" ? (
@@ -533,7 +533,7 @@ export function CopywriterFlowModal({
               AI Copywriting Pipeline
             </h2>
             <span
-              className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border-1.5 border-line font-mono text-[11px] font-bold whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full border-chip border-line font-mono text-[11px] font-bold whitespace-nowrap ${
                 copywritingMode === "cli_queue"
                   ? "bg-ok-bg text-ok-fg"
                   : "bg-info-bg text-info-fg"
@@ -572,7 +572,7 @@ export function CopywriterFlowModal({
                 </span>
                 {job ? (
                   <span
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border-1.5 border-line font-mono text-[11px] font-bold uppercase ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border-chip border-line font-mono text-[11px] font-bold uppercase ${
                       job.status === "completed"
                         ? "bg-ok-bg text-ok-fg"
                         : job.status === "failed"
@@ -588,7 +588,7 @@ export function CopywriterFlowModal({
                     {job.status}
                   </span>
                 ) : (
-                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border-1.5 border-line bg-card font-mono text-[11px] font-bold text-muted">
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border-chip border-line bg-card font-mono text-[11px] font-bold text-muted">
                     Idle
                   </span>
                 )}
@@ -598,7 +598,7 @@ export function CopywriterFlowModal({
               </span>
             </div>
 
-            <div className="h-2.5 w-full rounded-full border-1.5 border-line bg-card overflow-hidden">
+            <div className="h-2.5 w-full rounded-full border-chip border-line bg-card overflow-hidden">
               <div
                 className={`h-full transition-all duration-300 ${
                   job?.status === "failed"
@@ -621,20 +621,20 @@ export function CopywriterFlowModal({
 
           {/* Collapsible Live CLI Console */}
           {showCliConsole && (
-            <div className="rounded-control border-2 border-line bg-[#18181B] text-[#F7F3EC] overflow-hidden shadow-hard-xs">
+            <div className="rounded-control border-2 border-line bg-terminal-bg text-terminal-fg overflow-hidden shadow-hard-xs">
               <button
                 type="button"
                 onClick={() => setConsoleOpen((prev) => !prev)}
-                className="w-full flex items-center justify-between gap-2 px-3.5 py-2 border-b border-white/10 bg-[#18181B] hover:bg-white/5 font-mono text-xs font-bold cursor-pointer"
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2 border-b border-terminal-fg/10 bg-terminal-bg hover:bg-terminal-fg/5 font-mono text-xs font-bold cursor-pointer"
               >
-                <span className="inline-flex items-center gap-2 text-emerald-400">
+                <span className="inline-flex items-center gap-2 text-terminal-live">
                   {consoleOpen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                   <span>&gt;_ Live CLI</span>
                   {job?.status === "processing" && (
-                    <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                    <span className="h-2 w-2 rounded-full bg-terminal-live animate-pulse" />
                   )}
                 </span>
-                <span className="text-[11px] font-normal text-[#F7F3EC]/60">
+                <span className="text-[11px] font-normal text-terminal-fg/60">
                   {progressLogs.length > 0
                     ? `${progressLogs.length} ${progressLogs.length === 1 ? "line" : "lines"}`
                     : "waiting"}
@@ -652,17 +652,17 @@ export function CopywriterFlowModal({
                         key={`${idx}-${line}`}
                         className={
                           line.includes("Error:") || line.includes("failed:")
-                            ? "text-rose-400 break-words"
+                            ? "text-terminal-err break-words"
                             : line.includes("Tool ->")
-                            ? "text-emerald-300 break-words"
-                            : "text-[#F7F3EC] break-words"
+                            ? "text-terminal-ok break-words"
+                            : "text-terminal-fg break-words"
                         }
                       >
                         {line}
                       </div>
                     ))
                   ) : (
-                    <div className="text-emerald-300/80 animate-pulse">
+                    <div className="text-terminal-ok/80 animate-pulse">
                       {job?.status === "queued"
                         ? "Queued for local CLI worker (waiting for worker to claim)..."
                         : "Waiting for CLI stream output..."}
@@ -685,7 +685,7 @@ export function CopywriterFlowModal({
                 type="button"
                 aria-expanded={showGraph}
                 onClick={() => setShowGraph((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-control border-1.5 border-line font-mono text-[11px] font-bold shadow-hard-xs transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 h-7 px-2.5 rounded-control border-chip border-line font-mono text-[11px] font-bold shadow-hard-xs transition-colors cursor-pointer ${
                   showGraph
                     ? "bg-ink text-bg"
                     : "bg-card text-ink hover:bg-bg-2"
@@ -729,7 +729,7 @@ export function CopywriterFlowModal({
                       key={step.id}
                       className={`flex items-start gap-3 rounded-control border-2 p-3 transition-all ${toneClass}`}
                     >
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border-1.5 border-line bg-card text-ink">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-control border-chip border-line bg-card text-ink">
                         {state === "completed" ? (
                           <Check size={14} className="stroke-[3]" />
                         ) : state === "active" ? (
@@ -784,7 +784,7 @@ export function CopywriterFlowModal({
                   />
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control border-1.5 border-line bg-card text-ink">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control border-chip border-line bg-card text-ink">
                         <ImageIcon size={13} />
                       </span>
                       <span className="font-display text-xs font-bold truncate">
@@ -817,7 +817,7 @@ export function CopywriterFlowModal({
                   />
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control border-1.5 border-line bg-card text-ink">
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-control border-chip border-line bg-card text-ink">
                         <BookOpen size={13} />
                       </span>
                       <span className="font-display text-xs font-bold truncate">
@@ -932,7 +932,7 @@ export function CopywriterFlowModal({
                 </div>
               </div>
               {job.error && (
-                <div className="rounded-control border-1.5 border-line bg-danger-bg text-danger-fg p-2.5 font-semibold break-words">
+                <div className="rounded-control border-chip border-line bg-danger-bg text-danger-fg p-2.5 font-semibold break-words">
                   Error: {job.error}
                 </div>
               )}

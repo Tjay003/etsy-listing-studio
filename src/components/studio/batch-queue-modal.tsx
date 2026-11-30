@@ -283,7 +283,7 @@ export function BatchQueueModal({
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-line bg-bg-2 px-5 py-4">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className="flex h-8 w-8 items-center justify-center rounded-control border-2 border-line bg-accent text-white shadow-hard-xs">
+            <span className="flex h-8 w-8 items-center justify-center rounded-control border-2 border-line bg-accent text-accent-on shadow-hard-xs">
               <Layers size={16} />
             </span>
             <div>
@@ -364,7 +364,7 @@ export function BatchQueueModal({
                     <span>{pill.label}</span>
                     <span
                       className={`rounded-full px-1.5 py-0.5 text-[10px] ${
-                        isActive ? "bg-accent text-white" : "bg-bg-2 text-muted"
+                        isActive ? "bg-accent text-accent-on" : "bg-bg-2 text-muted"
                       }`}
                     >
                       {pill.count}
@@ -379,8 +379,8 @@ export function BatchQueueModal({
               {(
                 [
                   { key: "all", label: "All Types", activeClass: "bg-ink text-bg" },
-                  { key: "copy", label: `Copy (${counts.copyCount})`, activeClass: "bg-[#0369A1] text-white" },
-                  { key: "i2i", label: `I2I (${counts.i2iCount})`, activeClass: "bg-[#6D28D9] text-white" },
+                  { key: "copy", label: `Copy (${counts.copyCount})`, activeClass: "bg-info-fg text-info-bg" },
+                  { key: "i2i", label: `I2I (${counts.i2iCount})`, activeClass: "bg-accent text-accent-on" },
                 ] as const
               ).map((tab, idx) => {
                 const isActive = kindFilter === tab.key;
@@ -459,7 +459,7 @@ export function BatchQueueModal({
                     <button
                       type="button"
                       onClick={() => onInspectProduct(group.productId)}
-                      className="inline-flex shrink-0 items-center gap-1.5 h-8 px-3 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-accent hover:text-white transition whitespace-nowrap cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1.5 h-8 px-3 rounded-control border-2 border-line bg-card text-ink font-display text-xs font-bold shadow-hard-xs hover:bg-accent hover:text-accent-on transition whitespace-nowrap cursor-pointer"
                     >
                       <span>Inspect flow</span>
                       <ArrowRight size={13} />
@@ -500,8 +500,8 @@ export function BatchQueueModal({
                         : "Cancelled";
 
                       const kindBadgeClass = isI2I
-                        ? "bg-[#F3E8FF] text-[#6D28D9] border-[#6D28D9]/40"
-                        : "bg-[#E0F2FE] text-[#0369A1] border-[#0369A1]/40";
+                        ? "bg-accent-soft text-accent-text border-line"
+                        : "bg-info-bg text-info-fg border-line";
 
                       return (
                         <div key={job.id} className="px-3 py-2 space-y-1.5">

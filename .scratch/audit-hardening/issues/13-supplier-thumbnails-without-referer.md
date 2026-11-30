@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** U2
 **Estimated Effort:** Low
 
@@ -22,3 +22,8 @@ Supplier images are hotlinked from `alicdn` CDNs via `<img src={remote_url}>`. A
 ## Acceptance Criteria
 - Supplier thumbnails that load in a fresh browser tab also load inside the Catalog and Studio.
 - A dead image URL shows the placeholder, not the browser's broken-image icon.
+
+## Comments
+- New `src/components/supplier-image.tsx` (`SupplierImage`): `referrerPolicy="no-referrer"`, lazy + async decode, `bg-bg-2` neutral tile, falls back to `/placeholder.svg` on a missing or dead `src` (resets when `src` changes). Unit test: `tests/unit/supplier-image.test.ts`.
+- Swapped in for every `<img>` that can show a `remote_url`: Catalog grid + table, batch queue modal thumbnail, listing rail, scraped details modal, Studio view image strip, scene studio pane (Flow reference x2, per-item reference, compare "original").
+- Deviation: `harvest-client.tsx` renders no `<img>` today, so nothing changed there. Scene variants (`public_url`, our storage), settings tutorial images, Discord avatars and the brand logo keep plain `<img>`.

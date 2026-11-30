@@ -28,6 +28,7 @@ import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
 import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
 import { BatchQueueModal } from "@/components/studio/batch-queue-modal";
 import { parseQueueStateMessage } from "@/lib/harvest-queue-bridge";
+import { SupplierImage } from "@/components/supplier-image";
 import { runCloudAutoBuildForProduct } from "@/lib/cloud-auto-build";
 import { buildRetryRequest } from "@/lib/job-retry";
 
@@ -1179,8 +1180,7 @@ export function CatalogClientView({
                         </button>
 
                         {p.thumbnailUrl ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
+                          <SupplierImage
                             src={p.thumbnailUrl}
                             alt=""
                             className="h-11 w-11 shrink-0 rounded-lg border border-line object-cover"
@@ -1384,8 +1384,7 @@ export function CatalogClientView({
                       <td className="px-2 py-2.5 min-w-0">
                         <div className="flex min-w-0 items-center gap-2.5">
                           {p.thumbnailUrl ? (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
+                            <SupplierImage
                               src={p.thumbnailUrl}
                               alt=""
                               className="h-10 w-10 shrink-0 rounded-lg border border-line object-cover"

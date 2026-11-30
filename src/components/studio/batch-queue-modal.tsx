@@ -15,6 +15,7 @@ import {
 import type { JobRecord } from "@/services/copywriting-service";
 import type { ProductWithDetails } from "@/services/ingest-service";
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
+import { SupplierImage } from "@/components/supplier-image";
 
 export interface BatchQueueModalProps {
   open: boolean;
@@ -432,11 +433,10 @@ export function BatchQueueModal({
                   <div className="flex items-center justify-between gap-3">
                     <div className="flex min-w-0 flex-1 items-center gap-3">
                       {group.product?.thumbnailUrl ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
+                        <SupplierImage
                           src={group.product.thumbnailUrl}
                           alt=""
-                          className="h-10 w-10 shrink-0 rounded-lg border-2 border-line object-cover bg-card"
+                          className="h-10 w-10 shrink-0 rounded-lg border-2 border-line object-cover"
                         />
                       ) : (
                         <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border-2 border-line bg-card font-mono text-[10px] font-bold text-muted">

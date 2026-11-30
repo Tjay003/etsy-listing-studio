@@ -36,6 +36,7 @@ import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ImageProviderId } from "@/services/image-provider-adapter";
 import type { AiCapabilities } from "@/lib/feature-flags";
+import { SupplierImage } from "@/components/supplier-image";
 import { DEFAULT_CREDITS_PER_USD, estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import {
   buildFlowAgentBrief,
@@ -973,8 +974,7 @@ export function SceneStudioPane({
               <div className="flex flex-col gap-3 rounded-control border-2 border-line bg-bg p-3.5 sm:flex-row">
                 <div className="flex shrink-0 flex-col gap-2 sm:w-40">
                   <div className="aspect-square w-28 overflow-hidden rounded-control border-2 border-line bg-card shadow-hard-xs sm:w-full">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                    <SupplierImage
                       src={getImageUrl(flowRefImage)}
                       alt="Google Flow Agent main ingredient"
                       className="h-full w-full object-cover"
@@ -1120,8 +1120,7 @@ export function SceneStudioPane({
               <div className="flex flex-col gap-3 rounded-control border-2 border-line bg-bg p-3.5 sm:flex-row">
                 <div className="flex shrink-0 flex-col gap-2 sm:w-36">
                   <div className="aspect-square w-28 overflow-hidden rounded-control border-2 border-line bg-card shadow-hard-xs sm:w-full">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                    <SupplierImage
                       src={getImageUrl(flowRefImage)}
                       alt="Google Flow reference"
                       className="h-full w-full object-cover"
@@ -1183,8 +1182,7 @@ export function SceneStudioPane({
                     >
                       <div className="flex items-start gap-2.5">
                         <div className="h-16 w-16 shrink-0 overflow-hidden rounded-control border border-line bg-card">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
+                          <SupplierImage
                             src={getImageUrl(itemRefImg)}
                             alt={item.label}
                             className="h-full w-full object-cover"
@@ -1563,8 +1561,7 @@ export function SceneStudioPane({
                   Original Reference Photo
                 </span>
                 <div className="aspect-square overflow-hidden rounded-control border-2 bg-bg-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <SupplierImage
                     src={getImageUrl(images.find((i) => i.id === selectedReferenceId) || images[0])}
                     alt="Original reference"
                     className="h-full w-full object-contain"

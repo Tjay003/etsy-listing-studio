@@ -1,7 +1,7 @@
 import type { Db } from "./errors";
 import { NotFoundError, UnsupportedImageSourceError, ValidationError } from "./errors";
 import { getStorageService } from "./storage-service";
-import { isAllowedImageUrl } from "@/lib/image-fetch";
+import { normalizeSupplierImageUrl } from "@/lib/image-fetch";
 import {
   formatItemNumber,
   extractAliExpressId,
@@ -96,6 +96,13 @@ export interface ProductWithDetails extends SourceProductRecord {
   images?: ProductImageRecord[];
 }
 
+function keepAllowed(urls: string[]): string[] {
+  return urls.flatMap((u) => {
+    const url = normalizeSupplierImageUrl(u);
+    return url ? [url] : [];
+  });
+}
+
 export async function ingestAliExpressProduct(
   db: Db,
   params: IngestAliExpressParams
@@ -109,16 +116,21 @@ export async function ingestAliExpressProduct(
     quotationPrice,
     specs = {},
     descriptionText = "",
-    mainImages = [],
-    variationImages = [],
-    descriptionImages = [],
     notes = "",
   } = params;
 
   // Same allowlist the server uses when it later fetches these images, so a
-  // bad remote_url never gets written through the app.
-  const imageUrls = [...mainImages, ...variationImages.map((v) => v.url), ...descriptionImages];
-  if (imageUrls.some((url) => !isAllowedImageUrl(url))) {
+  // bad remote_url never gets written through the app. `http:`/protocol-relative
+  // supplier URLs are upgraded to https; anything still outside the allowlist is
+  // dropped one by one. Only a product whose main images all fail is refused.
+  const rawMainImages = params.mainImages ?? [];
+  const mainImages = keepAllowed(rawMainImages);
+  const variationImages = (params.variationImages ?? []).flatMap((v) => {
+    const url = normalizeSupplierImageUrl(v.url);
+    return url ? [{ ...v, url }] : [];
+  });
+  const descriptionImages = keepAllowed(params.descriptionImages ?? []);
+  if (rawMainImages.length > 0 && mainImages.length === 0) {
     throw new UnsupportedImageSourceError(
       "Image URLs must be https links on a supported supplier CDN"
     );

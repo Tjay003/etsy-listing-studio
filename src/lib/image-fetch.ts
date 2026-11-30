@@ -45,6 +45,18 @@ export function isAllowedImageUrl(url: string): boolean {
   return ALLOWED_IMAGE_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
 }
 
+/**
+ * Returns an allowlisted https URL for a supplier image, upgrading `http:` and
+ * protocol-relative (`//host/...`) links, or null when it is still not allowed.
+ */
+export function normalizeSupplierImageUrl(url: string): string | null {
+  if (typeof url !== "string") return null;
+  let candidate = url.trim();
+  if (candidate.startsWith("//")) candidate = `https:${candidate}`;
+  else if (/^http:\/\//i.test(candidate)) candidate = `https://${candidate.slice(7)}`;
+  return isAllowedImageUrl(candidate) ? candidate : null;
+}
+
 function assertAllowed(url: string): void {
   if (!isAllowedImageUrl(url)) {
     throw new UnsupportedImageSourceError(

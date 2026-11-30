@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { ingestAliExpressProduct } from "@/services/ingest-service";
 import { UnsupportedImageSourceError } from "@/services/errors";
+import { normalizeSupplierImageUrl } from "@/lib/image-fetch";
 
 // Any DB access means a bad row could be written; the URL check must run first.
 const untouchableDb = {
@@ -21,13 +22,32 @@ const base = {
 };
 
 describe("ingestAliExpressProduct image URL allowlist", () => {
-  it.each([
-    ["main", { mainImages: ["http://169.254.169.254/latest/meta-data/"] }],
-    ["variation", { variationImages: [{ name: "Red", url: "https://evil.test/a.jpg" }] }],
-    ["description", { descriptionImages: ["http://ae01.alicdn.com/a.jpg"] }],
-  ])("rejects a non-allowlisted %s image URL before writing", async (_role, images) => {
+  it("rejects before writing when every main image is outside the allowlist", async () => {
     await expect(
-      ingestAliExpressProduct(untouchableDb, { ...base, ...images })
+      ingestAliExpressProduct(untouchableDb, {
+        ...base,
+        mainImages: ["http://169.254.169.254/latest/meta-data/", "https://evil.test/a.jpg"],
+      })
     ).rejects.toBeInstanceOf(UnsupportedImageSourceError);
+  });
+});
+
+describe("normalizeSupplierImageUrl", () => {
+  it.each([
+    ["https://ae01.alicdn.com/a.jpg", "https://ae01.alicdn.com/a.jpg"],
+    ["http://ae01.alicdn.com/a.jpg", "https://ae01.alicdn.com/a.jpg"],
+    ["//ae01.alicdn.com/a.jpg", "https://ae01.alicdn.com/a.jpg"],
+    ["  HTTP://ae01.alicdn.com/a.jpg ", "https://ae01.alicdn.com/a.jpg"],
+  ])("accepts %s as %s", (input, expected) => {
+    expect(normalizeSupplierImageUrl(input)).toBe(expected);
+  });
+
+  it.each([
+    "http://169.254.169.254/latest/meta-data/",
+    "https://evil.test/a.jpg",
+    "ftp://ae01.alicdn.com/a.jpg",
+    "not a url",
+  ])("drops %s", (input) => {
+    expect(normalizeSupplierImageUrl(input)).toBeNull();
   });
 });

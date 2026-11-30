@@ -94,6 +94,37 @@ describe("IngestService (Seam B)", () => {
     expect(second.itemNumber).toBe("#002");
   });
 
+  it("upgrades http supplier images and drops individual images outside the allowlist", async () => {
+    const op = await createOperator();
+    const { workspaceId } = await ensureWorkspace(op.client);
+    const [shop] = await listShopProfiles(op.client, workspaceId);
+
+    const result = await ingestAliExpressProduct(op.client, {
+      workspaceId,
+      shopProfileId: shop.id,
+      sourceUrl: "https://www.aliexpress.us/item/1005006213884777.html",
+      title: "Mixed image sources",
+      mainImages: ["https://ae01.alicdn.com/kf/Smain1.jpg", "https://evil.test/m.jpg"],
+      variationImages: [
+        { url: "https://evil.test/v.jpg", name: "Bad" },
+        { url: "//ae01.alicdn.com/kf/Svar1.jpg", name: "Good" },
+      ],
+      descriptionImages: ["http://ae01.alicdn.com/kf/Sdesc1.jpg", "http://169.254.169.254/x"],
+    });
+
+    expect(result.imageCounts).toEqual({ main: 1, variation: 1, description: 1 });
+    const { data: images } = await op.client
+      .from("product_images")
+      .select("role, remote_url, variation_name")
+      .eq("product_id", result.product.id)
+      .order("sort_index");
+    expect(images).toEqual([
+      { role: "main", remote_url: "https://ae01.alicdn.com/kf/Smain1.jpg", variation_name: null },
+      { role: "variation", remote_url: "https://ae01.alicdn.com/kf/Svar1.jpg", variation_name: "Good" },
+      { role: "description", remote_url: "https://ae01.alicdn.com/kf/Sdesc1.jpg", variation_name: null },
+    ]);
+  });
+
   it("ingests manual raw photos by uploading to R2 with storage_kind = 'r2'", async () => {
     const op = await createOperator();
     const { workspaceId } = await ensureWorkspace(op.client);

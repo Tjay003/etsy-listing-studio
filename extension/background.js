@@ -67,6 +67,9 @@ function cleanDescImageUrl(rawUrl) {
 
   if (imgUrl.startsWith("//")) {
     imgUrl = "https:" + imgUrl;
+  } else if (/^http:\/\//i.test(imgUrl)) {
+    // The server only accepts https supplier image URLs.
+    imgUrl = "https://" + imgUrl.slice(7);
   }
 
   const lower = imgUrl.toLowerCase();

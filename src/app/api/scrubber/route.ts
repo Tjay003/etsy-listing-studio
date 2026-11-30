@@ -7,15 +7,42 @@ import {
   mimeTypeForFormat,
 } from '@/services/image-metadata-scrubber';
 import { toHttpError } from '@/lib/http-errors';
+import { getApiAuthContext } from '@/lib/api-auth';
+import { createRateLimiter } from '@/lib/rate-limit';
+import { ValidationError } from '@/services/errors';
 
 const OUTPUT_FORMATS: OutputFormatChoice[] = ['keep', 'jpeg', 'png', 'webp'];
+const MAX_FILE_BYTES = 4 * 1024 * 1024;
+const ALLOWED_MIME_TYPES = new Set([
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/avif',
+  'image/gif',
+  'image/heic',
+]);
+
+// 60 files per minute per Workspace. In-memory: each function instance keeps
+// its own window and a cold start resets it.
+const limiter = createRateLimiter({ limit: 60, windowMs: 60_000 });
 
 /**
- * Cleans one image per request (Vercel caps bodies at 4.5 MB). The response
- * body is the cleaned image; the audit travels in the X-Scrub-Audit header.
+ * Cleans one image per request (Vercel caps bodies at 4.5 MB) for signed-in
+ * Operators. The response body is the cleaned image; the audit travels in the
+ * X-Scrub-Audit header.
  */
 export async function POST(request: Request) {
   try {
+    const auth = await getApiAuthContext(request);
+
+    // One file per request, so counting requests counts files.
+    if (!limiter.take(auth.workspaceId)) {
+      return NextResponse.json(
+        { error: 'Too many images. The Cleaner allows 60 files per minute.' },
+        { status: 429, headers: { 'Retry-After': '60' } },
+      );
+    }
+
     const formData = await request.formData();
     const files = [
       ...formData.getAll('file'),
@@ -35,12 +62,20 @@ export async function POST(request: Request) {
       );
     }
 
+    const [file] = files;
+    if (file.size > MAX_FILE_BYTES) {
+      throw new ValidationError('This file is over 4 MB. Resize it or use a smaller export.');
+    }
+    if (!ALLOWED_MIME_TYPES.has(file.type)) {
+      throw new ValidationError('Unsupported file type. Use JPEG, PNG, WebP, AVIF, GIF or HEIC.');
+    }
+
     const outputFormatRaw = formData.get('output_format')?.toString() || 'keep';
     const outputFormat = OUTPUT_FORMATS.includes(outputFormatRaw as OutputFormatChoice)
       ? (outputFormatRaw as OutputFormatChoice)
       : 'keep';
 
-    const buffer = Buffer.from(await files[0].arrayBuffer());
+    const buffer = Buffer.from(await file.arrayBuffer());
     const { sanitized_buffer, audit } = await sanitizeImageBuffer(buffer, {
       format: outputFormat,
       quality: 95,

@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 05 (migration order)
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** M12
 **Estimated Effort:** Low
 
@@ -29,3 +29,8 @@ Small correctness gaps found in the audit:
 
 ## Acceptance Criteria
 - Each item has a unit or integration test, and the five behaviours above are fixed.
+
+## Comments
+- Bearer requests: `X-Shop-Profile-Id` picks the active shop; a shop that isn't in the workspace gets 403. The extension sends it on ingest and job calls (`studioHeaders`). Test: `tests/integration/api-auth-shop-header.test.ts`.
+- Migration `20261130000005_protect_last_shop.sql`: the `protect_last_shop_profile` trigger blocks deleting a workspace's last shop (workspace deletes still cascade) and `ensure_workspace` recreates a default shop when there is none. New `deleteShopProfile` service returns ConflictError for the last shop (no UI calls it yet). Tests are in `workspace-and-shops.test.ts` and the SQL guardrails.
+- Scenes: count that isn't an integer -> 1; unknown provider -> ValidationError (422) before any reservation; each variant is saved on its own (a failed upload/insert skips it and cleans up its object), the reservation is settled for the number saved, and nothing is charged if none were saved. `generateScenesForProduct` now returns `{ variants, creditsDeducted }` with `creditsDeducted` from the settle RPC (0 if settlement failed). Tests are in `scene-generation-service.test.ts`.

@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 01
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** M4
 **Estimated Effort:** Low
 
@@ -20,3 +20,10 @@ No route sets `export const maxDuration`. Routes that call AI providers synchron
 
 ## Acceptance Criteria
 - Every provider call ends in either a saved result or a `failed` job, never a platform-killed request.
+
+## Comments
+- The six routes export `runtime = "nodejs"` and `maxDuration = 300`.
+- `src/lib/provider-timeout.ts`: one 240 s `AbortSignal.timeout` per provider phase (env `PROVIDER_TIMEOUT_MS` overrides it). It is shared across the Gemini->OpenAI Cloud copy fallback and across the per-image loop in both image adapters, so the phase as a whole stays under 300 s. In the image loops, a timeout after at least one finished render keeps the finished renders (they get settled through ticket 16's partial-save path). Cloud scene planning passes the same deadline.
+- Deviation: the Vercel plan isn't confirmed. The project is under the `jemuzus-projects` team scope and the Vercel MCP needs team authorization. MEMORY.md records that 300 s is the Hobby/Fluid maximum, so it is safe on every plan.
+- The deadline covers only the provider phase. Evidence-sheet image fetches before it have their own 15 s per-image timeout, so a very slow fetch phase plus a 240 s provider call could still come close to 300 s.
+- Test: `tests/unit/provider-timeouts.test.ts`.

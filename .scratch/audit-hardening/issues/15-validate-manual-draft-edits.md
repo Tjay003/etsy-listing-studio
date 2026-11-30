@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 06
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** M7
 **Estimated Effort:** Low
 
@@ -27,3 +27,9 @@
 
 ## Acceptance Criteria
 - A saved draft always passes the same rules as an AI-generated one.
+
+## Comments
+- PATCH route validates with zod (title <=140, tags <=13 strings, each trimmed 1-20 chars, at least one field; 422 otherwise), then runs `validateCopywritingDraft` on the merged draft with the shop's `banned_language`: blocking issues -> 422 `{ error, issues }`, warnings saved to `validation_issues`.
+- An approved draft whose fields actually change goes to `needs_review`; the response has `reapprovalRequired` and the copy pane shows "Edited — approve again" (toast + status text, no styling changes).
+- The whole merged draft is validated, so an old draft that already broke a rule can't be saved until that rule is fixed too.
+- Test: `tests/unit/draft-patch-route.test.ts`.

@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** H5
 **Estimated Effort:** Low
 
@@ -30,3 +30,9 @@ Related: `r2_key` on `product_images` is also member-writable, so a member can p
 
 ## Acceptance Criteria
 - The server only fetches images from supplier CDNs or the workspace's own storage prefix, within 15 s and 15 MB.
+
+## Comments
+- 2026-11-30: `fetchImageBuffer` now allowlists `remote_cdn` hosts (exported `isAllowedImageUrl`, `https:` only, no userinfo, subdomains of `alicdn.com`, `aliexpress-media.com`, `aliexpress.com`, `aliexpress.us`). It uses `redirect: "manual"` and follows at most 2 redirects, re-checking the host on each. It has a 15 s `AbortSignal.timeout` covering every hop and the body, rejects a `Content-Length` over 15 MB, aborts a streamed body over 15 MB, and requires an `image/*` content type. New `UnsupportedImageSourceError` in `src/services/errors.ts` extends `ValidationError`, so `toHttpError` maps it to 422.
+- `ImageFetchSource.workspaceId` is a required (nullable) field, so every caller has to pass it: `r2` keys must start with `workspaces/<workspaceId>/`, and a missing id refuses all `r2` reads. Callers pass the job, row or route workspace: `copywriting-service`, `evidence-sheet` (`options.workspaceId`), `scene-generation-service`, `scene-prompt-service` (new `workspaceId` option on `buildPromptPackZip`, field on `BatchFlowAgentZipEntry`; `buildCleanScenesZip` uses its param), and `listing-pack-export-service` (new `workspaceId` on `CreateListingPackOptions`). The 4 export routes pass `authCtx.workspaceId`.
+- `ingestAliExpressProduct` rejects the whole ingest (422) if any main, variation or description URL fails the allowlist, before touching the DB. Extra test: `tests/unit/ingest-image-allowlist.test.ts`.
+- Side effect: listing-pack exports no longer fetch a scene's `public_url` when it is a `/api/storage/...` or `R2_PUBLIC_BASE_URL` link. Those variants always have an `r2_key`, which is fetched first, so this is not a regression in practice.

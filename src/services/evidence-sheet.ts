@@ -138,6 +138,7 @@ export async function prepareEvidenceSheet(
           storageKind: item.storage_kind || "remote_cdn",
           remoteUrl: item.remote_url,
           r2Key: item.r2_key,
+          workspaceId: options.workspaceId,
         });
         imgBuffer = fetched.buffer;
       } catch (err) {

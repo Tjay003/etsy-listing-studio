@@ -44,6 +44,7 @@ export async function GET(
       shopProfile: product.shop_profile,
       draft,
       sceneVariants,
+      workspaceId: authCtx.workspaceId,
     });
 
     return new Response(pack.zipBuffer, {

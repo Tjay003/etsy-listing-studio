@@ -51,6 +51,8 @@ export interface CreateListingPackOptions {
   draft?: ListingExportDraft | null;
   sceneVariants?: ListingExportVariant[] | null;
   fetchImage?: typeof fetchImageBuffer;
+  /** Workspace that owns the scenes; `r2` keys outside it are refused. */
+  workspaceId?: string | null;
 }
 
 export interface CreateBatchListingPacksOptions {
@@ -210,7 +212,7 @@ export async function createListingPackZip(options: CreateListingPackOptions): P
   filename: string;
   imageCount: number;
 }> {
-  const { product, shopProfile, draft, sceneVariants, fetchImage } = options;
+  const { product, shopProfile, draft, sceneVariants, fetchImage, workspaceId } = options;
   const fetchImpl = fetchImage || fetchImageBuffer;
 
   const zip = new JSZip();
@@ -237,12 +239,14 @@ export async function createListingPackZip(options: CreateListingPackOptions): P
         const fetchRes = await fetchImpl({
           storageKind: "r2",
           r2Key: variant.r2_key,
+          workspaceId,
         });
         rawBuffer = fetchRes.buffer;
       } else if (variant.public_url) {
         const fetchRes = await fetchImpl({
           storageKind: "remote_cdn",
           remoteUrl: variant.public_url,
+          workspaceId,
         });
         rawBuffer = fetchRes.buffer;
       } else {
@@ -330,12 +334,14 @@ export async function createBatchListingPacksZip(options: CreateBatchListingPack
           const fetchRes = await fetchImpl({
             storageKind: "r2",
             r2Key: variant.r2_key,
+            workspaceId: item.workspaceId,
           });
           rawBuffer = fetchRes.buffer;
         } else if (variant.public_url) {
           const fetchRes = await fetchImpl({
             storageKind: "remote_cdn",
             remoteUrl: variant.public_url,
+            workspaceId: item.workspaceId,
           });
           rawBuffer = fetchRes.buffer;
         } else {

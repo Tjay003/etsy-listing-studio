@@ -994,6 +994,7 @@ async function generateCopywritingDraftWithVision(
           storageKind: pImg.storage_kind,
           remoteUrl: pImg.remote_url,
           r2Key: pImg.r2_key,
+          workspaceId: context.job.workspace_id,
         });
         images64.push({
           mimeType: fetched.contentType || "image/jpeg",

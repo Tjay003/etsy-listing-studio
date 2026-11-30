@@ -135,6 +135,7 @@ export async function generateScenesForProduct(
     storageKind: refImage.storage_kind,
     remoteUrl: refImage.remote_url,
     r2Key: refImage.r2_key,
+    workspaceId,
   });
 
   // 4. Construct prompt

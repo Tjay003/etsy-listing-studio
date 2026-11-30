@@ -56,6 +56,7 @@ export async function POST(
         shopProfile: prod.shop_profile,
         draft: bundle.draft,
         sceneVariants: bundle.sceneVariants,
+        workspaceId: authCtx.workspaceId,
       };
     });
 

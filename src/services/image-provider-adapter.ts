@@ -1,5 +1,10 @@
 import sharp from "sharp";
 import { PROVIDER_UNIT_COSTS, type ImageProviderId } from "@/lib/ai-usage-pricing";
+import {
+  describeProviderError,
+  isProviderTimeout,
+  providerDeadline,
+} from "@/lib/provider-timeout";
 
 export { PROVIDER_UNIT_COSTS, type ImageProviderId };
 
@@ -317,6 +322,7 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
 
     // OpenAI /v1/images/edits endpoint
     const url = "https://api.openai.com/v1/images/edits";
+    const signal = providerDeadline();
 
     for (let i = 0; i < count; i++) {
       const formData = new FormData();
@@ -341,22 +347,30 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
         );
       }
 
-      const res = await this.fetchFn(url, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${this.apiKey}`,
-        },
-        body: formData,
-      });
+      let json: { data?: Array<{ b64_json?: string }> };
+      try {
+        const res = await this.fetchFn(url, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${this.apiKey}`,
+          },
+          body: formData,
+          signal,
+        });
 
-      if (!res.ok) {
-        const errorText = await res.text();
-        throw new Error(
-          `OpenAI image generation failed (${res.status}): ${errorText}`
-        );
+        if (!res.ok) {
+          const errorText = await res.text();
+          throw new Error(
+            `OpenAI image generation failed (${res.status}): ${errorText}`
+          );
+        }
+
+        json = await res.json();
+      } catch (err) {
+        // Out of time: keep the renders already paid for.
+        if (isProviderTimeout(err) && results.length > 0) break;
+        throw describeProviderError(err, "OpenAI image");
       }
-
-      const json = await res.json();
       const b64 = json.data?.[0]?.b64_json;
       if (!b64) {
         throw new Error("OpenAI image generation returned empty data");
@@ -416,6 +430,7 @@ export class GoogleNanoBananaProvider implements ImageProviderAdapter {
 
     const base64Image = input.referenceImage.toString("base64");
     const mimeType = input.referenceMimeType || "image/png";
+    const signal = providerDeadline();
 
     for (let i = 0; i < count; i++) {
       const payload = {
@@ -439,22 +454,34 @@ export class GoogleNanoBananaProvider implements ImageProviderAdapter {
         },
       };
 
-      const res = await this.fetchFn(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      });
+      let json: {
+        candidates?: Array<{
+          content?: { parts?: Array<{ inlineData?: { data?: string } }> };
+        }>;
+      };
+      try {
+        const res = await this.fetchFn(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payload),
+          signal,
+        });
 
-      if (!res.ok) {
-        const errorText = await res.text();
-        throw new Error(
-          `Google NanoBanana image generation failed (${res.status}): ${errorText}`
-        );
+        if (!res.ok) {
+          const errorText = await res.text();
+          throw new Error(
+            `Google NanoBanana image generation failed (${res.status}): ${errorText}`
+          );
+        }
+
+        json = await res.json();
+      } catch (err) {
+        // Out of time: keep the renders already paid for.
+        if (isProviderTimeout(err) && results.length > 0) break;
+        throw describeProviderError(err, "Google NanoBanana");
       }
-
-      const json = await res.json();
       const part = json.candidates?.[0]?.content?.parts?.[0];
       const b64 = part?.inlineData?.data;
       if (!b64) {

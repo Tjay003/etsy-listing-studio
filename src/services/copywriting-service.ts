@@ -29,6 +29,7 @@ import {
 } from "@/lib/ai-usage-pricing";
 import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
 import { fetchImageBuffer } from "@/lib/image-fetch";
+import { describeProviderError, providerDeadline } from "@/lib/provider-timeout";
 
 export interface JobRecord {
   id: string;
@@ -845,7 +846,8 @@ type VisionGenerationResult = {
 async function callGeminiVision(
   apiKey: string,
   prompt: string,
-  images: VisionImage[]
+  images: VisionImage[],
+  signal: AbortSignal
 ): Promise<VisionGenerationResult> {
   const model = getGeminiCopyModel();
   const parts: any[] = [
@@ -862,6 +864,7 @@ async function callGeminiVision(
         contents: [{ parts }],
         generationConfig: { responseMimeType: "application/json", temperature: 0.2 },
       }),
+      signal,
     }
   );
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
@@ -891,7 +894,8 @@ async function callGeminiVision(
 async function callOpenAiVision(
   apiKey: string,
   prompt: string,
-  images: VisionImage[]
+  images: VisionImage[],
+  signal: AbortSignal
 ): Promise<VisionGenerationResult> {
   const model = process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini";
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -915,6 +919,7 @@ async function callOpenAiVision(
         },
       ],
     }),
+    signal,
   });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const json = await response.json();
@@ -1012,18 +1017,20 @@ async function generateCopywritingDraftWithVision(
     }
 
     const errors: string[] = [];
+    // One deadline for both providers keeps the fallback under the route limit.
+    const signal = providerDeadline();
     if (geminiKey) {
       try {
-        return await callGeminiVision(geminiKey, prompt, images64);
+        return await callGeminiVision(geminiKey, prompt, images64, signal);
       } catch (e) {
-        errors.push(`Gemini: ${(e as Error).message}`);
+        errors.push(`Gemini: ${(describeProviderError(e, "Gemini") as Error).message}`);
       }
     }
     if (openaiKey) {
       try {
-        return await callOpenAiVision(openaiKey, prompt, images64);
+        return await callOpenAiVision(openaiKey, prompt, images64, signal);
       } catch (e) {
-        errors.push(`OpenAI: ${(e as Error).message}`);
+        errors.push(`OpenAI: ${(describeProviderError(e, "OpenAI") as Error).message}`);
       }
     }
     if (!allowMock) {

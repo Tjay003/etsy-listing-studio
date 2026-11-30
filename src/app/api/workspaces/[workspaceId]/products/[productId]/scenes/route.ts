@@ -7,6 +7,11 @@ import {
 } from "@/services/scene-generation-service";
 import { toHttpError } from "@/lib/http-errors";
 
+// Provider calls / ZIP builds can take minutes; provider fetches time out
+// at 240 s (src/lib/provider-timeout.ts) so the job fails before this limit.
+export const runtime = "nodejs";
+export const maxDuration = 300;
+
 export async function GET(
   request: Request,
   { params }: { params: { workspaceId: string; productId: string } }

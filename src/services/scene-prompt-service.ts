@@ -17,6 +17,7 @@ import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet
 import { sanitizeImageBuffer } from "./image-metadata-scrubber";
 import type { SceneVariantRecord } from "./scene-generation-service";
 import { getStorageService } from "./storage-service";
+import { providerDeadline } from "@/lib/provider-timeout";
 import { fetchImageBuffer } from "@/lib/image-fetch";
 import {
   ScenePromptOutputSchema,
@@ -1090,6 +1091,8 @@ async function runCloudScenePlanning(
 
   let rawText = "";
   let usage = { model: "", promptTokens: 0, outputTokens: 0, thinkingTokens: 0 };
+  // Times out before the route's maxDuration so the caller can fail the job.
+  const signal = providerDeadline();
   if (openaiKey) {
     const model = process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini";
     const res = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -1118,6 +1121,7 @@ async function runCloudScenePlanning(
           },
         ],
       }),
+      signal,
     });
     if (!res.ok) {
       const errText = await res.text();
@@ -1165,6 +1169,7 @@ async function runCloudScenePlanning(
             responseMimeType: "application/json",
           },
         }),
+        signal,
       }
     );
     if (!res.ok) {

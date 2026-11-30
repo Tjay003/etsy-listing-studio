@@ -5,7 +5,9 @@ import {
   releaseReservation,
   settleReservation,
 } from "./credit-wallet-service";
-import { calculateTokenUsdCost, getGeminiCopyModel, usdToCredits } from "@/lib/ai-usage-pricing";
+import { calculateTokenUsdCost, usdToCredits } from "@/lib/ai-usage-pricing";
+import { describeProviderError, providerDeadline } from "@/lib/provider-timeout";
+import { callGeminiVisionText, callOpenAiVisionText } from "./cloud-vision-client";
 
 export interface InspoImage {
   buffer: Buffer;
@@ -31,8 +33,6 @@ const THEME_INSTRUCTION = [
   'Respond with ONLY a strict raw JSON object matching {"theme":"..."} (no markdown fences, no extra commentary).',
 ].join("\n");
 
-const PROVIDER_TIMEOUT_MS = 120_000;
-
 function parseTheme(rawText: string): string {
   const trimmed = rawText.trim();
   const candidates = [trimmed];
@@ -53,89 +53,46 @@ function parseTheme(rawText: string): string {
   throw new Error("Cloud vision response did not contain a Scene Design Theme.");
 }
 
-async function callOpenAi(key: string, images: InspoImage[]): Promise<{ rawText: string; usage: CallUsage }> {
-  const model = process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini";
-  const res = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
-    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-    body: JSON.stringify({
-      model,
-      temperature: 0.4,
-      response_format: { type: "json_object" },
-      messages: [
-        {
-          role: "user",
-          content: [
-            { type: "text", text: THEME_INSTRUCTION },
-            ...images.map((img) => ({
-              type: "image_url",
-              image_url: { url: `data:${img.mimeType};base64,${img.buffer.toString("base64")}` },
-            })),
-          ],
-        },
-      ],
-    }),
+async function analyzeWith(
+  provider: "OpenAI" | "Gemini",
+  key: string,
+  images: InspoImage[],
+  signal: AbortSignal
+): Promise<{ theme: string; usage: CallUsage }> {
+  const call = provider === "OpenAI" ? callOpenAiVisionText : callGeminiVisionText;
+  const { text, usage } = await call(key, {
+    prompt: THEME_INSTRUCTION,
+    images: images.map((img) => ({ mimeType: img.mimeType, data: img.buffer.toString("base64") })),
+    temperature: 0.4,
+    signal,
   });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`OpenAI theme analysis failed (${res.status}): ${errText.slice(0, 300)}`);
-  }
-  const json = (await res.json()) as {
-    choices?: Array<{ message?: { content?: string | null } }>;
-    usage?: { prompt_tokens?: number; completion_tokens?: number };
-  };
-  return {
-    rawText: json.choices?.[0]?.message?.content || "",
-    usage: {
-      model,
-      promptTokens: Number(json.usage?.prompt_tokens ?? 0),
-      outputTokens: Number(json.usage?.completion_tokens ?? 0),
-      thinkingTokens: 0,
-    },
-  };
+  return { theme: parseTheme(text), usage };
 }
 
-async function callGemini(key: string, images: InspoImage[]): Promise<{ rawText: string; usage: CallUsage }> {
-  const model = getGeminiCopyModel();
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-      signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
-      body: JSON.stringify({
-        contents: [
-          {
-            parts: [
-              { text: THEME_INSTRUCTION },
-              ...images.map((img) => ({
-                inline_data: { mime_type: img.mimeType, data: img.buffer.toString("base64") },
-              })),
-            ],
-          },
-        ],
-        generationConfig: { temperature: 0.4, responseMimeType: "application/json" },
-      }),
+/**
+ * OpenAI first, Gemini as fallback, both under one provider deadline. Throws
+ * one error naming every provider that failed.
+ */
+async function generateTheme(
+  openaiKey: string | undefined,
+  geminiKey: string | undefined,
+  images: InspoImage[]
+): Promise<{ theme: string; usage: CallUsage }> {
+  const signal = providerDeadline();
+  const errors: string[] = [];
+  const attempts: Array<["OpenAI" | "Gemini", string | undefined]> = [
+    ["OpenAI", openaiKey],
+    ["Gemini", geminiKey],
+  ];
+  for (const [provider, key] of attempts) {
+    if (!key) continue;
+    try {
+      return await analyzeWith(provider, key, images, signal);
+    } catch (err) {
+      errors.push(`${provider}: ${(describeProviderError(err, provider) as Error).message}`);
     }
-  );
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini theme analysis failed (${res.status}): ${errText.slice(0, 300)}`);
   }
-  const json = (await res.json()) as {
-    candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-    usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number; thoughtsTokenCount?: number };
-  };
-  return {
-    rawText: json.candidates?.[0]?.content?.parts?.[0]?.text || "",
-    usage: {
-      model,
-      promptTokens: Number(json.usageMetadata?.promptTokenCount ?? 0),
-      outputTokens: Number(json.usageMetadata?.candidatesTokenCount ?? 0),
-      thinkingTokens: Number(json.usageMetadata?.thoughtsTokenCount ?? 0),
-    },
-  };
+  throw new Error(`Cloud theme analysis failed. ${errors.join(" | ")}`);
 }
 
 /**
@@ -160,9 +117,7 @@ export async function analyzeInspoTheme(
   let theme: string;
   let usage: CallUsage;
   try {
-    const result = openaiKey ? await callOpenAi(openaiKey, images) : await callGemini(geminiKey!, images);
-    usage = result.usage;
-    theme = parseTheme(result.rawText);
+    ({ theme, usage } = await generateTheme(openaiKey, geminiKey, images));
   } catch (err) {
     await releaseReservation(reservationId);
     throw err;

@@ -29,6 +29,12 @@ import {
 } from "@/lib/ai-usage-pricing";
 import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
 import { fetchImageBuffer } from "@/lib/image-fetch";
+import {
+  callGeminiVisionText,
+  callOpenAiVisionText,
+  type VisionImage,
+  type VisionTextResult,
+} from "./cloud-vision-client";
 import { describeProviderError, providerDeadline } from "@/lib/provider-timeout";
 
 export interface JobRecord {
@@ -822,7 +828,6 @@ export async function executeDirectApiJob(
 
 export const executeDirectApiCopywriting = executeDirectApiJob;
 
-type VisionImage = { mimeType: string; data: string };
 
 function parseDraftJson(text: string): CopywritingResultDraftV1 {
   const parsed = JSON.parse(text);
@@ -843,52 +848,28 @@ type VisionGenerationResult = {
   usage: VisionUsage;
 };
 
+function toVisionGenerationResult({ text, usage }: VisionTextResult): VisionGenerationResult {
+  return {
+    draft: parseDraftJson(text),
+    usage: { ...usage, estimatedUsdCost: calculateTokenUsdCost(usage.model, usage) },
+  };
+}
+
 async function callGeminiVision(
   apiKey: string,
   prompt: string,
   images: VisionImage[],
   signal: AbortSignal
 ): Promise<VisionGenerationResult> {
-  const model = getGeminiCopyModel();
-  const parts: any[] = [
-    { text: prompt },
-    ...images.map((i) => ({ inlineData: { mimeType: i.mimeType, data: i.data } })),
-  ];
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: COPYWRITING_SYSTEM_PROMPT }] },
-        contents: [{ parts }],
-        generationConfig: { responseMimeType: "application/json", temperature: 0.2 },
-      }),
+  return toVisionGenerationResult(
+    await callGeminiVisionText(apiKey, {
+      systemPrompt: COPYWRITING_SYSTEM_PROMPT,
+      prompt,
+      images,
+      temperature: 0.2,
       signal,
-    }
+    })
   );
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const json = await response.json();
-  const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-  if (!text) throw new Error("Empty response.");
-  const meta = json.usageMetadata ?? {};
-  const promptTokens = Number(meta.promptTokenCount ?? 0);
-  const outputTokens = Number(meta.candidatesTokenCount ?? 0);
-  const thinkingTokens = Number(meta.thoughtsTokenCount ?? 0);
-  return {
-    draft: parseDraftJson(text),
-    usage: {
-      model,
-      promptTokens,
-      outputTokens,
-      thinkingTokens,
-      estimatedUsdCost: calculateTokenUsdCost(model, {
-        promptTokens,
-        outputTokens,
-        thinkingTokens,
-      }),
-    },
-  };
 }
 
 async function callOpenAiVision(
@@ -897,50 +878,15 @@ async function callOpenAiVision(
   images: VisionImage[],
   signal: AbortSignal
 ): Promise<VisionGenerationResult> {
-  const model = process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini";
-  const response = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${apiKey}` },
-    body: JSON.stringify({
-      model,
+  return toVisionGenerationResult(
+    await callOpenAiVisionText(apiKey, {
+      systemPrompt: COPYWRITING_SYSTEM_PROMPT,
+      prompt,
+      images,
       temperature: 0.2,
-      response_format: { type: "json_object" },
-      messages: [
-        { role: "system", content: COPYWRITING_SYSTEM_PROMPT },
-        {
-          role: "user",
-          content: [
-            { type: "text", text: prompt },
-            ...images.map((i) => ({
-              type: "image_url",
-              image_url: { url: `data:${i.mimeType};base64,${i.data}` },
-            })),
-          ],
-        },
-      ],
-    }),
-    signal,
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const json = await response.json();
-  const text = json.choices?.[0]?.message?.content;
-  if (!text) throw new Error("Empty response.");
-  const usage = json.usage ?? {};
-  const promptTokens = Number(usage.prompt_tokens ?? 0);
-  const outputTokens = Number(usage.completion_tokens ?? 0);
-  return {
-    draft: parseDraftJson(text),
-    usage: {
-      model,
-      promptTokens,
-      outputTokens,
-      thinkingTokens: 0,
-      estimatedUsdCost: calculateTokenUsdCost(model, {
-        promptTokens,
-        outputTokens,
-      }),
-    },
-  };
+      signal,
+    })
+  );
 }
 
 async function generateCopywritingDraftWithVision(

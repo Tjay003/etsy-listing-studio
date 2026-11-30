@@ -126,8 +126,8 @@ describe("analyzeInspoTheme (Cloud vision)", () => {
     const parts = body.contents[0].parts;
     expect(parts[0].text).toContain('{"theme"');
     expect(parts.slice(1)).toEqual([
-      { inline_data: { mime_type: "image/png", data: Buffer.from("img-one").toString("base64") } },
-      { inline_data: { mime_type: "image/jpeg", data: Buffer.from("img-two").toString("base64") } },
+      { inlineData: { mimeType: "image/png", data: Buffer.from("img-one").toString("base64") } },
+      { inlineData: { mimeType: "image/jpeg", data: Buffer.from("img-two").toString("base64") } },
     ]);
 
     expect(reservations).toHaveLength(1);
@@ -145,9 +145,41 @@ describe("analyzeInspoTheme (Cloud vision)", () => {
     const { db, ledger, reservations } = createMockDb(1000);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("boom", { status: 500 }));
 
-    await expect(analyzeInspoTheme(db, "ws-1", images)).rejects.toThrow(/Gemini theme analysis failed/);
+    await expect(analyzeInspoTheme(db, "ws-1", images)).rejects.toThrow(/theme analysis failed\. Gemini: HTTP 500/);
     expect(reservations[0]).toMatchObject({ settled: true, actual: 0 });
     expect(ledger).toHaveLength(0);
+  });
+
+  it("falls back to Gemini when OpenAI fails, under one shared deadline", async () => {
+    process.env.OPENAI_API_KEY = "openai-key";
+    const { db, reservations } = createMockDb(1000);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("down", { status: 503 }))
+      .mockResolvedValueOnce(geminiThemeResponse("Warm dusk light."));
+
+    const result = await analyzeInspoTheme(db, "ws-1", images);
+
+    expect(result.theme).toBe("Warm dusk light.");
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const [openAiUrl, openAiInit] = fetchSpy.mock.calls[0] as [string, RequestInit];
+    const [geminiUrl, geminiInit] = fetchSpy.mock.calls[1] as [string, RequestInit];
+    expect(openAiUrl).toContain("api.openai.com");
+    expect(geminiUrl).toContain("generativelanguage.googleapis.com");
+    expect(openAiInit.signal).toBeInstanceOf(AbortSignal);
+    expect(geminiInit.signal).toBe(openAiInit.signal);
+    expect(reservations[0]).toMatchObject({ settled: true, actual: 8 });
+  });
+
+  it("names both providers when OpenAI and Gemini both fail", async () => {
+    process.env.OPENAI_API_KEY = "openai-key";
+    const { db, reservations } = createMockDb(1000);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("x", { status: 500 }));
+
+    await expect(analyzeInspoTheme(db, "ws-1", images)).rejects.toThrow(
+      /OpenAI: HTTP 500 \| Gemini: HTTP 500/
+    );
+    expect(reservations[0]).toMatchObject({ settled: true, actual: 0 });
   });
 
   it("releases the reservation when the response has no theme", async () => {

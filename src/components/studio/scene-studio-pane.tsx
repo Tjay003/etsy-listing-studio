@@ -41,6 +41,13 @@ import {
   buildFlowAgentBrief,
   type PromptPackExportMode,
 } from "@/lib/scene-flow-agent";
+import {
+  OVERSIZE_UPLOAD_MESSAGE,
+  errorMessageOf,
+  findOversizedFile,
+  readJsonOrThrow,
+  uploadFilesOneByOne,
+} from "@/lib/single-file-upload";
 
 export interface StudioProductImage {
   id: string;
@@ -244,10 +251,10 @@ export function SceneStudioPane({
         `/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts`,
         { method: "POST" }
       );
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to queue I2I prompt generation");
-      }
+      const data = await readJsonOrThrow<{ job?: JobRecord }>(
+        res,
+        "Failed to queue I2I prompt generation"
+      );
       if (data.job) {
         setPromptJob(data.job);
       } else {
@@ -280,8 +287,7 @@ export function SceneStudioPane({
         }
       );
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to save reference image swap");
+        throw new Error(await errorMessageOf(res, "Failed to save reference image swap"));
       }
     } catch (err: unknown) {
       setPromptPack(previous);
@@ -312,8 +318,7 @@ export function SceneStudioPane({
         }
       );
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to save reference image swap");
+        throw new Error(await errorMessageOf(res, "Failed to save reference image swap"));
       }
     } catch (err: unknown) {
       setPromptPack(previous);
@@ -360,8 +365,7 @@ export function SceneStudioPane({
         }
       );
       if (!res.ok) {
-        const data = await res.json();
-        throw new Error(data.error || "Failed to save edited prompt");
+        throw new Error(await errorMessageOf(res, "Failed to save edited prompt"));
       }
     } catch (err: unknown) {
       setPromptError(
@@ -394,15 +398,18 @@ export function SceneStudioPane({
           }),
         }
       );
-      const data = await res.json();
       if (!res.ok) {
         if (res.status === 402) {
           throw new Error(
             "0 credits remaining in your Credit Wallet. Request a Credit Grant in Settings or use Flow Agent ($0)."
           );
         }
-        throw new Error(data.error || "Cloud generation failed");
+        throw new Error(await errorMessageOf(res, "Cloud generation failed"));
       }
+      const data = await readJsonOrThrow<{ variants?: SceneVariantRecord[] }>(
+        res,
+        "Cloud generation failed"
+      );
 
       const created: SceneVariantRecord[] = data.variants || [];
       setVariants((prev) => {
@@ -459,39 +466,60 @@ export function SceneStudioPane({
       return;
     }
 
+    const oversized = findOversizedFile(files);
+    if (oversized) {
+      setBatchUploadError(`${oversized.name}: ${OVERSIZE_UPLOAD_MESSAGE}`);
+      return;
+    }
+
     setIsUploadingBatch(true);
     setBatchUploadError(null);
     setBatchUploadSuccess(null);
 
     try {
-      const formData = new FormData();
-      for (const file of files) {
-        formData.append("files", file);
-      }
+      // One file per request (Vercel body limit), two at a time; results are
+      // merged into the grid as each one arrives.
+      let merged = variants;
+      let savedCount = 0;
+      const failures: string[] = [];
 
-      const res = await fetch(
-        `/api/workspaces/${workspaceId}/products/${product.id}/scenes/batch-upload`,
+      await uploadFilesOneByOne(
+        files,
+        async (file) => {
+          const formData = new FormData();
+          formData.append("files", file);
+          const res = await fetch(
+            `/api/workspaces/${workspaceId}/products/${product.id}/scenes/batch-upload`,
+            { method: "POST", body: formData }
+          );
+          const data = await readJsonOrThrow<{ variants?: SceneVariantRecord[] }>(
+            res,
+            "Failed to upload and scrub scene"
+          );
+          return data.variants ?? [];
+        },
         {
-          method: "POST",
-          body: formData,
+          concurrency: 2,
+          onSettled: (index, result) => {
+            if (!result.ok) {
+              failures.push(`${files[index].name}: ${result.error.message}`);
+              setBatchUploadError(failures.join(" "));
+              return;
+            }
+            const uploadedIds = new Set(result.value.map((v) => v.id));
+            merged = [...result.value, ...merged.filter((v) => !uploadedIds.has(v.id))];
+            savedCount += result.value.length;
+            setVariants(merged);
+            onVariantsUpdated?.(merged);
+          },
         }
       );
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || "Failed to upload and scrub scenes");
-      }
 
-      const uploaded: SceneVariantRecord[] = data.variants || [];
-      const existingIds = new Set(uploaded.map((v) => v.id));
-      const merged = [
-        ...uploaded,
-        ...variants.filter((v) => !existingIds.has(v.id)),
-      ];
-      setVariants(merged);
-      onVariantsUpdated?.(merged);
-      setBatchUploadSuccess(
-        `Scrubbed & saved ${uploaded.length} clean ${uploaded.length === 1 ? "scene" : "scenes"}`
-      );
+      if (savedCount > 0) {
+        setBatchUploadSuccess(
+          `Scrubbed & saved ${savedCount} clean ${savedCount === 1 ? "scene" : "scenes"}`
+        );
+      }
     } catch (err: unknown) {
       setBatchUploadError(
         err instanceof Error ? err.message : "Batch upload failed"
@@ -578,8 +606,7 @@ export function SceneStudioPane({
       );
 
       if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.error || "Failed to update approval");
+        throw new Error(await errorMessageOf(res, "Failed to update approval"));
       }
 
       const updated = variants.map((v) =>
@@ -607,8 +634,7 @@ export function SceneStudioPane({
       );
 
       if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.error || "Failed to discard variant");
+        throw new Error(await errorMessageOf(res, "Failed to discard variant"));
       }
 
       const updated = variants.filter((v) => v.id !== variantId);

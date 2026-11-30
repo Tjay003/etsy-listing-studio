@@ -238,6 +238,16 @@ async function harvestTabProduct(tabId, tabUrl) {
 // ------------------------------------------
 // 2. HELPER: UPLOAD SCRAPED PRODUCT
 // ------------------------------------------
+// Bearer requests carry the selected Shop Profile so ingests land in it.
+function studioHeaders(session) {
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${session.accessToken}`,
+  };
+  if (session.activeShop?.id) headers["X-Shop-Profile-Id"] = session.activeShop.id;
+  return headers;
+}
+
 async function uploadScrapedProduct(scrapedData, tabUrl, tabId) {
   const localData = await chrome.storage.local.get(["studioSession"]);
   const session = localData.studioSession;
@@ -282,10 +292,7 @@ async function uploadScrapedProduct(scrapedData, tabUrl, tabId) {
   const targetUrl = `${studioUrl}/api/workspaces/${workspaceId}/products/ingest`;
   const res = await fetch(targetUrl, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${session.accessToken}`,
-    },
+    headers: studioHeaders(session),
     body: JSON.stringify(payload),
   });
 
@@ -309,10 +316,7 @@ async function enqueueCopywritingJob(productId) {
   const studioUrl = getStudioUrl(session);
   const res = await fetch(`${studioUrl}/api/workspaces/${session.workspace.id}/jobs`, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${session.accessToken}`,
-    },
+    headers: studioHeaders(session),
     body: JSON.stringify({ productId, kind: "copywriting.create" }),
   });
   if (!res.ok) {

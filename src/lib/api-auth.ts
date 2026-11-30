@@ -9,6 +9,8 @@ import {
   WORKER_TOKEN_PREFIX,
 } from "@/services/worker-token-service";
 
+export const SHOP_PROFILE_HEADER = "x-shop-profile-id";
+
 export interface ApiAuthContext {
   client: SupabaseClient;
   user: { id: string; email: string };
@@ -80,11 +82,22 @@ export async function getApiAuthContext(
       throw new ForbiddenError("Unauthorized workspace access");
     }
 
+    // Bearer callers (the extension) have no shop cookie; they name their
+    // selected Shop Profile in a header instead.
+    const requestedShopId = request.headers.get(SHOP_PROFILE_HEADER)?.trim();
+    let activeShop: (typeof ctx.shopProfiles)[number] | undefined = ctx.shopProfiles[0];
+    if (requestedShopId) {
+      activeShop = ctx.shopProfiles.find((s) => s.id === requestedShopId);
+      if (!activeShop) {
+        throw new ForbiddenError("Shop profile not found in this workspace");
+      }
+    }
+
     return {
       client,
       user: { id: data.user.id, email: data.user.email ?? "" },
       workspaceId: ctx.workspace.id,
-      activeShopId: ctx.shopProfiles[0]?.id || "",
+      activeShopId: activeShop?.id || "",
       authMethod: "session",
     };
   }

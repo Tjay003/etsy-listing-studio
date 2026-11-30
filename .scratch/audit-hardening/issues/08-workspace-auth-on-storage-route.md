@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 06
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** H4
 **Estimated Effort:** Low
 
@@ -27,3 +27,7 @@
 ## Acceptance Criteria
 - A signed-out request and a cross-workspace request both fail.
 - Studio, Catalog and scraped-details images still load for the owner.
+
+## Comments
+- 2026-11-30: `GET /api/storage/[...key]` now calls `getApiAuthContext` (errors via `toHttpError`, so signed-out is 401) and serves only keys under `workspaces/<ctx.workspaceId>/`; anything else is 404. Added `Vary: Cookie`; `Cache-Control` unchanged. `.env.example` documents that `R2_PUBLIC_BASE_URL` must stay unset in production.
+- Consumers checked: every `/api/storage/...` URL is a same-origin `<img>` in the app (Studio, Catalog, scraped-details, scene pane). The listing pack embeds image bytes server-side, and the extension popup and Sheets export don't load storage URLs, so no signed URLs were needed. All key builders (`ingest-service.ts`, `scene-generation-service.ts`, `scene-prompt-service.ts`) already write under `workspaces/<ws>/`.

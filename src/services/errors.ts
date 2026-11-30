@@ -50,6 +50,18 @@ export class ValidationError extends Error {
   }
 }
 
+/**
+ * An image source the server refuses to read: a non-allowlisted or non-https
+ * URL, too many redirects, an oversized or non-image body, or a storage key
+ * outside the row's own Workspace. Maps to 422 via `ValidationError`.
+ */
+export class UnsupportedImageSourceError extends ValidationError {
+  constructor(message: string) {
+    super(message);
+    this.name = "UnsupportedImageSourceError";
+  }
+}
+
 /** Thrown when a result draft has blocking validation issues or warnings (422). */
 export class DraftValidationError extends Error {
   constructor(message: string) {

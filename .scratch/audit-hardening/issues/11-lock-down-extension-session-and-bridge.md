@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** M10, M11
 **Estimated Effort:** Low
 
@@ -30,3 +30,8 @@
 ## Acceptance Criteria
 - Session tokens are only readable same-origin.
 - The extension only syncs sessions from the Studio's own origins.
+
+## Comments
+- 2026-11-30: `api/extension/session/route.ts` no longer sends CORS headers or exports `OPTIONS`, and every response is `Cache-Control: no-store`. It verifies with `getUser()` first and reads tokens from `getSession()` only when that session's user matches. The middleware gate now uses `getClaims()`, which `@supabase/ssr` 0.12 / auth-js 2.119 supports and which also refreshes the session.
+- Manifest 2.0.0 → 2.1.0: localhost entries narrowed to `:3000` in the studio-bridge `matches`, and also in `host_permissions` and `externally_connectable` (going beyond the ticket, for consistency). `background.js` accepts `STUDIO_AUTH_SYNC` only from `STUDIO_ORIGINS` (prod + `localhost:3000` + `127.0.0.1:3000`) via `sender.origin`. A non-allowlisted `studioUrl` is replaced with the sender's origin. API calls go through `getStudioUrl()`, which also ignores a bad `studioUrl` left in storage by an older version. Bridge PONG reports `BRIDGE_VERSION` 2.1.0, and the setup modal's troubleshooting list has a "New in v2.1.0" note.
+- Tests: `tests/unit/extension-session-route.test.ts` (new) and background and manifest cases in `tests/unit/studio-bridge-contract.test.ts`.

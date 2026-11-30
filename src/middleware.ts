@@ -17,8 +17,11 @@ export async function middleware(request: NextRequest) {
     },
   });
 
-  const { data } = await supabase.auth.getSession();
-  const user = data.session?.user ?? null;
+  // getClaims() verifies the JWT (locally via JWKS, or with Supabase for
+  // symmetric keys) and refreshes an expired session; getSession() would trust
+  // the cookie unverified.
+  const { data, error } = await supabase.auth.getClaims();
+  const user = !error && data?.claims?.sub ? data.claims : null;
   const path = request.nextUrl.pathname;
   const isPublic = PUBLIC_PATHS.some((p) => path === p || path.startsWith(`${p}/`));
 

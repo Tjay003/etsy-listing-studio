@@ -1,6 +1,7 @@
 import type { Db } from "./errors";
-import { NotFoundError, ValidationError } from "./errors";
+import { NotFoundError, UnsupportedImageSourceError, ValidationError } from "./errors";
 import { getStorageService } from "./storage-service";
+import { isAllowedImageUrl } from "@/lib/image-fetch";
 import {
   formatItemNumber,
   extractAliExpressId,
@@ -113,6 +114,15 @@ export async function ingestAliExpressProduct(
     descriptionImages = [],
     notes = "",
   } = params;
+
+  // Same allowlist the server uses when it later fetches these images, so a
+  // bad remote_url never gets written through the app.
+  const imageUrls = [...mainImages, ...variationImages.map((v) => v.url), ...descriptionImages];
+  if (imageUrls.some((url) => !isAllowedImageUrl(url))) {
+    throw new UnsupportedImageSourceError(
+      "Image URLs must be https links on a supported supplier CDN"
+    );
+  }
 
   const rawUrl = sourceUrl || "";
   const extractedId = params.sourceProductId || extractAliExpressId(rawUrl) || "unknown";

@@ -74,6 +74,7 @@ export async function GET(
       productTitle: prodRes.data?.title ?? null,
       fallbackReferenceImageId: fallbackRefId,
       orderedImageIds,
+      workspaceId: authCtx.workspaceId,
     });
 
     return new Response(new Uint8Array(result.zipBuffer), {

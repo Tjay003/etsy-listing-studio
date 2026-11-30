@@ -46,7 +46,7 @@ export async function GET() {
     );
   }
 
-  let version = "2.0.0";
+  let version = "2.1.0";
   try {
     const manifestRaw = await fs.readFile(
       path.join(extensionDir, "manifest.json"),

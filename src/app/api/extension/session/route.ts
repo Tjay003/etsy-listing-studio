@@ -4,25 +4,31 @@ import { getActiveContext } from "@/services/workspace-service";
 import { cookies } from "next/headers";
 import { ACTIVE_SHOP_COOKIE } from "@/lib/app-session";
 
+// Returns the Operator's Supabase tokens to the extension's studio-bridge,
+// which calls it same-origin. No CORS headers, by design: no other site may
+// read this response.
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function signedOut() {
+  return NextResponse.json(
+    { authenticated: false, message: "No active session in web app" },
+    { status: 200, headers: NO_STORE }
+  );
+}
+
 export async function GET() {
   const db = createSupabaseServerClient();
+
+  // getUser() verifies the cookie's JWT with Supabase; getSession() alone
+  // trusts the cookie. Read the tokens only after verification succeeds.
+  const { data: userData, error: userError } = await db.auth.getUser();
+  if (userError || !userData.user) {
+    return signedOut();
+  }
   const { data: sessionData } = await db.auth.getSession();
   const session = sessionData.session;
-
-  if (!session || !session.user) {
-    return NextResponse.json(
-      {
-        authenticated: false,
-        message: "No active session in web app",
-      },
-      {
-        status: 200,
-        headers: {
-          "Access-Control-Allow-Origin": "*",
-          "Access-Control-Allow-Credentials": "true",
-        },
-      }
-    );
+  if (!session || session.user?.id !== userData.user.id) {
+    return signedOut();
   }
 
   const { workspace, shopProfiles } = await getActiveContext(db);
@@ -37,8 +43,8 @@ export async function GET() {
       refreshToken: session.refresh_token,
       expiresAt: session.expires_at,
       user: {
-        id: session.user.id,
-        email: session.user.email,
+        id: userData.user.id,
+        email: userData.user.email,
       },
       workspace: {
         id: workspace.id,
@@ -57,23 +63,6 @@ export async function GET() {
           }
         : null,
     },
-    {
-      headers: {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Credentials": "true",
-      },
-    }
+    { headers: NO_STORE }
   );
-}
-
-export async function OPTIONS() {
-  return new NextResponse(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-      "Access-Control-Allow-Credentials": "true",
-    },
-  });
 }

@@ -103,6 +103,7 @@ export async function POST(
         orderedImageIds,
         pack: latestPackByProduct.get(pid) ?? null,
         imagesById: imagesByProduct.get(pid) ?? new Map(),
+        workspaceId: authCtx.workspaceId,
       };
     });
 

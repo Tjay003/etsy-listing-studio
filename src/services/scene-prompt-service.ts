@@ -616,6 +616,8 @@ export async function buildPromptPackZip(
     productTitle?: string | null;
     fallbackReferenceImageId?: string | null;
     orderedImageIds?: string[];
+    /** Workspace that owns the images; `r2` keys outside it are refused. */
+    workspaceId?: string | null;
   }
 ): Promise<{ zipBuffer: Buffer; filename: string }> {
   const zip = new JSZip();
@@ -630,6 +632,7 @@ export async function buildPromptPackZip(
         storageKind: refSource.storage_kind || "remote_cdn",
         remoteUrl: refSource.remote_url,
         r2Key: refSource.r2_key,
+        workspaceId: options?.workspaceId,
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Failed to fetch image";
@@ -815,6 +818,7 @@ export async function buildCleanScenesZip(
       storageKind: variant.r2_key ? "r2" : "remote_cdn",
       r2Key: variant.r2_key,
       remoteUrl: variant.public_url,
+      workspaceId,
     });
     const ext = variant.format === "png" || variant.format === "webp" ? variant.format : "jpg";
     const fileName = `scene-${String(i + 1).padStart(2, "0")}-${variant.id.slice(0, 8)}.${ext}`;
@@ -836,6 +840,8 @@ export interface BatchFlowAgentZipEntry {
   orderedImageIds?: string[];
   pack: ScenePromptPackPayload | null;
   imagesById: Map<string, PromptPackImageSource>;
+  /** Workspace that owns the images; `r2` keys outside it are refused. */
+  workspaceId?: string | null;
 }
 
 export async function buildBatchFlowAgentZip(
@@ -876,6 +882,7 @@ export async function buildBatchFlowAgentZip(
           storageKind: refSource.storage_kind || "remote_cdn",
           remoteUrl: refSource.remote_url,
           r2Key: refSource.r2_key,
+          workspaceId: entry.workspaceId,
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to fetch image";

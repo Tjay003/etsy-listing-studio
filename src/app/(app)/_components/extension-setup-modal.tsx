@@ -235,6 +235,13 @@ export default function ExtensionSetupModal({
               <code className="font-mono">chrome://extensions</code>, then click{" "}
               <strong>Reload &amp; Verify</strong> below.
             </li>
+            <li>
+              <strong>New in v2.1.0:</strong> the extension only connects to
+              this Studio&rsquo;s own address (and, for local development,{" "}
+              <code className="font-mono">localhost:3000</code>). If you have an
+              older version installed, download it again and reload it on{" "}
+              <code className="font-mono">chrome://extensions</code>.
+            </li>
           </ul>
         </details>
 

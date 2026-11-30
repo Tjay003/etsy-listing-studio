@@ -55,6 +55,50 @@ export interface SanitizedImageResult {
   audit: ScrubAudit;
 }
 
+/** Response header carrying the compact JSON ScrubAudit for a cleaned image. */
+export const SCRUB_AUDIT_HEADER = 'X-Scrub-Audit';
+const SCRUB_AUDIT_HEADER_MAX = 4096;
+
+/**
+ * Serialises an audit for the X-Scrub-Audit header: compact JSON, non-ASCII
+ * escaped (header values must be ASCII), and the chunk list trimmed so the
+ * whole value stays within 4 KB.
+ */
+export function encodeScrubAuditHeader(audit: ScrubAudit): string {
+  const toAscii = (value: unknown) =>
+    JSON.stringify(value).replace(
+      /[^\x20-\x7e]/g,
+      (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`,
+    );
+
+  const chunks = [...audit.detected_chunks];
+  let encoded = toAscii({ ...audit, detected_chunks: chunks });
+  while (encoded.length > SCRUB_AUDIT_HEADER_MAX && chunks.length > 0) {
+    chunks.pop();
+    encoded = toAscii({ ...audit, detected_chunks: chunks });
+  }
+  if (encoded.length > SCRUB_AUDIT_HEADER_MAX) {
+    encoded = toAscii({ ...audit, detected_chunks: [], markers: [], method: '' });
+  }
+  return encoded;
+}
+
+export function decodeScrubAuditHeader(value: string): ScrubAudit {
+  return JSON.parse(value) as ScrubAudit;
+}
+
+export function mimeTypeForFormat(fmt: SupportedImageFormat): string {
+  if (fmt === 'png') return 'image/png';
+  if (fmt === 'webp') return 'image/webp';
+  return 'image/jpeg';
+}
+
+/** `photo.HEIC` + jpeg → `clean_photo.jpg`. */
+export function cleanFileName(originalName: string, fmt: SupportedImageFormat): string {
+  const ext = fmt === 'jpeg' ? 'jpg' : fmt;
+  return `clean_${originalName.replace(/\.[^/.]+$/, '')}.${ext}`;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes <= 0) return '0 bytes';
   if (bytes < 1024) return `${bytes} B`;

@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef, ChangeEvent, DragEvent } from "react";
+import React, { useState, useRef, useEffect, ChangeEvent, DragEvent } from "react";
 import {
   ShieldCheck,
   Upload,
@@ -11,19 +11,55 @@ import {
   Loader2,
   FileSearch,
 } from "lucide-react";
-import { ScrubAudit, formatBytes } from "@/services/image-metadata-types";
+import {
+  ScrubAudit,
+  SCRUB_AUDIT_HEADER,
+  cleanFileName,
+  decodeScrubAuditHeader,
+  formatBytes,
+} from "@/services/image-metadata-types";
 import { ForensicsAuditModal } from "@/components/forensics-audit-modal";
+import {
+  OVERSIZE_UPLOAD_MESSAGE,
+  MAX_UPLOAD_BYTES,
+  errorMessageOf,
+  uploadFilesOneByOne,
+} from "@/lib/single-file-upload";
 import JSZip from "jszip";
 
 interface ScrubbedFileItem {
   id: string;
   original_name: string;
   clean_name: string;
-  mime_type: string;
-  data_base64: string;
+  blob: Blob;
+  /** Object URL for the cleaned blob (thumbnail + download). */
   data_url: string;
   audit: ScrubAudit;
-  bg?: string;
+}
+
+async function scrubOneFile(file: File, outputFormat: string): Promise<ScrubbedFileItem> {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("output_format", outputFormat);
+
+  const res = await fetch("/api/scrubber", { method: "POST", body: formData });
+  if (!res.ok) {
+    throw new Error(await errorMessageOf(res, "Failed to clean image"));
+  }
+
+  const header = res.headers.get(SCRUB_AUDIT_HEADER);
+  if (!header) throw new Error("Failed to clean image: missing audit");
+  const audit = decodeScrubAuditHeader(header);
+  const blob = await res.blob();
+
+  return {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
+    original_name: file.name,
+    clean_name: cleanFileName(file.name, audit.output_format),
+    blob,
+    data_url: URL.createObjectURL(blob),
+    audit,
+  };
 }
 
 export default function ScrubberPage() {
@@ -41,42 +77,39 @@ export default function ScrubberPage() {
     0,
   );
 
-  const handleFiles = async (files: FileList | File[]) => {
-    if (!files || files.length === 0) return;
+  // Revoke every object URL we created when the page unmounts.
+  const objectUrlsRef = useRef<string[]>([]);
+  useEffect(() => {
+    const urls = objectUrlsRef.current;
+    return () => urls.forEach((url) => URL.revokeObjectURL(url));
+  }, []);
+
+  const handleFiles = async (fileList: FileList | File[]) => {
+    const all = Array.from(fileList ?? []);
+    if (all.length === 0) return;
+
+    const oversized = all.filter((f) => f.size > MAX_UPLOAD_BYTES);
+    const files = all.filter((f) => f.size <= MAX_UPLOAD_BYTES);
+    const failures = oversized.map((f) => `${f.name}: ${OVERSIZE_UPLOAD_MESSAGE}`);
+
+    setError(failures.length > 0 ? failures.join(" ") : null);
+    if (files.length === 0) return;
     setIsProcessing(true);
-    setError(null);
 
     try {
-      const formData = new FormData();
-      Array.from(files).forEach((file) => {
-        formData.append("files", file);
+      // One file per request (Vercel body limit), two at a time.
+      await uploadFilesOneByOne(files, (file) => scrubOneFile(file, outputFormat), {
+        concurrency: 2,
+        onSettled: (index, result) => {
+          if (result.ok) {
+            objectUrlsRef.current.push(result.value.data_url);
+            setScrubbedFiles((prev) => [result.value, ...prev]);
+          } else {
+            failures.push(`${files[index].name}: ${result.error.message}`);
+            setError(failures.join(" "));
+          }
+        },
       });
-      formData.append("output_format", outputFormat);
-
-      const res = await fetch("/api/scrubber", {
-        method: "POST",
-        body: formData,
-      });
-
-      if (!res.ok) {
-        const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || `HTTP error ${res.status}`);
-      }
-
-      const data = await res.json();
-      const newItems: ScrubbedFileItem[] = data.files.map((f: any, idx: number) => ({
-        id: `${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
-        original_name: f.original_name,
-        clean_name: f.clean_name,
-        mime_type: f.mime_type,
-        data_base64: f.data_base64,
-        data_url: f.data_url,
-        audit: f.audit,
-      }));
-
-      setScrubbedFiles((prev) => [...newItems, ...prev]);
-    } catch (err: any) {
-      setError(err?.message || "Failed to process files");
     } finally {
       setIsProcessing(false);
     }
@@ -120,8 +153,7 @@ export default function ScrubberPage() {
     const zip = new JSZip();
 
     for (const item of scrubbedFiles) {
-      const fileBytes = Uint8Array.from(atob(item.data_base64), (c) => c.charCodeAt(0));
-      zip.file(item.clean_name, fileBytes);
+      zip.file(item.clean_name, item.blob);
     }
 
     const blob = await zip.generateAsync({ type: "blob" });
@@ -178,7 +210,7 @@ export default function ScrubberPage() {
             {isProcessing ? "Scrubbing image metadata..." : "Drop images to scrub"}
           </span>
           <span className="text-sm text-muted">
-            Up to 50 files at once. Each one is decoded to raw pixels and re-encoded fresh.
+            Up to 4 MB per file. Each one is decoded to raw pixels and re-encoded fresh.
           </span>
 
           <div className="flex flex-wrap items-center gap-2.5 pt-1">

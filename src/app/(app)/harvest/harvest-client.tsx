@@ -287,7 +287,7 @@ export function HarvestClientView({
           {!extensionConnected && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-control border-2 border-line bg-bg-2 p-3 text-xs">
               <div className="flex items-center gap-2 min-w-0">
-                <span className="h-2 w-2 shrink-0 rounded-full bg-[#D97706]" />
+                <span className="h-2 w-2 shrink-0 rounded-full bg-warn-fg" />
                 <span className="font-semibold text-ink">
                   Browser extension not detected. Install it to run Bulk Harvest.
                 </span>

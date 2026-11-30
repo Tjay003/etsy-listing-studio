@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** CI
 **Estimated Effort:** Low–Medium
 
@@ -22,3 +22,9 @@
 ## Acceptance Criteria
 - A PR to `main` runs lint, typecheck, unit, integration and build, all green.
 - Integration job completes in under 10 minutes.
+
+## Comments
+- `ci.yml`: Node 22. `verify` now also runs `pnpm build` (dummy `NEXT_PUBLIC_SUPABASE_*`, checked locally: the build passes with only those) and a non-blocking `pnpm audit --prod --audit-level high` (`continue-on-error`). The new `integration` job (15 min timeout) uses `supabase/setup-cli@v1` pinned to 3.1.0 (same as the devDependency), runs `supabase start -x ...`, `supabase db reset`, exports `SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_URL` / `SUPABASE_ANON_KEY` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` from `supabase status -o env` to `$GITHUB_ENV` (the names `tests/helpers/setup.ts` reads), then `pnpm test`. Added workflow `concurrency`.
+- Deviation: the exclude list uses `mailpit` instead of `inbucket`, because CLI 3.1.0 renamed that container.
+- The YAML parses (js-yaml). The workflow hasn't run on GitHub yet (nothing pushed), so the "all green" and "under 10 min" checks still need a real PR run.
+- `engines.node >=22` added (local Node 20 only gets a pnpm warning). README "Run it locally" section added. `MEMORY.md` notes Node 22, plus a TODO for the owner to set Node 22.x in the Vercel project settings, which can't be done from the repo.

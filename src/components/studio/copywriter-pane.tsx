@@ -630,7 +630,7 @@ export function CopywriterPane({
         {currentDraft && (
           <span className="text-xs text-muted font-medium">
             {currentDraft.review_status === "approved" ? (
-              <span className="inline-flex items-center gap-1 font-bold text-emerald-700">
+              <span className="inline-flex items-center gap-1 font-bold text-ok-fg">
                 <Check size={13} className="stroke-[3]" /> Approved
               </span>
             ) : (
@@ -647,7 +647,7 @@ export function CopywriterPane({
         {/* Engine Mode Pill (shown only when a job is actively queued in cli_queue mode) */}
         {copywritingMode === "cli_queue" && activeJob?.status === "queued" && (
           <span
-            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border-1.5 border-line font-mono text-[11px] font-bold bg-[#DDF1E4] text-[#14532D]"
+            className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-full border-chip border-line font-mono text-[11px] font-bold bg-ok-bg text-ok-fg"
             title="CLI worker mode at $0 API cost. Run `pnpm jobs:worker` in a terminal to process queued jobs."
           >
             <Terminal size={12} /> CLI Queue · $0
@@ -666,8 +666,8 @@ export function CopywriterPane({
             {activeJob &&
               (activeJob.status === "queued" ||
                 activeJob.status === "processing") && (
-                <span className="inline-flex items-center gap-1 rounded-full border border-line bg-[#FEF3C7] text-[#92400E] px-1.5 py-0.5 font-mono text-[10px] font-bold">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#D97706] animate-pulse" />
+                <span className="inline-flex items-center gap-1 rounded-full border border-line bg-warn-bg text-warn-fg px-1.5 py-0.5 font-mono text-[10px] font-bold">
+                  <span className="h-1.5 w-1.5 rounded-full bg-warn-fg animate-pulse" />
                   {activeJob.status === "queued"
                     ? "Queued"
                     : `${activeJob.progress_percent}%`}
@@ -679,12 +679,12 @@ export function CopywriterPane({
               </span>
             )}
             {activeJob?.status === "failed" && (
-              <span className="inline-flex items-center rounded-full border border-line bg-[#FDE3E1] text-[#7F1D1D] px-1.5 py-0.5 font-mono text-[10px] font-bold">
+              <span className="inline-flex items-center rounded-full border border-line bg-danger-bg text-danger-fg px-1.5 py-0.5 font-mono text-[10px] font-bold">
                 Failed
               </span>
             )}
             {activeJob?.status === "completed" && (
-              <span className="inline-flex items-center rounded-full border border-line bg-[#DDF1E4] text-[#14532D] px-1.5 py-0.5 font-mono text-[10px] font-bold">
+              <span className="inline-flex items-center rounded-full border border-line bg-ok-bg text-ok-fg px-1.5 py-0.5 font-mono text-[10px] font-bold">
                 Done
               </span>
             )}
@@ -732,7 +732,7 @@ export function CopywriterPane({
         </div>
       )}
       {copywritingMode === "direct_api" && !copywritingApiEnabled && (
-        <div className="bg-[#FBEFC9] text-[#713F12] border-b-2 border-line px-4 py-2 text-xs font-mono font-semibold">
+        <div className="bg-warn-bg text-warn-fg border-b-2 border-line px-4 py-2 text-xs font-mono font-semibold">
           Direct API mode requires <code>GEMINI_API_KEY</code> or <code>OPENAI_API_KEY</code>. Switch to Local Subscription Worker in Settings for $0 local runs.
           <Link href="/settings#worker-tutorial" className="underline font-bold ml-1">
             Open Settings →
@@ -740,7 +740,7 @@ export function CopywriterPane({
         </div>
       )}
       {trialExceededBanner && (
-        <div className="bg-[#FDE3E1] text-[#7F1D1D] border-b-2 border-line px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold">
+        <div className="bg-danger-bg text-danger-fg border-b-2 border-line px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold">
           <span className="inline-flex items-center gap-2">
             <AlertTriangle size={14} className="shrink-0" />
             {trialExceededBanner}
@@ -766,7 +766,7 @@ export function CopywriterPane({
 
       {/* Active Job Progress Banner (if processing) */}
       {activeJob && activeJob.status === "processing" && (
-        <div className="bg-[#FEF3C7] text-[#92400E] border-b-2 border-line px-4 py-2 flex items-center justify-between text-xs font-mono font-bold animate-pulse">
+        <div className="bg-warn-bg text-warn-fg border-b-2 border-line px-4 py-2 flex items-center justify-between text-xs font-mono font-bold animate-pulse">
           <span className="flex items-center gap-2">
             <RotateCcw size={13} className="animate-spin" />
             {parseProgressMessage(activeJob.progress_message).summary || "Working on copywriting..."}
@@ -779,7 +779,7 @@ export function CopywriterPane({
       {activeJob && activeJob.status === "failed" && (
         <div
           role="alert"
-          className="bg-[#FDE3E1] text-[#7F1D1D] border-b-2 border-line px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-bold"
+          className="bg-danger-bg text-danger-fg border-b-2 border-line px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-bold"
         >
           <span className="inline-flex items-center gap-2 min-w-0">
             <AlertTriangle size={14} className="shrink-0" />
@@ -801,7 +801,7 @@ export function CopywriterPane({
 
       {/* Deterministic Validation Summary Bar */}
       {liveIssues.length === 0 ? (
-        <div className="flex items-center justify-between px-4 py-2 border-b-2 border-line bg-[#DDF1E4] text-[#14532D] font-mono text-xs font-bold">
+        <div className="flex items-center justify-between px-4 py-2 border-b-2 border-line bg-ok-bg text-ok-fg font-mono text-xs font-bold">
           <span className="inline-flex items-center gap-1.5">
             <Check size={14} className="stroke-[3]" />
             Etsy Ready ✓
@@ -811,8 +811,8 @@ export function CopywriterPane({
         <div
           className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 border-b-2 border-line font-mono text-xs font-bold ${
             hasBlockingIssues
-              ? "bg-[#FDE3E1] text-[#7F1D1D]"
-              : "bg-[#FEF3C7] text-[#92400E]"
+              ? "bg-danger-bg text-danger-fg"
+              : "bg-warn-bg text-warn-fg"
           }`}
         >
           <span className="inline-flex items-center gap-1.5">
@@ -879,7 +879,7 @@ export function CopywriterPane({
             <div className="flex items-center gap-2">
               <span
                 className={`font-mono text-xs font-semibold ${
-                  title.length > 140 ? "text-red-600 font-bold" : "text-muted"
+                  title.length > 140 ? "text-danger-fg font-bold" : "text-muted"
                 }`}
               >
                 {title.length}/140
@@ -900,20 +900,20 @@ export function CopywriterPane({
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             rows={2}
-            className="w-full rounded-control border-2 border-line bg-bg p-2.5 font-display text-sm font-semibold text-ink outline-none resize-vertical focus:border-ink"
+            className="w-full rounded-control border-2 border-line bg-bg p-2.5 font-display text-sm font-semibold text-ink focus-ring resize-vertical focus:border-ink"
             placeholder="SEO title (max 140 characters)"
           />
 
           {/* Title Tweak Bar */}
           {activeTweakField === "title" && (
-            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-amber-50">
-              <Sparkles size={14} className="text-amber-700 shrink-0 ml-1" />
+            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-accent-soft">
+              <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Lead with MagSafe, drop the word Shockproof"
-                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink focus-ring"
               />
               <button
                 type="button"
@@ -949,18 +949,18 @@ export function CopywriterPane({
             type="text"
             value={category}
             onChange={(e) => setCategory(e.target.value)}
-            className="w-full rounded-control border-2 border-line bg-bg p-2 font-display text-xs font-semibold text-ink outline-none"
+            className="w-full rounded-control border-2 border-line bg-bg p-2 font-display text-xs font-semibold text-ink focus-ring"
           />
 
           {activeTweakField === "category" && (
-            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-amber-50">
-              <Sparkles size={14} className="text-amber-700 shrink-0 ml-1" />
+            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-accent-soft">
+              <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Switch to Home & Living > Kitchen"
-                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink focus-ring"
               />
               <button
                 type="button"
@@ -1001,19 +1001,19 @@ export function CopywriterPane({
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={6}
-            className="w-full rounded-control border-2 border-line bg-bg p-2.5 font-display text-xs font-normal leading-relaxed text-ink outline-none resize-vertical focus:border-ink whitespace-pre-wrap"
+            className="w-full rounded-control border-2 border-line bg-bg p-2.5 font-display text-xs font-normal leading-relaxed text-ink focus-ring resize-vertical focus:border-ink whitespace-pre-wrap"
             placeholder="Clean, zero-fluff customer-ready description..."
           />
 
           {activeTweakField === "description" && (
-            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-amber-50">
-              <Sparkles size={14} className="text-amber-700 shrink-0 ml-1" />
+            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-accent-soft">
+              <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Emphasize gift packaging and care instructions"
-                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink focus-ring"
               />
               <button
                 type="button"
@@ -1053,14 +1053,14 @@ export function CopywriterPane({
             {tags.map((t, idx) => (
               <span
                 key={idx}
-                className="inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1 rounded-full border-1.5 border-line bg-card font-display text-xs font-semibold shadow-hard-xs"
+                className="inline-flex items-center gap-1.5 h-7 pl-2.5 pr-1 rounded-full border-chip border-line bg-card font-display text-xs font-semibold shadow-hard-xs"
               >
                 <span>{t}</span>
                 <span className="font-mono text-[10px] text-muted">{t.length}</span>
                 <button
                   type="button"
                   onClick={() => handleRemoveTag(idx)}
-                  className="w-4 h-4 rounded-full bg-bg-2 hover:bg-red-100 text-ink hover:text-red-600 flex items-center justify-center p-0 border-0 cursor-pointer transition-colors"
+                  className="w-4 h-4 rounded-full bg-bg-2 hover:bg-danger-bg text-ink hover:text-danger-fg flex items-center justify-center p-0 border-0 cursor-pointer transition-colors"
                   aria-label={`Remove tag ${t}`}
                 >
                   <X size={10} />
@@ -1076,21 +1076,21 @@ export function CopywriterPane({
                   onChange={(e) => setNewTagInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
                   placeholder="+ Add tag (≤ 20 chars)"
-                  className="h-7 px-2 font-display text-xs bg-card border-1.5 border-line rounded-control outline-none w-36"
+                  className="h-7 px-2 font-display text-xs bg-card border-chip border-line rounded-control focus-ring w-36"
                 />
               </div>
             )}
           </div>
 
           {activeTweakField === "tags" && (
-            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-amber-50">
-              <Sparkles size={14} className="text-amber-700 shrink-0 ml-1" />
+            <div className="flex items-center gap-2 p-2 border-2 border-dashed border-line rounded-control bg-accent-soft">
+              <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Add long-tail keywords for holiday gifting"
-                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink outline-none"
+                className="flex-1 min-w-0 bg-transparent text-xs font-medium text-ink focus-ring"
               />
               <button
                 type="button"
@@ -1131,7 +1131,7 @@ export function CopywriterPane({
                 key={f.id}
                 type="button"
                 onClick={() => setLedgerFilter(f.id)}
-                className={`h-6 px-2.5 rounded-full border-1.5 border-line font-display text-[11px] font-semibold transition-colors cursor-pointer ${
+                className={`h-6 px-2.5 rounded-full border-chip border-line font-display text-[11px] font-semibold transition-colors cursor-pointer ${
                   ledgerFilter === f.id
                     ? "bg-ink text-bg"
                     : "bg-card text-ink hover:bg-bg-2"
@@ -1180,7 +1180,7 @@ export function CopywriterPane({
             type="text"
             value={quotationPrice}
             onChange={(e) => setQuotationPrice(e.target.value)}
-            className="w-full bg-transparent font-mono text-sm font-bold text-ink outline-none"
+            className="w-full bg-transparent font-mono text-sm font-bold text-ink focus-ring"
             placeholder="24.00"
           />
         </label>

@@ -20,6 +20,7 @@ import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
+import { SupplierImage } from "@/components/supplier-image";
 import type { AiCapabilities } from "@/lib/feature-flags";
 
 export type { StudioRailProduct };
@@ -321,8 +322,7 @@ export function StudioView({
                     className="rounded-control border-2 border-line overflow-hidden bg-bg shadow-hard-xs flex flex-col"
                   >
                     <div className="aspect-square relative bg-bg-2">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
+                      <SupplierImage
                         src={resolveStudioImageUrl(img)}
                         alt={img.role}
                         className="w-full h-full object-cover"

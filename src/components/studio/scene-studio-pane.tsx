@@ -36,6 +36,7 @@ import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ImageProviderId } from "@/services/image-provider-adapter";
 import type { AiCapabilities } from "@/lib/feature-flags";
+import { SupplierImage } from "@/components/supplier-image";
 import { DEFAULT_CREDITS_PER_USD, estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import {
   buildFlowAgentBrief,
@@ -825,7 +826,7 @@ export function SceneStudioPane({
                 <p className="text-muted">{parsedProgress.summary}</p>
               )}
               {parsedProgress.logs.length > 0 && (
-                <div className="max-h-36 overflow-y-auto rounded-control border border-line bg-[#18181B] p-2.5 font-mono text-[11px] leading-relaxed text-[#F7F3EC]">
+                <div className="max-h-36 overflow-y-auto rounded-control border border-line bg-terminal-bg p-2.5 font-mono text-[11px] leading-relaxed text-terminal-fg">
                   {parsedProgress.logs.map((line, i) => (
                     <div key={i} className="whitespace-pre-wrap break-words">
                       {line}
@@ -999,8 +1000,7 @@ export function SceneStudioPane({
               <div className="flex flex-col gap-3 rounded-control border-2 border-line bg-bg p-3.5 sm:flex-row">
                 <div className="flex shrink-0 flex-col gap-2 sm:w-40">
                   <div className="aspect-square w-28 overflow-hidden rounded-control border-2 border-line bg-card shadow-hard-xs sm:w-full">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                    <SupplierImage
                       src={getImageUrl(flowRefImage)}
                       alt="Google Flow Agent main ingredient"
                       className="h-full w-full object-cover"
@@ -1011,7 +1011,7 @@ export function SceneStudioPane({
                     value={promptPack.flow_reference_image_id || flowRefImage?.id || ""}
                     onChange={(e) => handleSwapFlowImage(e.target.value)}
                     disabled={images.length === 0}
-                    className="h-8 w-full rounded-control border border-line bg-card px-2 font-mono text-[11px] font-bold text-ink outline-none"
+                    className="h-8 w-full rounded-control border border-line bg-card px-2 font-mono text-[11px] font-bold text-ink focus-ring"
                   >
                     {images.map((img, idx) => (
                       <option key={img.id} value={img.id}>
@@ -1043,7 +1043,7 @@ export function SceneStudioPane({
                     readOnly
                     value={flowAgentBrief.batchPrompt}
                     aria-label="Google Flow Agent batch brief"
-                    className="min-h-[160px] w-full flex-1 rounded-control border-2 border-line bg-card p-3 font-mono text-xs leading-relaxed text-ink outline-none"
+                    className="min-h-[160px] w-full flex-1 rounded-control border-2 border-line bg-card p-3 font-mono text-xs leading-relaxed text-ink focus-ring"
                   />
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
@@ -1146,8 +1146,7 @@ export function SceneStudioPane({
               <div className="flex flex-col gap-3 rounded-control border-2 border-line bg-bg p-3.5 sm:flex-row">
                 <div className="flex shrink-0 flex-col gap-2 sm:w-36">
                   <div className="aspect-square w-28 overflow-hidden rounded-control border-2 border-line bg-card shadow-hard-xs sm:w-full">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
+                    <SupplierImage
                       src={getImageUrl(flowRefImage)}
                       alt="Google Flow reference"
                       className="h-full w-full object-cover"
@@ -1158,7 +1157,7 @@ export function SceneStudioPane({
                     value={promptPack.flow_reference_image_id || flowRefImage?.id || ""}
                     onChange={(e) => handleSwapFlowImage(e.target.value)}
                     disabled={images.length === 0}
-                    className="h-8 w-full rounded-control border border-line bg-card px-2 font-mono text-[11px] font-bold text-ink outline-none"
+                    className="h-8 w-full rounded-control border border-line bg-card px-2 font-mono text-[11px] font-bold text-ink focus-ring"
                   >
                     {images.map((img, idx) => (
                       <option key={img.id} value={img.id}>
@@ -1173,7 +1172,7 @@ export function SceneStudioPane({
                     readOnly
                     value={promptPack.flow_prompt}
                     aria-label="Google Flow combined prompt"
-                    className="min-h-[140px] w-full flex-1 rounded-control border-2 border-line bg-card p-3 font-mono text-xs leading-relaxed text-ink outline-none"
+                    className="min-h-[140px] w-full flex-1 rounded-control border-2 border-line bg-card p-3 font-mono text-xs leading-relaxed text-ink focus-ring"
                   />
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
@@ -1209,8 +1208,7 @@ export function SceneStudioPane({
                     >
                       <div className="flex items-start gap-2.5">
                         <div className="h-16 w-16 shrink-0 overflow-hidden rounded-control border border-line bg-card">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
+                          <SupplierImage
                             src={getImageUrl(itemRefImg)}
                             alt={item.label}
                             className="h-full w-full object-cover"
@@ -1234,7 +1232,7 @@ export function SceneStudioPane({
                               handleSwapSeparateImage(item.id, e.target.value)
                             }
                             disabled={images.length === 0}
-                            className="h-7 w-full rounded-control border border-line bg-card px-1.5 font-mono text-[10px] font-bold text-ink outline-none"
+                            className="h-7 w-full rounded-control border border-line bg-card px-1.5 font-mono text-[10px] font-bold text-ink focus-ring"
                           >
                             {images.map((img, idx) => (
                               <option key={img.id} value={img.id}>
@@ -1255,7 +1253,7 @@ export function SceneStudioPane({
                         onBlur={(e) =>
                           void handleSaveSeparatePrompt(item.id, e.target.value)
                         }
-                        className="flex-1 rounded-control border border-line/60 bg-card p-2.5 font-mono text-[11px] leading-relaxed text-ink outline-none focus:border-accent"
+                        className="flex-1 rounded-control border border-line/60 bg-card p-2.5 font-mono text-[11px] leading-relaxed text-ink focus-ring focus:border-accent"
                       />
 
                       {renderState.status === "error" && renderState.error && (
@@ -1474,7 +1472,7 @@ export function SceneStudioPane({
                         aria-label="Inspect 0 EXIF / 0 C2PA forensic audit"
                         title="Forensic audit: 0 EXIF / 0 C2PA"
                         onClick={() => setAuditVariant(v)}
-                        className="absolute left-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full border border-line/70 bg-card/85 text-[#14532D] shadow-hard-xs backdrop-blur-xs transition-all hover:scale-105 hover:bg-card cursor-pointer"
+                        className="absolute left-2.5 top-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full border border-line/70 bg-card/85 text-ok-fg shadow-hard-xs transition-all hover:scale-105 hover:bg-card cursor-pointer"
                       >
                         <ShieldCheck size={14} />
                       </button>
@@ -1488,7 +1486,7 @@ export function SceneStudioPane({
                       )}
 
                       {/* Variant Preset/Provider Tag */}
-                      <span className="absolute bottom-2.5 left-2.5 rounded border border-ink bg-white/95 px-2 py-0.5 font-mono text-[10px] font-bold text-ink">
+                      <span className="absolute bottom-2.5 left-2.5 rounded border border-ink bg-card px-2 py-0.5 font-mono text-[10px] font-bold text-ink">
                         {v.preset_key
                           ? PRESET_OPTIONS.find((p) => p.key === v.preset_key)?.name || v.preset_key
                           : v.provider}
@@ -1589,8 +1587,7 @@ export function SceneStudioPane({
                   Original Reference Photo
                 </span>
                 <div className="aspect-square overflow-hidden rounded-control border-2 bg-bg-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
+                  <SupplierImage
                     src={getImageUrl(images.find((i) => i.id === selectedReferenceId) || images[0])}
                     alt="Original reference"
                     className="h-full w-full object-contain"

@@ -18,6 +18,7 @@ import type {
   ProductWithDetails,
 } from "@/services/ingest-service";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
+import { SupplierImage } from "@/components/supplier-image";
 
 export interface ScrapedDetailsModalProps {
   isOpen: boolean;
@@ -407,8 +408,7 @@ export function ScrapedDetailsModal({
                                   }`}
                                 >
                                   <div className="relative aspect-square bg-bg-2">
-                                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                                    <img
+                                    <SupplierImage
                                       src={resolveImageUrl(img)}
                                       alt={
                                         img.variation_name ||

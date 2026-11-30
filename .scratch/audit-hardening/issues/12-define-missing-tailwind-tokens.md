@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** U1
 **Estimated Effort:** Low
 
@@ -26,3 +26,8 @@ Classes used in components that Tailwind 3 never generates, so they silently do 
 ## Acceptance Criteria
 - Every `shadow-hard-xs` element shows a 1px hard shadow in light and dark themes.
 - The new test fails if an undefined token class is added.
+
+## Comments
+- Added `boxShadow['hard-xs']` and `spacing['4.5']` to `tailwind.preset.cjs`. The design-handoff preset was not touched (no design-owner sign-off yet); the preset comment records both as app-only additions.
+- Removed both `backdrop-blur-xs` uses.
+- New `tests/unit/tailwind-classes.test.ts` compiles every shadow / rounded / blur / numeric-spacing class from `src/**/*.tsx` with the preset and fails on any class that produces no CSS. It also caught `py-0.2` in `batch-queue-modal.tsx` (not a v3 value), changed to `py-0.5`.

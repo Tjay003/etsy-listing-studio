@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 05
-**Status:** `needs-triage`
+**Status:** `resolved`
 **Audit ref:** M5
 **Estimated Effort:** Low–Medium
 
@@ -23,3 +23,10 @@
 ## Acceptance Criteria
 - Analyze Inspo Image returns a theme on the Vercel deployment.
 - No API route spawns a child process (`grep -r "spawn\|defaultExecutor" src/app` is empty).
+
+## Comments
+- Triage: option A chosen by orchestrator.
+- The route now reads the uploads into buffers and calls `analyzeInspoTheme` in the new `src/services/theme-analysis-service.ts`. It makes one Cloud vision call (OpenAI if `OPENAI_API_KEY` is set, otherwise Gemini with the key in the `x-goog-api-key` header), with the images inline and a JSON `{ "theme" }` response.
+- Credits: `reserveCloudTextCallCredits` (`vision_copywriting`) runs before the call, `settleReservation` charges the token cost after it (ledger metadata `kind: "theme_analysis"`), and the hold is released at 0 on failure. An empty wallet returns 402 through `toHttpError`. The response also includes `creditsDeducted`.
+- No temp files, no CLI imports. The provider fetch has a 120 s `AbortSignal.timeout`. I did not add `maxDuration` because ticket 17's list doesn't include this route.
+- Guard test: `tests/unit/theme-analysis-service.test.ts` fails if any file under `src/app` mentions `spawn`, `defaultExecutor`, `child_process` or imports `@/cli/`.

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { CheckSquare, Download, Loader2, Sparkles, Square, X } from "lucide-react";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
+import { SupplierImage } from "@/components/supplier-image";
 
 export interface StudioRailProduct {
   id: string;
@@ -312,13 +313,12 @@ export function ListingRailContent({
                   </span>
                 )}
                 {/* 36x36 thumbnail */}
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
+                <SupplierImage
                   src={item.thumbnailUrl}
                   alt=""
                   width={36}
                   height={36}
-                  className="h-9 w-9 shrink-0 rounded-sm border border-line bg-bg-2 object-cover"
+                  className="h-9 w-9 shrink-0 rounded-sm border border-line object-cover"
                 />
                 <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-1.5">

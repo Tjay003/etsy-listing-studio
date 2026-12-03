@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { setCopywritingModeAction } from "@/app/(app)/actions";
+import { OneShotGuide } from "@/components/one-shot-guide";
 import { buildStandaloneWorkerScript } from "@/lib/standalone-worker-script";
 import type { UserProfile } from "@/services/user-profile-service";
 import type { WorkerTokenRecord } from "@/services/worker-token-service";
@@ -32,6 +33,7 @@ interface SettingsClientProps {
   discordInviteUrl: string | null;
   creditBalance: number;
   billingEnabled: boolean;
+  scenesEnabled?: boolean;
 }
 
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
@@ -54,6 +56,7 @@ export default function SettingsClient({
   discordInviteUrl,
   creditBalance,
   billingEnabled,
+  scenesEnabled = true,
 }: SettingsClientProps) {
   const [mode, setMode] = useState<Workspace["copywriting_mode"]>(
     workspace.copywriting_mode
@@ -375,6 +378,15 @@ export default function SettingsClient({
             </span>
           </button>
         </div>
+      </section>
+
+      {/* 3b. How to One-Shot Catalog Products */}
+      <section id="oneshot-guide" data-testid="settings-oneshot-guide">
+        <OneShotGuide
+          surface="settings"
+          defaultMode={mode === "direct_api" && scenesEnabled ? "cloud" : "flow"}
+          scenesEnabled={scenesEnabled}
+        />
       </section>
 
       {/* 4. Local Worker Tokens */}

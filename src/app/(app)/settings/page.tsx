@@ -1,5 +1,5 @@
 import { requireAppSession } from "@/lib/app-session";
-import { isBillingEnabled } from "@/lib/feature-flags";
+import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import { totalAvailableCredits } from "@/services/credit-wallet-service";
 import { getDiscordConfig } from "@/services/discord-service";
 import { getUserProfile, type UserProfile } from "@/services/user-profile-service";
@@ -25,6 +25,7 @@ export default async function SettingsPage() {
       discordInviteUrl={discordConfig.inviteUrl}
       creditBalance={totalAvailableCredits(wallet)}
       billingEnabled={isBillingEnabled()}
+      scenesEnabled={getAiCapabilities().scenesEnabled}
     />
   );
 }

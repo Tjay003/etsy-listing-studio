@@ -11,6 +11,7 @@ import {
   SCENE_PRESETS,
   type GenerateSceneInput,
 } from "@/services/image-provider-adapter";
+import { ImageProviderError } from "@/services/errors";
 
 describe("ImageProviderAdapter (Seam 1)", () => {
   let sampleProductBuffer: Buffer;
@@ -54,14 +55,14 @@ describe("ImageProviderAdapter (Seam 1)", () => {
     expect(meta.height).toBe(1024);
   });
 
-  it("OpenAiImageProvider calls /v1/images/edits with model gpt-image-1.5, input_fidelity high, 1024x1024", async () => {
+  it("OpenAiImageProvider calls /v1/images/edits with model gpt-image-2.5-sunburst, no input_fidelity, 1024x1024", async () => {
     const mockFetch = vi.fn().mockImplementation(async (url: string, init: RequestInit) => {
       expect(url).toContain("/v1/images/edits");
       expect(init.method).toBe("POST");
 
       const body = init.body as FormData;
-      expect(body.get("model")).toBe("gpt-image-1.5");
-      expect(body.get("input_fidelity")).toBe("high");
+      expect(body.get("model")).toBe("gpt-image-2.5-sunburst");
+      expect(body.get("input_fidelity")).toBeNull();
       expect(body.get("size")).toBe("1024x1024");
       expect(body.get("response_format")).toBeNull();
       expect(body.get("prompt")).toBe("Marble pedestal hero");
@@ -96,8 +97,102 @@ describe("ImageProviderAdapter (Seam 1)", () => {
 
     expect(results).toHaveLength(1);
     expect(results[0].provider).toBe("openai-gpt-image");
-    expect(results[0].modelId).toBe("gpt-image-1.5");
+    expect(results[0].modelId).toBe("gpt-image-2.5-sunburst");
     expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("OpenAiImageProvider upgrades retired gpt-image-1.5 env values to gpt-image-2.5-sunburst", async () => {
+    const prev = process.env.OPENAI_IMAGE_MODEL;
+    process.env.OPENAI_IMAGE_MODEL = " gpt-image-1.5 \r\n";
+    try {
+      const mockFetch = vi.fn().mockImplementation(async (_url: string, init: RequestInit) => {
+        const body = init.body as FormData;
+        expect(body.get("model")).toBe("gpt-image-2.5-sunburst");
+        const dummyPng = await sharp({
+          create: {
+            width: 32,
+            height: 32,
+            channels: 4,
+            background: { r: 200, g: 200, b: 200, alpha: 1 },
+          },
+        })
+          .png()
+          .toBuffer();
+        return new Response(
+          JSON.stringify({ data: [{ b64_json: dummyPng.toString("base64") }] }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      });
+
+      const provider = new OpenAiImageProvider({ apiKey: "test-openai-key", fetchFn: mockFetch });
+      const results = await provider.generateSceneVariants({
+        provider: "openai-gpt-image",
+        prompt: "Marble pedestal hero",
+        referenceImage: sampleProductBuffer,
+        count: 1,
+      });
+      expect(results[0].modelId).toBe("gpt-image-2.5-sunburst");
+    } finally {
+      if (prev === undefined) delete process.env.OPENAI_IMAGE_MODEL;
+      else process.env.OPENAI_IMAGE_MODEL = prev;
+    }
+  });
+
+  it("maps upstream 400 and 429 provider responses to ImageProviderError with redacted messages", async () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const openAiFetch = vi.fn().mockImplementation(async () =>
+      new Response(
+        JSON.stringify({
+          error: {
+            message: "Invalid request with sk-secret1234567890",
+          },
+        }),
+        { status: 400, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const openAi = new OpenAiImageProvider({ apiKey: "sk-secret1234567890", fetchFn: openAiFetch });
+    await expect(
+      openAi.generateSceneVariants({
+        provider: "openai-gpt-image",
+        prompt: "Test",
+        referenceImage: sampleProductBuffer,
+      })
+    ).rejects.toMatchObject({
+      name: "ImageProviderError",
+      status: 502,
+    });
+
+    try {
+      await openAi.generateSceneVariants({
+        provider: "openai-gpt-image",
+        prompt: "Test",
+        referenceImage: sampleProductBuffer,
+      });
+    } catch (err) {
+      expect(err).toBeInstanceOf(ImageProviderError);
+      expect((err as Error).message).not.toContain("sk-secret1234567890");
+    }
+
+    const nanoFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: { message: "Quota exceeded for AIzaSecretKey123456789" },
+        }),
+        { status: 429, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    const nano = new GoogleNanoBananaProvider({ apiKey: "AIzaSecretKey123456789", fetchFn: nanoFetch });
+    await expect(
+      nano.generateSceneVariants({
+        provider: "google-nanobanana",
+        prompt: "Test",
+        referenceImage: sampleProductBuffer,
+      })
+    ).rejects.toMatchObject({
+      name: "ImageProviderError",
+      status: 429,
+    });
+    spy.mockRestore();
   });
 
   it("GoogleNanoBananaProvider calls gemini-2.5-flash-image with image inlineData and responseModalities IMAGE", async () => {

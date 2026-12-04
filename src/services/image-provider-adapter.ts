@@ -5,6 +5,51 @@ import {
   isProviderTimeout,
   providerDeadline,
 } from "@/lib/provider-timeout";
+import { ImageProviderError } from "./errors";
+
+export const DEFAULT_OPENAI_IMAGE_MODEL = "gpt-image-2.5-sunburst";
+const RETIRED_OPENAI_IMAGE_MODELS = new Set(["gpt-image-1.5", "gpt-image-1"]);
+
+function redactSecrets(text: string): string {
+  return text
+    .replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "<REDACTED>")
+    .replace(/\bAIza[A-Za-z0-9_-]{8,}\b/g, "<REDACTED>")
+    .replace(/\bBearer\s+[A-Za-z0-9._-]+/gi, "Bearer <REDACTED>")
+    .replace(/([?&](?:key|token|secret)=)[^&\s]+/gi, "$1<REDACTED>");
+}
+
+function toImageProviderError(
+  providerLabel: string,
+  status: number,
+  rawBody: string
+): ImageProviderError {
+  const safeBody = redactSecrets(rawBody);
+  console.error(`[image-provider] ${providerLabel} HTTP ${status}:`, safeBody.slice(0, 400));
+
+  if (status === 429) {
+    return new ImageProviderError(
+      429,
+      `${providerLabel} quota or rate limit reached. Try again shortly or switch to Flow ($0).`
+    );
+  }
+
+  let detail = "";
+  try {
+    const parsed = JSON.parse(safeBody) as { error?: { message?: string } };
+    if (typeof parsed?.error?.message === "string") {
+      detail = parsed.error.message;
+    }
+  } catch {
+    detail = safeBody;
+  }
+  const cleanDetail = redactSecrets(detail).replace(/\s+/g, " ").trim().slice(0, 200);
+  return new ImageProviderError(
+    502,
+    cleanDetail
+      ? `${providerLabel} error (${status}): ${cleanDetail}`
+      : `${providerLabel} request failed (${status}).`
+  );
+}
 
 export { PROVIDER_UNIT_COSTS, type ImageProviderId };
 
@@ -308,7 +353,11 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
   constructor(config: ProviderConfig & { modelId?: string } = {}) {
     this.apiKey = config.apiKey || process.env.OPENAI_API_KEY || "";
     this.fetchFn = config.fetchFn || fetch;
-    this.modelId = config.modelId || process.env.OPENAI_IMAGE_MODEL || "gpt-image-1.5";
+    const rawModel = (config.modelId || process.env.OPENAI_IMAGE_MODEL || "").trim();
+    this.modelId =
+      !rawModel || RETIRED_OPENAI_IMAGE_MODELS.has(rawModel)
+        ? DEFAULT_OPENAI_IMAGE_MODEL
+        : rawModel;
   }
 
   async generateSceneVariants(input: GenerateSceneInput): Promise<GeneratedVariantResult[]> {
@@ -333,7 +382,6 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
       );
       formData.append("prompt", input.prompt);
       formData.append("model", this.modelId);
-      formData.append("input_fidelity", "high");
       formData.append("size", size);
       if (!this.modelId.startsWith("gpt-image")) {
         formData.append("response_format", "b64_json");
@@ -360,15 +408,20 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
 
         if (!res.ok) {
           const errorText = await res.text();
-          throw new Error(
-            `OpenAI image generation failed (${res.status}): ${errorText}`
-          );
+          throw toImageProviderError("OpenAI image", res.status, errorText);
         }
 
         json = await res.json();
       } catch (err) {
+        if (err instanceof ImageProviderError) throw err;
         // Out of time: keep the renders already paid for.
         if (isProviderTimeout(err) && results.length > 0) break;
+        if (isProviderTimeout(err)) {
+          throw new ImageProviderError(
+            504,
+            "OpenAI image request timed out. Try generating one scene at a time."
+          );
+        }
         throw describeProviderError(err, "OpenAI image");
       }
       const b64 = json.data?.[0]?.b64_json;
@@ -471,15 +524,20 @@ export class GoogleNanoBananaProvider implements ImageProviderAdapter {
 
         if (!res.ok) {
           const errorText = await res.text();
-          throw new Error(
-            `Google NanoBanana image generation failed (${res.status}): ${errorText}`
-          );
+          throw toImageProviderError("Google NanoBanana", res.status, errorText);
         }
 
         json = await res.json();
       } catch (err) {
+        if (err instanceof ImageProviderError) throw err;
         // Out of time: keep the renders already paid for.
         if (isProviderTimeout(err) && results.length > 0) break;
+        if (isProviderTimeout(err)) {
+          throw new ImageProviderError(
+            504,
+            "Google NanoBanana request timed out. Try generating one scene at a time."
+          );
+        }
         throw describeProviderError(err, "Google NanoBanana");
       }
       const part = json.candidates?.[0]?.content?.parts?.[0];

@@ -78,4 +78,13 @@ export class ConflictError extends Error {
   }
 }
 
+export class ImageProviderError extends Error {
+  readonly status: 429 | 502 | 504;
+  constructor(status: 429 | 502 | 504, message: string) {
+    super(message);
+    this.name = "ImageProviderError";
+    this.status = status;
+  }
+}
+
 export type Db = SupabaseClient;

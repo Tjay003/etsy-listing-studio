@@ -152,13 +152,19 @@ export function SceneStudioPane({
 }: SceneStudioPaneProps) {
   const router = useRouter();
   const scenesEnabled = aiCapabilities ? aiCapabilities.scenesEnabled : true;
+  const openaiScenesEnabled = aiCapabilities ? aiCapabilities.openaiScenesEnabled : true;
+  const nanobananaScenesEnabled = aiCapabilities ? aiCapabilities.nanobananaScenesEnabled : true;
   const images = product.images || [];
 
   // Generator Controls
   const [selectedReferenceId] = useState<string>(
     product.reference_image_id || images[0]?.id || ""
   );
-  const [provider, setProvider] = useState<ImageProviderId>("openai-gpt-image");
+  const [provider, setProvider] = useState<ImageProviderId>(
+    !openaiScenesEnabled && nanobananaScenesEnabled
+      ? "google-nanobanana"
+      : "openai-gpt-image"
+  );
   const [strictLock, setStrictLock] = useState<boolean>(false);
   const [isAutoBuilding, setIsAutoBuilding] = useState<boolean>(false);
   const [autoBuildProgress, setAutoBuildProgress] =
@@ -937,30 +943,36 @@ export function SceneStudioPane({
                   <span className="font-display text-xs font-bold text-ink">
                     Cloud Render:
                   </span>
-                  <div className="inline-flex overflow-hidden rounded-control border border-line bg-card">
-                    <button
-                      type="button"
-                      onClick={() => setProvider("openai-gpt-image")}
-                      className={`px-2.5 py-1 text-[11px] font-bold transition ${
-                        provider === "openai-gpt-image"
-                          ? "bg-ink text-bg"
-                          : "text-ink hover:bg-bg-2"
-                      }`}
-                    >
-                      GPT Image
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setProvider("google-nanobanana")}
-                      className={`border-l border-line px-2.5 py-1 text-[11px] font-bold transition ${
-                        provider === "google-nanobanana"
-                          ? "bg-ink text-bg"
-                          : "text-ink hover:bg-bg-2"
-                      }`}
-                    >
-                      NanoBanana
-                    </button>
-                  </div>
+                  {openaiScenesEnabled && nanobananaScenesEnabled ? (
+                    <div className="inline-flex overflow-hidden rounded-control border border-line bg-card">
+                      <button
+                        type="button"
+                        onClick={() => setProvider("openai-gpt-image")}
+                        className={`px-2.5 py-1 text-[11px] font-bold transition ${
+                          provider === "openai-gpt-image"
+                            ? "bg-ink text-bg"
+                            : "text-ink hover:bg-bg-2"
+                        }`}
+                      >
+                        GPT Image
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setProvider("google-nanobanana")}
+                        className={`border-l border-line px-2.5 py-1 text-[11px] font-bold transition ${
+                          provider === "google-nanobanana"
+                            ? "bg-ink text-bg"
+                            : "text-ink hover:bg-bg-2"
+                        }`}
+                      >
+                        NanoBanana
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="rounded-control border border-line bg-card px-2.5 py-1 text-[11px] font-bold text-ink">
+                      {provider === "google-nanobanana" ? "NanoBanana" : "GPT Image"}
+                    </span>
+                  )}
                   <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-bold text-ink">
                     <input
                       type="checkbox"

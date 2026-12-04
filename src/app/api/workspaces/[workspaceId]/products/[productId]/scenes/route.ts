@@ -36,17 +36,41 @@ export async function POST(
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
 
-    if (!getAiCapabilities().scenesEnabled && process.env.NODE_ENV !== "test") {
-      return NextResponse.json(
-        {
-          error:
-            "AI Scene Generation is currently disabled. Add OPENAI_API_KEY, GEMINI_IMAGE_API_KEY, or AI_SCENES_ENABLED=true to enable.",
-        },
-        { status: 503 }
-      );
-    }
-
     const body = await request.json();
+
+    const caps = getAiCapabilities();
+    if (process.env.NODE_ENV !== "test") {
+      if (!caps.scenesEnabled) {
+        return NextResponse.json(
+          {
+            error:
+              "AI Scene Generation is currently disabled. Add OPENAI_API_KEY, GEMINI_IMAGE_API_KEY, or AI_SCENES_ENABLED=true to enable.",
+          },
+          { status: 503 }
+        );
+      }
+      if (body.provider === "google-nanobanana" && !caps.nanobananaScenesEnabled) {
+        return NextResponse.json(
+          {
+            error:
+              "Google NanoBanana is not enabled on this server (requires a billed GEMINI_IMAGE_API_KEY). Use GPT Image or Flow ($0).",
+          },
+          { status: 503 }
+        );
+      }
+      if (
+        (body.provider === "openai-gpt-image" || !body.provider) &&
+        !caps.openaiScenesEnabled
+      ) {
+        return NextResponse.json(
+          {
+            error:
+              "OpenAI GPT Image is not enabled on this server. Use NanoBanana or Flow ($0).",
+          },
+          { status: 503 }
+        );
+      }
+    }
 
     // The service rejects an unknown provider (422) and treats a
     // non-integer count as 1, so "abc" can't become NaN.

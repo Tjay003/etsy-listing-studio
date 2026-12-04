@@ -4,6 +4,7 @@ import {
   ConflictError,
   DraftValidationError,
   ForbiddenError,
+  ImageProviderError,
   InsufficientCreditsError,
   NotFoundError,
   TrialQuotaExceededError,
@@ -76,6 +77,10 @@ export function toHttpError(err: unknown): NextResponse {
   }
   if (is(err, DraftValidationError, "DraftValidationError")) {
     return json({ error: err.message }, 422);
+  }
+  if (is(err, ImageProviderError, "ImageProviderError")) {
+    const status = (err as Error & Partial<ImageProviderError>).status ?? 502;
+    return json({ error: err.message }, status);
   }
 
   console.error("[api] unhandled error", err);

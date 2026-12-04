@@ -3,6 +3,7 @@ import { toHttpError } from "@/lib/http-errors";
 import {
   DraftValidationError,
   ForbiddenError,
+  ImageProviderError,
   InsufficientCreditsError,
   NotFoundError,
   TrialQuotaExceededError,
@@ -95,5 +96,30 @@ describe("toHttpError", () => {
     const err = new Error("Insufficient credits");
     err.name = "InsufficientCreditsError";
     expect((await read(err)).status).toBe(402);
+  });
+
+  it("maps ImageProviderError to its status code (429 / 502) both directly and across module boundaries", async () => {
+    expect(
+      await read(new ImageProviderError(429, "Google NanoBanana quota or rate limit reached."))
+    ).toEqual({
+      status: 429,
+      body: { error: "Google NanoBanana quota or rate limit reached." },
+    });
+
+    expect(
+      await read(new ImageProviderError(502, "OpenAI image error (400): bad request"))
+    ).toEqual({
+      status: 502,
+      body: { error: "OpenAI image error (400): bad request" },
+    });
+
+    const crossChunk = Object.assign(new Error("Provider timed out"), {
+      name: "ImageProviderError",
+      status: 504,
+    });
+    expect(await read(crossChunk)).toEqual({
+      status: 504,
+      body: { error: "Provider timed out" },
+    });
   });
 });

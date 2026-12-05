@@ -22,22 +22,142 @@ import {
   Sparkles,
   MoreHorizontal,
   BookOpen,
+  Check,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
 import type { JobRecord } from "@/services/copywriting-service";
 import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
 import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
-import { BatchQueueModal } from "@/components/studio/batch-queue-modal";
+import {
+  BatchQueueModal,
+  type CloudAutoBuildItemState,
+} from "@/components/studio/batch-queue-modal";
 import { OneShotGuide } from "@/components/one-shot-guide";
 import { parseQueueStateMessage } from "@/lib/harvest-queue-bridge";
 import { SupplierImage } from "@/components/supplier-image";
-import { runCloudAutoBuildForProduct } from "@/lib/cloud-auto-build";
+import {
+  runCloudAutoBuildForProduct,
+  type CloudAutoBuildProgress,
+} from "@/lib/cloud-auto-build";
 import { useLeaveWarning } from "@/hooks/use-leave-warning";
 import { buildRetryRequest } from "@/lib/job-retry";
 
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
   latestJob: JobRecord | null;
+}
+
+export interface CatalogToastState {
+  id: number;
+  tone: "ok" | "info" | "error" | "progress";
+  title: string;
+  detail?: string;
+  progressPercent?: number;
+  actionLabel?: string;
+  onAction?: () => void;
+  autoDismissMs?: number;
+}
+
+export function CatalogActivityToast({
+  toast,
+  onDismiss,
+}: {
+  toast: CatalogToastState | null;
+  onDismiss: () => void;
+}) {
+  if (!toast) return null;
+
+  const isError = toast.tone === "error";
+  const isProgress = toast.tone === "progress";
+  const pct =
+    typeof toast.progressPercent === "number"
+      ? Math.max(0, Math.min(100, Math.round(toast.progressPercent)))
+      : 0;
+
+  const badgeClass =
+    toast.tone === "ok"
+      ? "bg-ok-bg text-ok-fg"
+      : toast.tone === "error"
+      ? "bg-danger-bg text-danger-fg"
+      : toast.tone === "progress"
+      ? "bg-accent text-accent-on"
+      : "bg-info-bg text-info-fg";
+
+  return (
+    <div className="fixed bottom-24 right-4 z-40 w-[calc(100vw-2rem)] max-w-sm sm:right-6 lg:bottom-6 pointer-events-none">
+      <div
+        data-testid="catalog-activity-toast"
+        role={isProgress ? undefined : isError ? "alert" : "status"}
+        aria-live={isProgress ? "off" : isError ? "assertive" : "polite"}
+        className="pointer-events-auto rounded-card border-2 border-line bg-card p-3.5 text-ink shadow-hard-lg space-y-2.5"
+      >
+        <div className="flex items-start gap-2.5">
+          <span
+            aria-hidden="true"
+            className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line ${badgeClass}`}
+          >
+            {toast.tone === "ok" ? (
+              <Check size={14} />
+            ) : toast.tone === "error" ? (
+              <AlertTriangle size={14} />
+            ) : toast.tone === "progress" ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Sparkles size={14} />
+            )}
+          </span>
+
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <p className="font-display text-sm font-bold text-ink leading-snug">
+              {toast.title}
+            </p>
+            {toast.detail && (
+              <p className="text-xs text-muted leading-snug break-words">
+                {toast.detail}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="Dismiss notification"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-transparent text-muted hover:border-line hover:bg-bg-2 hover:text-ink cursor-pointer"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+
+        {isProgress && (
+          <div
+            role="progressbar"
+            aria-label="One-shot build progress"
+            aria-valuenow={pct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-2 w-full overflow-hidden rounded-full border border-line bg-bg-2"
+          >
+            <div
+              className="h-full bg-accent transition-all duration-300"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+        )}
+
+        {toast.actionLabel && toast.onAction && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={toast.onAction}
+              className="btn-secondary min-h-[30px] px-2.5 py-1 text-xs"
+            >
+              {toast.actionLabel}
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
 interface PipelineStat {
@@ -61,6 +181,7 @@ export function CatalogClientView({
   scenesEnabled = true,
   cloudCreditsPerProduct = 0,
   copywritingMode = "cli_queue",
+  initialJobs: propInitialJobs,
   copyStatusMap: initialCopyStatusMap = {},
 }: {
   workspaceId: string;
@@ -75,10 +196,15 @@ export function CatalogClientView({
   /** Server-computed Cloud batch estimate per product (copy + planning + one render per scene slot). */
   cloudCreditsPerProduct?: number;
   copywritingMode?: "cli_queue" | "direct_api";
+  initialJobs?: JobRecord[];
   copyStatusMap?: Record<string, ProductCopyStatus>;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [products, setProducts] = useState<ProductWithDetails[]>(initialProducts);
+  const [pendingTrashIds, setPendingTrashIds] = useState<Set<string>>(
+    () => new Set()
+  );
   const [activeStatus, setActiveStatus] = useState(currentStatus);
   const [search, setSearch] = useState(initialSearch);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -95,11 +221,17 @@ export function CatalogClientView({
   const [copyStatusMap, setCopyStatusMap] = useState<
     Record<string, ProductCopyStatus>
   >(initialCopyStatusMap);
-  const [jobs, setJobs] = useState<JobRecord[]>(() =>
-    Object.values(initialCopyStatusMap)
+  const [jobs, setJobs] = useState<JobRecord[]>(() => {
+    if (propInitialJobs && propInitialJobs.length > 0) {
+      return propInitialJobs;
+    }
+    return Object.values(initialCopyStatusMap)
       .map((s) => s.latestJob)
-      .filter((j): j is JobRecord => Boolean(j))
-  );
+      .filter((j): j is JobRecord => Boolean(j));
+  });
+  const [cloudAutoBuildMap, setCloudAutoBuildMap] = useState<
+    Record<string, CloudAutoBuildItemState>
+  >({});
   const [batchModalOpen, setBatchModalOpen] = useState(false);
   const [openedFromBatch, setOpenedFromBatch] = useState(false);
   const [flowModalProductId, setFlowModalProductId] = useState<string | null>(
@@ -161,6 +293,10 @@ export function CatalogClientView({
   }, [router]);
 
   useEffect(() => {
+    setProducts(initialProducts);
+  }, [initialProducts]);
+
+  useEffect(() => {
     setActiveStatus(currentStatus);
   }, [currentStatus]);
 
@@ -214,13 +350,32 @@ export function CatalogClientView({
 
   useEffect(() => {
     setCopyStatusMap(initialCopyStatusMap);
-    const initialJobs = Object.values(initialCopyStatusMap)
-      .map((s) => s.latestJob)
-      .filter((j): j is JobRecord => Boolean(j));
-    if (initialJobs.length > 0) {
-      setJobs((prev) => (prev.length === 0 ? initialJobs : prev));
+    const serverJobs =
+      propInitialJobs && propInitialJobs.length > 0
+        ? propInitialJobs
+        : Object.values(initialCopyStatusMap)
+            .map((s) => s.latestJob)
+            .filter((j): j is JobRecord => Boolean(j));
+    if (serverJobs.length > 0) {
+      setJobs((prev) => {
+        if (prev.length === 0) return serverJobs;
+        const merged = new Map<string, JobRecord>(
+          prev.map((j) => [j.id, j])
+        );
+        for (const incoming of serverJobs) {
+          const existing = merged.get(incoming.id);
+          if (
+            !existing ||
+            new Date(incoming.updated_at).getTime() >=
+              new Date(existing.updated_at).getTime()
+          ) {
+            merged.set(incoming.id, incoming);
+          }
+        }
+        return Array.from(merged.values());
+      });
     }
-  }, [initialCopyStatusMap]);
+  }, [propInitialJobs, initialCopyStatusMap]);
 
   const livePipelineCounts = useMemo(() => {
     const counts: Record<string, number> = {
@@ -231,7 +386,7 @@ export function CatalogClientView({
       rejected: 0,
       trashed: 0,
     };
-    for (const p of initialProducts) {
+    for (const p of products) {
       if (p.trashed_at) {
         counts.trashed++;
       } else if (p.status in counts) {
@@ -239,11 +394,11 @@ export function CatalogClientView({
       }
     }
     return counts;
-  }, [initialProducts]);
+  }, [products]);
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return initialProducts.filter((p) => {
+    return products.filter((p) => {
       if (activeStatus === "trashed") {
         if (!p.trashed_at) return false;
       } else {
@@ -260,11 +415,10 @@ export function CatalogClientView({
         (p.itemNumberFormatted || "").toLowerCase().includes(q)
       );
     });
-  }, [initialProducts, activeStatus, search]);
+  }, [products, activeStatus, search]);
 
-  const hasActiveJobs = Object.values(copyStatusMap).some(
-    (s) =>
-      s.latestJob?.status === "queued" || s.latestJob?.status === "processing"
+  const hasActiveJobs = jobs.some(
+    (j) => j.status === "queued" || j.status === "processing"
   );
 
   const pollJobs = useCallback(async () => {
@@ -278,7 +432,25 @@ export function CatalogClientView({
       setJobs(fetchedJobs);
 
       const latestByProduct = new Map<string, JobRecord>();
+      const nextActiveIds = new Set<string>();
+      let completedTransition = false;
+
       for (const job of fetchedJobs) {
+        if (job.status === "queued" || job.status === "processing") {
+          if (
+            job.kind === "copywriting.create" ||
+            job.kind === "copywriting.tweak" ||
+            job.kind === "scene.prompts"
+          ) {
+            nextActiveIds.add(job.id);
+          }
+        } else if (
+          job.status === "completed" &&
+          prevActiveJobIdsRef.current.has(job.id)
+        ) {
+          completedTransition = true;
+        }
+
         if (
           job.kind !== "copywriting.create" &&
           job.kind !== "copywriting.tweak"
@@ -289,9 +461,6 @@ export function CatalogClientView({
           latestByProduct.set(job.product_id, job);
         }
       }
-
-      let completedTransition = false;
-      const nextActiveIds = new Set<string>();
 
       setCopyStatusMap((prev) => {
         const next: Record<string, ProductCopyStatus> = { ...prev };
@@ -304,14 +473,6 @@ export function CatalogClientView({
             ...existing,
             latestJob: job,
           };
-          if (job.status === "queued" || job.status === "processing") {
-            nextActiveIds.add(job.id);
-          } else if (
-            job.status === "completed" &&
-            prevActiveJobIdsRef.current.has(job.id)
-          ) {
-            completedTransition = true;
-          }
         }
         return next;
       });
@@ -330,17 +491,18 @@ export function CatalogClientView({
 
   useEffect(() => {
     const activeIds = new Set<string>();
-    for (const status of Object.values(copyStatusMap)) {
+    for (const job of jobs) {
       if (
-        status.latestJob &&
-        (status.latestJob.status === "queued" ||
-          status.latestJob.status === "processing")
+        (job.kind === "copywriting.create" ||
+          job.kind === "copywriting.tweak" ||
+          job.kind === "scene.prompts") &&
+        (job.status === "queued" || job.status === "processing")
       ) {
-        activeIds.add(status.latestJob.id);
+        activeIds.add(job.id);
       }
     }
     prevActiveJobIdsRef.current = activeIds;
-  }, [copyStatusMap]);
+  }, [jobs]);
 
   useEffect(() => {
     if (!hasActiveJobs) return;
@@ -430,45 +592,135 @@ export function CatalogClientView({
     );
   }
 
-  async function handleToggleTrash(product: ProductWithDetails) {
-    const isTrashed = Boolean(product.trashed_at);
+  async function handleToggleTrash(product: ProductWithDetails, isUndo = false) {
+    if (pendingTrashIds.has(product.id)) return;
+    const wasTrashed = Boolean(product.trashed_at);
+    const nextTrashed = !wasTrashed;
+    const previousTrashedAt = product.trashed_at ?? null;
+    const optimisticTrashedAt = nextTrashed ? new Date().toISOString() : null;
+
+    setPendingTrashIds((prev) => {
+      const next = new Set(prev);
+      next.add(product.id);
+      return next;
+    });
+    setProducts((prev) =>
+      prev.map((item) =>
+        item.id === product.id
+          ? { ...item, trashed_at: optimisticTrashedAt }
+          : item
+      )
+    );
+    setSelectedIds((prev) => prev.filter((id) => id !== product.id));
+
+    if (nextTrashed) {
+      showToast({
+        tone: "ok",
+        title: `Moved ${product.itemNumberFormatted} to Trash`,
+        detail: "You can restore it anytime from the Trash tab.",
+        actionLabel: isUndo ? undefined : "Undo",
+        onAction: isUndo
+          ? undefined
+          : () => {
+              void handleToggleTrash(
+                { ...product, trashed_at: optimisticTrashedAt },
+                true
+              );
+            },
+      });
+    } else {
+      showToast({
+        tone: "ok",
+        title: `Restored ${product.itemNumberFormatted} to Catalog`,
+      });
+    }
+
     try {
       const res = await fetch(
         `/api/workspaces/${workspaceId}/products/${product.id}`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ trashed: !isTrashed }),
+          body: JSON.stringify({ trashed: nextTrashed }),
         }
       );
-      if (res.ok) {
-        startTransition(() => {
-          router.refresh();
-        });
+      if (!res.ok) {
+        throw new Error("Trash toggle failed");
       }
+      startTransition(() => {
+        router.refresh();
+      });
     } catch (err) {
       console.error("Trash toggle failed:", err);
+      setProducts((prev) =>
+        prev.map((item) =>
+          item.id === product.id
+            ? { ...item, trashed_at: previousTrashedAt }
+            : item
+        )
+      );
+      showToast({
+        tone: "error",
+        title: `Failed to update ${product.itemNumberFormatted}`,
+        detail: "Restored row to its previous state.",
+      });
+    } finally {
+      setPendingTrashIds((prev) => {
+        const next = new Set(prev);
+        next.delete(product.id);
+        return next;
+      });
     }
   }
 
   async function handleSavePrice(productId: string) {
+    const target = products.find((item) => item.id === productId);
+    const previousPrice = target?.quotation_price ?? null;
+    const nextPrice = priceInput.trim() || null;
+    const itemLabel = target?.itemNumberFormatted || "product";
+
+    setEditingPriceId(null);
+    setProducts((prev) =>
+      prev.map((item) =>
+        item.id === productId ? { ...item, quotation_price: nextPrice } : item
+      )
+    );
+    showToast({
+      tone: "ok",
+      title: nextPrice
+        ? `Saved price ${nextPrice} on ${itemLabel}`
+        : `Cleared price on ${itemLabel}`,
+    });
+
     try {
       const res = await fetch(
         `/api/workspaces/${workspaceId}/products/${productId}`,
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ quotation_price: priceInput }),
+          body: JSON.stringify({ quotation_price: nextPrice }),
         }
       );
-      if (res.ok) {
-        setEditingPriceId(null);
-        startTransition(() => {
-          router.refresh();
-        });
+      if (!res.ok) {
+        throw new Error("Save price failed");
       }
+      startTransition(() => {
+        router.refresh();
+      });
     } catch (err) {
       console.error("Save price failed:", err);
+      setProducts((prev) =>
+        prev.map((item) =>
+          item.id === productId
+            ? { ...item, quotation_price: previousPrice }
+            : item
+        )
+      );
+      showToast({
+        tone: "error",
+        title: `Failed to save price on ${itemLabel}`,
+        detail: "Reverted to previous value.",
+      });
     }
   }
 
@@ -478,7 +730,38 @@ export function CatalogClientView({
   useLeaveWarning(isCloudAutoBuilding);
   const [isDownloadingBatchZip, setIsDownloadingBatchZip] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
-  const [batchMessage, setBatchMessage] = useState<string | null>(null);
+  const [activityToast, setActivityToast] = useState<CatalogToastState | null>(
+    null
+  );
+  const toastIdRef = useRef(0);
+
+  const showToast = useCallback(
+    (next: Omit<CatalogToastState, "id">) => {
+      const id = ++toastIdRef.current;
+      const defaultAutoDismissMs =
+        next.tone === "progress"
+          ? 0
+          : next.tone === "error"
+          ? 7000
+          : 4500;
+      setActivityToast({
+        ...next,
+        id,
+        autoDismissMs: next.autoDismissMs ?? defaultAutoDismissMs,
+      });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!activityToast || !activityToast.autoDismissMs) return;
+    const timer = window.setTimeout(() => {
+      setActivityToast((current) =>
+        current?.id === activityToast.id ? null : current
+      );
+    }, activityToast.autoDismissMs);
+    return () => window.clearTimeout(timer);
+  }, [activityToast]);
 
   const hasBuiltRecords =
     jobs.length > 0 ||
@@ -498,7 +781,6 @@ export function CatalogClientView({
     if (!confirmed) return;
 
     setIsResetting(true);
-    setBatchMessage(null);
 
     try {
       const targetIds = selectedIds.length > 0 ? selectedIds : undefined;
@@ -516,13 +798,24 @@ export function CatalogClientView({
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setBatchMessage(data.error || "Failed to reset built records.");
+        showToast({
+          tone: "error",
+          title: "Reset failed",
+          detail: data.error || "Failed to reset built records.",
+        });
         return;
       }
 
       if (targetIds && targetIds.length > 0) {
         const targetSet = new Set(targetIds);
         setJobs((prev) => prev.filter((j) => !targetSet.has(j.product_id)));
+        setCloudAutoBuildMap((prev) => {
+          const next = { ...prev };
+          for (const id of targetIds) {
+            delete next[id];
+          }
+          return next;
+        });
         setCopyStatusMap((prev) => {
           const next = { ...prev };
           for (const id of targetIds) {
@@ -532,19 +825,26 @@ export function CatalogClientView({
         });
       } else {
         setJobs([]);
+        setCloudAutoBuildMap({});
         setCopyStatusMap({});
       }
 
       setSelectedIds([]);
-      setBatchMessage(
-        `Reset ${data.resetProductCount ?? 0} product(s): removed ${data.deletedDrafts ?? 0} draft(s), ${data.deletedJobs ?? 0} job(s), ${data.deletedScenes ?? 0} scene(s).`
-      );
+      showToast({
+        tone: "ok",
+        title: `Reset ${data.resetProductCount ?? 0} product(s)`,
+        detail: `Removed ${data.deletedDrafts ?? 0} draft(s), ${data.deletedJobs ?? 0} job(s), ${data.deletedScenes ?? 0} scene(s).`,
+      });
       startTransition(() => {
         router.refresh();
       });
     } catch (err) {
       console.error("Reset built failed:", err);
-      setBatchMessage("Failed to reset built records.");
+      showToast({
+        tone: "error",
+        title: "Reset failed",
+        detail: "Failed to reset built records.",
+      });
     } finally {
       setIsResetting(false);
     }
@@ -568,7 +868,6 @@ export function CatalogClientView({
     if (targetProductIds.length === 0) return;
 
     setIsBatchGenerating(true);
-    setBatchMessage(null);
 
     try {
       const results = await Promise.allSettled(
@@ -588,7 +887,12 @@ export function CatalogClientView({
         (r) => r.status === "fulfilled" && (r.value as Response).ok
       ).length;
 
-      setBatchMessage(`Enqueued copywriting jobs for ${successful} product(s).`);
+      showToast({
+        tone: "ok",
+        title: `Queued copywriting for ${successful} product(s)`,
+        actionLabel: "View Queue",
+        onAction: () => setBatchModalOpen(true),
+      });
       setSelectedIds([]);
       await pollJobs();
       if (successful > 0) {
@@ -599,7 +903,11 @@ export function CatalogClientView({
       });
     } catch (err) {
       console.error("Batch generate failed:", err);
-      setBatchMessage("Failed to enqueue batch jobs.");
+      showToast({
+        tone: "error",
+        title: "Batch copywriting failed",
+        detail: "Failed to enqueue batch jobs.",
+      });
     } finally {
       setIsBatchGenerating(false);
     }
@@ -614,7 +922,6 @@ export function CatalogClientView({
     if (targetProductIds.length === 0) return;
 
     setIsBatchQueueingI2I(true);
-    setBatchMessage(null);
 
     try {
       const results = await Promise.allSettled(
@@ -638,9 +945,13 @@ export function CatalogClientView({
         (r) => r.status === "fulfilled" && (r.value as Response).ok
       ).length;
 
-      setBatchMessage(
-        `Queued ${successful} Copy + I2I Prompt ($0 CLI) job(s) across ${targetProductIds.length} product(s).`
-      );
+      showToast({
+        tone: "ok",
+        title: `Queued ${successful} Copy + I2I ($0) job(s)`,
+        detail: `Across ${targetProductIds.length} product(s).`,
+        actionLabel: "View Queue",
+        onAction: () => setBatchModalOpen(true),
+      });
       setSelectedIds([]);
       await pollJobs();
       if (successful > 0) {
@@ -651,7 +962,11 @@ export function CatalogClientView({
       });
     } catch (err) {
       console.error("Batch Copy + I2I failed:", err);
-      setBatchMessage("Failed to enqueue Copy + I2I jobs.");
+      showToast({
+        tone: "error",
+        title: "Copy + I2I queue failed",
+        detail: "Failed to enqueue Copy + I2I jobs.",
+      });
     } finally {
       setIsBatchQueueingI2I(false);
     }
@@ -660,7 +975,11 @@ export function CatalogClientView({
   async function handleBatchDownloadFlowZip() {
     if (selectedIds.length === 0) return;
     setIsDownloadingBatchZip(true);
-    setBatchMessage(null);
+    showToast({
+      tone: "info",
+      title: "Preparing Flow ZIP...",
+      detail: `Packaging ${selectedIds.length} product(s).`,
+    });
 
     try {
       const res = await fetch(
@@ -690,13 +1009,32 @@ export function CatalogClientView({
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
+      showToast({
+        tone: "ok",
+        title: `Downloaded ${downloadName}`,
+        detail: `Packaged ${selectedIds.length} item(s).`,
+      });
     } catch (err) {
-      setBatchMessage(
-        err instanceof Error ? err.message : "Failed to download Flow ZIP."
-      );
+      showToast({
+        tone: "error",
+        title: "Flow ZIP download failed",
+        detail:
+          err instanceof Error ? err.message : "Failed to download Flow ZIP.",
+      });
     } finally {
       setIsDownloadingBatchZip(false);
     }
+  }
+
+  function progressFromAutoBuild(p: CloudAutoBuildProgress): number {
+    if (p.step === "copy") return 15;
+    if (p.step === "prompts") return 35;
+    if (p.step === "images") {
+      const total = Math.max(1, p.totalImages ?? 4);
+      const done = Math.max(0, p.completedImages ?? 0);
+      return Math.min(99, 35 + Math.round((done / total) * 65));
+    }
+    return 100;
   }
 
   async function handleBatchCloudAutoBuild() {
@@ -708,49 +1046,187 @@ export function CatalogClientView({
     if (targetProductIds.length === 0) return;
 
     setIsCloudAutoBuilding(true);
-    setBatchMessage(
-      `Starting Cloud Auto-Build for ${targetProductIds.length} product(s)...`
-    );
+    showToast({
+      tone: "progress",
+      title: `Starting Cloud One-Shot (0/${targetProductIds.length})`,
+      detail: `Preparing ${targetProductIds.length} product(s)...`,
+      progressPercent: 5,
+      actionLabel: "View Queue",
+      onAction: () => setBatchModalOpen(true),
+    });
+
+    const now = Date.now();
+    setCloudAutoBuildMap((prev) => {
+      const next = { ...prev };
+      for (const id of targetProductIds) {
+        next[id] = {
+          productId: id,
+          status: "queued",
+          step: "queued",
+          message: "Queued in Cloud One-Shot batch",
+          progressPercent: 0,
+          error: null,
+          updatedAt: now,
+        };
+      }
+      return next;
+    });
 
     let builtCount = 0;
     let totalVariants = 0;
     let totalFailedImages = 0;
+    let firstSceneError: string | null = null;
+    let currentProductId: string | null = null;
 
     try {
       for (let i = 0; i < targetProductIds.length; i += 1) {
         const productId = targetProductIds[i];
-        const prod = initialProducts.find((p) => p.id === productId);
+        currentProductId = productId;
+        const prod = products.find((p) => p.id === productId);
         const label = prod?.itemNumberFormatted || `#${i + 1}`;
+        let lastSyncedStep: string | null = null;
+
+        setCloudAutoBuildMap((prev) => ({
+          ...prev,
+          [productId]: {
+            productId,
+            status: "processing",
+            step: "copy",
+            message: "Starting Cloud Auto-Build...",
+            progressPercent: 10,
+            error: null,
+            updatedAt: Date.now(),
+          },
+        }));
 
         const res = await runCloudAutoBuildForProduct({
           workspaceId,
           productId,
           onProgress: (p) => {
-            setBatchMessage(
-              `Auto-building ${label} (${i + 1}/${targetProductIds.length}): ${p.message}`
+            const itemPct = progressFromAutoBuild(p);
+            const overallPct = Math.round(
+              ((i + itemPct / 100) / targetProductIds.length) * 100
             );
+            showToast({
+              tone: "progress",
+              title: `Auto-building ${label} (${i + 1}/${targetProductIds.length})`,
+              detail: p.message,
+              progressPercent: overallPct,
+              actionLabel: "View Queue",
+              onAction: () => setBatchModalOpen(true),
+            });
+            setCloudAutoBuildMap((prev) => ({
+              ...prev,
+              [productId]: {
+                productId,
+                status: "processing",
+                step: p.step,
+                message: p.message,
+                completedImages: p.completedImages,
+                totalImages: p.totalImages,
+                progressPercent: itemPct,
+                error: null,
+                updatedAt: Date.now(),
+              },
+            }));
+            if (
+              (p.step === "prompts" || p.step === "images") &&
+              lastSyncedStep !== p.step
+            ) {
+              lastSyncedStep = p.step;
+              void pollJobs();
+            }
           },
         });
+
         builtCount += 1;
         totalVariants += res.variants.length;
         totalFailedImages += res.failedCount;
+        if (!firstSceneError && res.errors[0]) {
+          firstSceneError = res.errors[0];
+        }
+
+        const totalPlanned = res.pack.prompts.length;
+        setCloudAutoBuildMap((prev) => ({
+          ...prev,
+          [productId]: {
+            productId,
+            status: res.failedCount > 0 ? "failed" : "completed",
+            step: res.failedCount > 0 ? "error" : "done",
+            completedImages: res.variants.length,
+            totalImages: totalPlanned,
+            progressPercent: 100,
+            message:
+              res.failedCount > 0
+                ? `Saved ${res.variants.length}/${totalPlanned} clean scene(s)`
+                : `Saved ${res.variants.length} clean scene(s)`,
+            error:
+              res.failedCount > 0
+                ? res.errors[0]
+                  ? `Saved ${res.variants.length}/${totalPlanned} scenes — ${res.errors[0]}`
+                  : `${res.failedCount} scene render(s) failed`
+                : null,
+            updatedAt: Date.now(),
+          },
+        }));
+
+        await pollJobs();
         startTransition(() => {
           router.refresh();
         });
       }
 
       setSelectedIds([]);
-      setBatchMessage(
-        `Cloud Auto-Build finished: ${builtCount} listing(s), ${totalVariants} clean image(s) saved${
-          totalFailedImages > 0 ? ` (${totalFailedImages} failed)` : ""
-        }.`
-      );
+      showToast({
+        tone: totalFailedImages > 0 ? "error" : "ok",
+        title: `Cloud One-Shot finished (${builtCount} listing${builtCount === 1 ? "" : "s"})`,
+        detail: `${totalVariants} clean image(s) saved${
+          totalFailedImages > 0
+            ? ` · ${totalFailedImages} failed${firstSceneError ? `: ${firstSceneError}` : ""}`
+            : "."
+        }`,
+        actionLabel: "View Queue",
+        onAction: () => setBatchModalOpen(true),
+      });
     } catch (err) {
-      setBatchMessage(
-        err instanceof Error
-          ? `Cloud Auto-Build stopped after ${builtCount} listing(s): ${err.message}`
-          : "Cloud Auto-Build failed."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Cloud Auto-Build failed.";
+      setCloudAutoBuildMap((prev) => {
+        const next = { ...prev };
+        if (currentProductId) {
+          next[currentProductId] = {
+            productId: currentProductId,
+            status: "failed",
+            step: "error",
+            progressPercent: 100,
+            message: "Cloud Auto-Build failed",
+            error: msg,
+            updatedAt: Date.now(),
+          };
+        }
+        for (const id of targetProductIds) {
+          if (next[id]?.status === "queued") {
+            next[id] = {
+              ...next[id],
+              status: "failed",
+              step: "error",
+              progressPercent: 0,
+              message: "Stopped before start",
+              error: msg,
+              updatedAt: Date.now(),
+            };
+          }
+        }
+        return next;
+      });
+      await pollJobs();
+      showToast({
+        tone: "error",
+        title: `Cloud One-Shot stopped after ${builtCount} listing(s)`,
+        detail: msg,
+        actionLabel: "View Queue",
+        onAction: () => setBatchModalOpen(true),
+      });
     } finally {
       setIsCloudAutoBuilding(false);
     }
@@ -829,27 +1305,34 @@ export function CatalogClientView({
   const selectedCount = selectedIds.length;
   const estimatedCredits = selectedCount * cloudCreditsPerProduct;
 
-  const copyJobsByProduct = new Map<string, JobRecord>();
+  const trackedJobsByKey = new Map<string, JobRecord>();
   for (const job of jobs) {
     if (
       job.kind !== "copywriting.create" &&
-      job.kind !== "copywriting.tweak"
+      job.kind !== "copywriting.tweak" &&
+      job.kind !== "scene.prompts"
     ) {
       continue;
     }
-    const existing = copyJobsByProduct.get(job.product_id);
+    const trackKey = `${job.product_id}:${job.kind === "scene.prompts" ? "i2i" : "copy"}`;
+    const existing = trackedJobsByKey.get(trackKey);
     if (
       !existing ||
       new Date(job.created_at).getTime() >
         new Date(existing.created_at).getTime()
     ) {
-      copyJobsByProduct.set(job.product_id, job);
+      trackedJobsByKey.set(trackKey, job);
     }
   }
-  const batchTotalCount = copyJobsByProduct.size;
-  const batchActiveCount = Array.from(copyJobsByProduct.values()).filter(
-    (j) => j.status === "queued" || j.status === "processing"
-  ).length;
+  const cloudBuildEntries = Object.values(cloudAutoBuildMap);
+  const batchTotalCount = trackedJobsByKey.size + cloudBuildEntries.length;
+  const batchActiveCount =
+    Array.from(trackedJobsByKey.values()).filter(
+      (j) => j.status === "queued" || j.status === "processing"
+    ).length +
+    cloudBuildEntries.filter(
+      (b) => b.status === "queued" || b.status === "processing"
+    ).length;
 
   // Retry a failed job from the batch queue by enqueueing a fresh copy of it.
   async function handleRetryJob(job: JobRecord) {
@@ -857,9 +1340,17 @@ export function CatalogClientView({
     const res = await fetch(retry.url, retry.init);
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      setBatchMessage(`Retry failed: ${data.error || res.statusText}`);
+      showToast({
+        tone: "error",
+        title: "Retry failed",
+        detail: data.error || res.statusText,
+      });
       return;
     }
+    showToast({
+      tone: "ok",
+      title: "Re-queued job",
+    });
     await pollJobs();
   }
 
@@ -891,6 +1382,10 @@ export function CatalogClientView({
         });
         startTransition(() => {
           router.refresh();
+        });
+        showToast({
+          tone: "info",
+          title: "Cancelled job",
         });
       }
     } catch (err) {
@@ -971,18 +1466,6 @@ export function CatalogClientView({
           }}
           onDismiss={() => setGuideVisibility(false)}
         />
-      )}
-
-      {batchMessage && (
-        <div className="flex items-center justify-between rounded-control border-2 border-line bg-card p-3 text-sm font-semibold shadow-hard-xs">
-          <span>{batchMessage}</span>
-          <button
-            onClick={() => setBatchMessage(null)}
-            className="text-xs text-muted hover:text-ink font-bold"
-          >
-            Dismiss
-          </button>
-        </div>
       )}
 
       {/* Status Filter Strip */}
@@ -1663,7 +2146,7 @@ export function CatalogClientView({
           workspaceId={workspaceId}
           productId={detailsProductId}
           initialTitle={
-            initialProducts.find((p) => p.id === detailsProductId)?.title
+            products.find((p) => p.id === detailsProductId)?.title
           }
         />
       )}
@@ -1715,7 +2198,8 @@ export function CatalogClientView({
         open={batchModalOpen}
         onClose={() => setBatchModalOpen(false)}
         jobs={jobs}
-        products={initialProducts}
+        products={products}
+        cloudAutoBuildByProduct={cloudAutoBuildMap}
         onInspectProduct={(productId) => {
           setBatchModalOpen(false);
           setOpenedFromBatch(true);
@@ -1723,6 +2207,11 @@ export function CatalogClientView({
         }}
         onCancelJob={handleCancelJob}
         onRetryJob={handleRetryJob}
+      />
+
+      <CatalogActivityToast
+        toast={activityToast}
+        onDismiss={() => setActivityToast(null)}
       />
     </div>
   );

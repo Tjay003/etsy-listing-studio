@@ -17,37 +17,54 @@ import type { ProductWithDetails } from "@/services/ingest-service";
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import { SupplierImage } from "@/components/supplier-image";
 
+export interface CloudAutoBuildItemState {
+  productId: string;
+  status: "queued" | "processing" | "completed" | "failed";
+  step: "queued" | "copy" | "prompts" | "images" | "done" | "error";
+  message: string;
+  completedImages?: number;
+  totalImages?: number;
+  progressPercent: number;
+  error?: string | null;
+  updatedAt: number;
+}
+
 export interface BatchQueueModalProps {
   open: boolean;
   onClose: () => void;
   jobs: JobRecord[];
   products: ProductWithDetails[];
+  cloudAutoBuildByProduct?: Record<string, CloudAutoBuildItemState>;
   onInspectProduct: (productId: string) => void;
   onCancelJob?: (jobId: string) => void | Promise<void>;
   onRetryJob?: (job: JobRecord) => void | Promise<void>;
 }
 
 type BatchFilter = "all" | "active" | "completed" | "failed";
-type KindFilter = "all" | "copy" | "i2i";
+type KindFilter = "all" | "copy" | "i2i" | "scenes";
 
 interface ProductQueueGroup {
   productId: string;
   product: ProductWithDetails | null;
   copyJob: JobRecord | null;
   i2iJob: JobRecord | null;
+  scenesBuild: CloudAutoBuildItemState | null;
   sortRank: number;
   latestCreatedAt: number;
 }
 
-function matchesStatusFilter(job: JobRecord, filter: BatchFilter): boolean {
+function matchesStatusFilter(
+  status: JobRecord["status"] | CloudAutoBuildItemState["status"],
+  filter: BatchFilter
+): boolean {
   if (filter === "active") {
-    return job.status === "queued" || job.status === "processing";
+    return status === "queued" || status === "processing";
   }
   if (filter === "completed") {
-    return job.status === "completed";
+    return status === "completed";
   }
   if (filter === "failed") {
-    return job.status === "failed";
+    return status === "failed";
   }
   return true;
 }
@@ -95,6 +112,7 @@ export function BatchQueueModal({
   onClose,
   jobs,
   products,
+  cloudAutoBuildByProduct = {},
   onInspectProduct,
   onCancelJob,
   onRetryJob,
@@ -121,7 +139,7 @@ export function BatchQueueModal({
     return map;
   }, [products]);
 
-  const { allJobs, productGroups } = useMemo(() => {
+  const { allJobs, allSceneBuilds, productGroups } = useMemo(() => {
     const latestByKey = new Map<string, JobRecord>();
     for (const job of jobs) {
       if (
@@ -156,6 +174,7 @@ export function BatchQueueModal({
           product: productMap.get(job.product_id) ?? null,
           copyJob: job.kind === "scene.prompts" ? null : job,
           i2iJob: job.kind === "scene.prompts" ? job : null,
+          scenesBuild: null,
           sortRank: rank,
           latestCreatedAt: createdAt,
         });
@@ -173,13 +192,37 @@ export function BatchQueueModal({
       }
     }
 
+    const sceneBuilds = Object.values(cloudAutoBuildByProduct);
+    for (const build of sceneBuilds) {
+      const rank = getStatusSortRank(build.status);
+      const existingGroup = groupsMap.get(build.productId);
+      if (!existingGroup) {
+        groupsMap.set(build.productId, {
+          productId: build.productId,
+          product: productMap.get(build.productId) ?? null,
+          copyJob: null,
+          i2iJob: null,
+          scenesBuild: build,
+          sortRank: rank,
+          latestCreatedAt: build.updatedAt,
+        });
+      } else {
+        existingGroup.scenesBuild = build;
+        existingGroup.sortRank = Math.min(existingGroup.sortRank, rank);
+        existingGroup.latestCreatedAt = Math.max(
+          existingGroup.latestCreatedAt,
+          build.updatedAt
+        );
+      }
+    }
+
     const groups = Array.from(groupsMap.values()).sort((a, b) => {
       if (a.sortRank !== b.sortRank) return a.sortRank - b.sortRank;
       return b.latestCreatedAt - a.latestCreatedAt;
     });
 
-    return { allJobs: dedupedJobs, productGroups: groups };
-  }, [jobs, productMap]);
+    return { allJobs: dedupedJobs, allSceneBuilds: sceneBuilds, productGroups: groups };
+  }, [jobs, cloudAutoBuildByProduct, productMap]);
 
   const counts = useMemo(() => {
     let queued = 0;
@@ -189,6 +232,7 @@ export function BatchQueueModal({
     let cancelled = 0;
     let copyCount = 0;
     let i2iCount = 0;
+    let scenesCount = 0;
     let progressSum = 0;
 
     for (const job of allJobs) {
@@ -208,12 +252,26 @@ export function BatchQueueModal({
       progressSum += pct;
     }
 
-    const overallPercent =
-      allJobs.length > 0 ? Math.round(progressSum / allJobs.length) : 0;
+    for (const build of allSceneBuilds) {
+      scenesCount++;
+      if (build.status === "queued") queued++;
+      else if (build.status === "processing") running++;
+      else if (build.status === "completed") completed++;
+      else if (build.status === "failed") failed++;
+
+      const pct =
+        build.status === "completed"
+          ? 100
+          : Math.max(0, Math.min(100, build.progressPercent ?? 0));
+      progressSum += pct;
+    }
+
+    const total = allJobs.length + allSceneBuilds.length;
+    const overallPercent = total > 0 ? Math.round(progressSum / total) : 0;
 
     return {
       listings: productGroups.length,
-      total: allJobs.length,
+      total,
       queued,
       running,
       active: queued + running,
@@ -222,9 +280,10 @@ export function BatchQueueModal({
       cancelled,
       copyCount,
       i2iCount,
+      scenesCount,
       overallPercent,
     };
-  }, [allJobs, productGroups.length]);
+  }, [allJobs, allSceneBuilds, productGroups.length]);
 
   const filteredGroups = useMemo(() => {
     return productGroups
@@ -232,18 +291,26 @@ export function BatchQueueModal({
         const copyVisible =
           group.copyJob &&
           (kindFilter === "all" || kindFilter === "copy") &&
-          matchesStatusFilter(group.copyJob, filter)
+          matchesStatusFilter(group.copyJob.status, filter)
             ? group.copyJob
             : null;
         const i2iVisible =
           group.i2iJob &&
           (kindFilter === "all" || kindFilter === "i2i") &&
-          matchesStatusFilter(group.i2iJob, filter)
+          matchesStatusFilter(group.i2iJob.status, filter)
             ? group.i2iJob
             : null;
-        return { group, copyVisible, i2iVisible };
+        const scenesVisible =
+          group.scenesBuild &&
+          (kindFilter === "all" || kindFilter === "scenes") &&
+          matchesStatusFilter(group.scenesBuild.status, filter)
+            ? group.scenesBuild
+            : null;
+        return { group, copyVisible, i2iVisible, scenesVisible };
       })
-      .filter((entry) => Boolean(entry.copyVisible || entry.i2iVisible));
+      .filter((entry) =>
+        Boolean(entry.copyVisible || entry.i2iVisible || entry.scenesVisible)
+      );
   }, [productGroups, filter, kindFilter]);
 
   if (!open) return null;
@@ -374,13 +441,22 @@ export function BatchQueueModal({
               })}
             </div>
 
-            {/* Kind Segmented Filter (All / Copy / I2I) */}
+            {/* Kind Segmented Filter (All / Copy / I2I / Scenes) */}
             <div className="inline-flex rounded-control border-2 border-line bg-card overflow-hidden shadow-hard-xs">
               {(
                 [
                   { key: "all", label: "All Types", activeClass: "bg-ink text-bg" },
                   { key: "copy", label: `Copy (${counts.copyCount})`, activeClass: "bg-info-fg text-info-bg" },
                   { key: "i2i", label: `I2I (${counts.i2iCount})`, activeClass: "bg-accent text-accent-on" },
+                  ...(counts.scenesCount > 0
+                    ? [
+                        {
+                          key: "scenes" as const,
+                          label: `Scenes (${counts.scenesCount})`,
+                          activeClass: "bg-accent text-accent-on",
+                        },
+                      ]
+                    : []),
                 ] as const
               ).map((tab, idx) => {
                 const isActive = kindFilter === tab.key;
@@ -419,7 +495,7 @@ export function BatchQueueModal({
               </p>
             </div>
           ) : (
-            filteredGroups.map(({ group, copyVisible, i2iVisible }) => {
+            filteredGroups.map(({ group, copyVisible, i2iVisible, scenesVisible }) => {
               const tracks = [copyVisible, i2iVisible].filter(
                 (j): j is JobRecord => Boolean(j)
               );
@@ -579,6 +655,79 @@ export function BatchQueueModal({
                         </div>
                       );
                     })}
+
+                    {scenesVisible && (() => {
+                      const pct =
+                        scenesVisible.status === "completed"
+                          ? 100
+                          : Math.max(
+                              0,
+                              Math.min(100, scenesVisible.progressPercent ?? 0)
+                            );
+                      const isQueued = scenesVisible.status === "queued";
+                      const isRunning = scenesVisible.status === "processing";
+                      const isCompleted = scenesVisible.status === "completed";
+                      const isFailed = scenesVisible.status === "failed";
+
+                      const badgeClass = isCompleted
+                        ? "bg-ok-bg text-ok-fg border-line"
+                        : isRunning || isQueued
+                        ? "bg-warn-bg text-warn-fg border-line"
+                        : "bg-danger-bg text-danger-fg border-line";
+
+                      const statusText = isCompleted
+                        ? "Done"
+                        : isRunning
+                        ? `Running ${pct}%`
+                        : isQueued
+                        ? "Queued"
+                        : "Failed";
+
+                      return (
+                        <div className="px-3 py-2 space-y-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex min-w-0 flex-1 items-center gap-2">
+                              <span className="inline-flex shrink-0 items-center justify-center rounded border border-line bg-accent px-1.5 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wide text-accent-on">
+                                SCENES
+                              </span>
+
+                              <span
+                                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${badgeClass}`}
+                              >
+                                {isCompleted ? (
+                                  <Check size={10} className="stroke-[3]" />
+                                ) : isRunning ? (
+                                  <Loader2 size={10} className="animate-spin" />
+                                ) : isQueued ? (
+                                  <Clock size={10} />
+                                ) : (
+                                  <AlertTriangle size={10} />
+                                )}
+                                <span>{statusText}</span>
+                              </span>
+
+                              <span
+                                className="min-w-0 truncate font-mono text-[11px] text-muted"
+                                title={scenesVisible.error ?? undefined}
+                              >
+                                {scenesVisible.error
+                                  ? `Error: ${scenesVisible.error}`
+                                  : scenesVisible.message}
+                              </span>
+                            </div>
+                          </div>
+
+                          {isRunning && (
+                            <div className="h-1.5 w-full rounded-full border border-line bg-bg-2 overflow-hidden">
+                              <div
+                                className="h-full bg-accent transition-all duration-300"
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
               );

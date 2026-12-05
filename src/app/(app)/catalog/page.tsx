@@ -61,6 +61,7 @@ export default async function CatalogPage({
   }
 
   const copyStatusMap: Record<string, ProductCopyStatus> = {};
+  const initialJobs: JobRecord[] = [];
 
   if (productIdSet.size > 0) {
     const latestDraftByProduct = new Map<
@@ -76,18 +77,33 @@ export default async function CatalogPage({
       }
     }
 
-    const latestJobByProduct = new Map<string, JobRecord>();
+    const latestCopyJobByProduct = new Map<string, JobRecord>();
+    const latestI2IJobByProduct = new Map<string, JobRecord>();
     for (const job of jobs || []) {
-      if (productIdSet.has(job.product_id) && !latestJobByProduct.has(job.product_id)) {
-        latestJobByProduct.set(job.product_id, job as JobRecord);
+      if (!productIdSet.has(job.product_id)) continue;
+      if (job.kind === "scene.prompts") {
+        if (!latestI2IJobByProduct.has(job.product_id)) {
+          latestI2IJobByProduct.set(job.product_id, job as JobRecord);
+        }
+      } else if (
+        job.kind === "copywriting.create" ||
+        job.kind === "copywriting.tweak"
+      ) {
+        if (!latestCopyJobByProduct.has(job.product_id)) {
+          latestCopyJobByProduct.set(job.product_id, job as JobRecord);
+        }
       }
     }
 
     for (const pid of productIdSet) {
+      const latestCopy = latestCopyJobByProduct.get(pid) ?? null;
+      const latestI2I = latestI2IJobByProduct.get(pid) ?? null;
       copyStatusMap[pid] = {
         latestDraft: latestDraftByProduct.get(pid) ?? null,
-        latestJob: latestJobByProduct.get(pid) ?? null,
+        latestJob: latestCopy,
       };
+      if (latestCopy) initialJobs.push(latestCopy);
+      if (latestI2I) initialJobs.push(latestI2I);
     }
   }
 
@@ -113,6 +129,7 @@ export default async function CatalogPage({
       copywritingMode={
         (workspace.copywriting_mode as "cli_queue" | "direct_api") || "cli_queue"
       }
+      initialJobs={initialJobs}
       copyStatusMap={copyStatusMap}
     />
   );

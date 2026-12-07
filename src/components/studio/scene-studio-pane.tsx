@@ -103,6 +103,7 @@ export interface ScenePromptsJob {
 
 export interface SceneStudioPaneProps {
   workspaceId: string;
+  copywritingMode?: "cli_queue" | "direct_api";
   product: StudioProduct;
   billingEnabled?: boolean;
   /** Server CREDITS_PER_USD; estimates here must not read server-only env vars. */
@@ -142,6 +143,7 @@ const PRESET_OPTIONS = [
 
 export function SceneStudioPane({
   workspaceId,
+  copywritingMode = "cli_queue",
   product,
   billingEnabled = false,
   creditsPerUsd = DEFAULT_CREDITS_PER_USD,
@@ -154,6 +156,7 @@ export function SceneStudioPane({
   const scenesEnabled = aiCapabilities ? aiCapabilities.scenesEnabled : true;
   const openaiScenesEnabled = aiCapabilities ? aiCapabilities.openaiScenesEnabled : true;
   const nanobananaScenesEnabled = aiCapabilities ? aiCapabilities.nanobananaScenesEnabled : true;
+  const cloudCopyEnabled = aiCapabilities ? aiCapabilities.copywritingApiEnabled : true;
   const images = product.images || [];
 
   // Generator Controls
@@ -252,22 +255,52 @@ export function SceneStudioPane({
     return () => clearInterval(interval);
   }, [isPromptJobActive, fetchScenePrompts]);
 
-  const handleSuggestPrompts = async () => {
+  const handleSuggestPrompts = async (execMode: "cli" | "cloud" = "cli") => {
     setIsSuggestingPrompts(true);
     setPromptError(null);
     try {
       const res = await fetch(
         `/api/workspaces/${workspaceId}/products/${product.id}/scene-prompts`,
-        { method: "POST" }
+        execMode === "cloud"
+          ? {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ mode: "cloud" }),
+            }
+          : { method: "POST" }
       );
-      const data = await readJsonOrThrow<{ job?: JobRecord }>(
+      if (execMode === "cloud" && res.status === 402) {
+        throw new Error(
+          "Insufficient credits for Cloud prompt planning. Top up credits or use $0 CLI."
+        );
+      }
+      const data = await readJsonOrThrow<{
+        pack?: ScenePromptPack;
+        job?: ScenePromptsJob;
+        creditsDeducted?: number;
+      }>(
         res,
-        "Failed to queue I2I prompt generation"
+        execMode === "cloud"
+          ? "Failed to plan I2I prompts in Cloud"
+          : "Failed to queue I2I prompt generation"
       );
+      if (data.pack) {
+        setPromptPack({
+          ...data.pack,
+          flow_reference_image_id: data.pack.flow_reference_image_id ?? "",
+          prompts: (data.pack.prompts || []).map((p) => ({
+            ...p,
+            referenceImageId: p.referenceImageId ?? "",
+          })),
+        });
+      }
       if (data.job) {
         setPromptJob(data.job);
       } else {
         await fetchScenePrompts();
+      }
+      if (typeof data.creditsDeducted === "number" && data.creditsDeducted > 0) {
+        onCreditDeducted?.(data.creditsDeducted);
       }
     } catch (err: unknown) {
       setPromptError(
@@ -549,13 +582,16 @@ export function SceneStudioPane({
     return img.url || img.remote_url || (img.r2_key ? `/api/storage/${img.r2_key}` : "/placeholder.svg");
   };
 
-  const handleCloudAutoBuild = async () => {
+  const handleCloudAutoBuild = async (options?: { skipImages?: boolean }) => {
     if (isAutoBuilding || images.length === 0) return;
+    const skipImages = Boolean(options?.skipImages);
     setIsAutoBuilding(true);
     setPromptError(null);
     setAutoBuildProgress({
       step: "copy",
-      message: "1/3 Generating Etsy SEO copy (Cloud)...",
+      message: skipImages
+        ? "1/2 Generating Etsy SEO copy (Cloud)..."
+        : "1/3 Generating Etsy SEO copy (Cloud)...",
     });
 
     try {
@@ -564,6 +600,7 @@ export function SceneStudioPane({
         productId: product.id,
         provider,
         strictLock,
+        skipImages,
         onProgress: (p) => setAutoBuildProgress(p),
       });
 
@@ -575,6 +612,9 @@ export function SceneStudioPane({
           referenceImageId: p.referenceImageId ?? "",
         })),
       });
+      if (skipImages) {
+        setPromptMode("flow-agent");
+      }
       if (result.variants.length > 0) {
         const merged = [...result.variants, ...variants];
         setVariants(merged);
@@ -743,29 +783,128 @@ export function SceneStudioPane({
               </button>
             )}
             {promptMode === "separate" && scenesEnabled ? (
-              <button
-                type="button"
-                onClick={handleCloudAutoBuild}
-                disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
-                title="1-Click Cloud Auto-Build: Copy + Scene Prompts + Render & Auto-Clean Images"
-                className="btn-primary min-h-[38px] px-3.5 text-xs"
-              >
-                {isAutoBuilding ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" />
-                    <span>Auto-Building...</span>
-                  </>
-                ) : (
-                  <>
-                    <Zap size={14} />
-                    <span>Auto-Build (Cloud)</span>
-                  </>
+              <>
+                {cloudCopyEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCloudAutoBuild({ skipImages: true })}
+                    disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
+                    title="Cloud Copy + I2I Scene Prompts only (~6 credits, skips 164-cr AI image rendering)"
+                    className="btn-secondary min-h-[38px] px-3 text-xs"
+                  >
+                    <Wand2 size={14} aria-hidden="true" />
+                    <span>Copy + I2I Only</span>
+                  </button>
                 )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCloudAutoBuild({ skipImages: false })}
+                  disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
+                  title="1-Click Cloud Auto-Build: Copy + Scene Prompts + Render & Auto-Clean Images"
+                  className="btn-primary min-h-[38px] px-3.5 text-xs"
+                >
+                  {isAutoBuilding ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      <span>Auto-Building...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Zap size={14} />
+                      <span>Auto-Build (Cloud)</span>
+                    </>
+                  )}
+                </button>
+              </>
+            ) : cloudCopyEnabled && copywritingMode === "direct_api" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleCloudAutoBuild({ skipImages: true })}
+                  disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
+                  title="Run Cloud SEO Copy + 4 I2I Scene Prompts without AI image rendering (~6 cr)"
+                  className="btn-secondary min-h-[38px] px-3 text-xs"
+                >
+                  {isAutoBuilding ? (
+                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Wand2 size={14} aria-hidden="true" />
+                  )}
+                  <span>Copy + I2I (Cloud)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSuggestPrompts("cloud")}
+                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
+                  title="Plan 4 I2I Scene Prompts in Cloud (~2 cr, no local CLI worker needed)"
+                  className="btn-primary min-h-[38px] px-3.5 text-xs"
+                >
+                  {isSuggestingPrompts || isPromptJobActive ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      <span>
+                        {isPromptJobActive && promptJob?.progress_percent
+                          ? `Scanning ${promptJob.progress_percent}%`
+                          : "Planning..."}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={14} />
+                      <span>Suggest I2I (Cloud)</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSuggestPrompts("cli")}
+                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
+                  title="Queue I2I prompts to your local CLI worker ($0)"
+                  className="btn-secondary min-h-[38px] px-2.5 text-xs"
+                >
+                  <Terminal size={14} aria-hidden="true" />
+                  <span>$0 CLI</span>
+                </button>
+              </>
+            ) : cloudCopyEnabled ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleSuggestPrompts("cloud")}
+                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
+                  title="Plan 4 I2I Scene Prompts in Cloud (~2 cr, no local CLI worker needed)"
+                  className="btn-secondary min-h-[38px] px-3 text-xs"
+                >
+                  <Wand2 size={14} aria-hidden="true" />
+                  <span>Suggest I2I (Cloud)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSuggestPrompts("cli")}
+                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
+                  className="btn-primary min-h-[38px] px-3.5 text-xs"
+                >
+                  {isSuggestingPrompts || isPromptJobActive ? (
+                    <>
+                      <Loader2 size={14} className="animate-spin" />
+                      <span>
+                        {isPromptJobActive && promptJob?.progress_percent
+                          ? `Scanning ${promptJob.progress_percent}%`
+                          : "Scanning..."}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles size={14} />
+                      <span>Suggest I2I ($0)</span>
+                    </>
+                  )}
+                </button>
+              </>
             ) : (
               <button
                 type="button"
-                onClick={handleSuggestPrompts}
+                onClick={() => void handleSuggestPrompts("cli")}
                 disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
                 className="btn-primary min-h-[38px] px-3.5 text-xs"
               >

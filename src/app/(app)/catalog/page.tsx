@@ -1,5 +1,8 @@
 import { requireAppSession } from "@/lib/app-session";
-import { estimateCloudBatchCreditsPerProduct } from "@/lib/ai-usage-pricing";
+import {
+  estimateCloudBatchCreditsPerProduct,
+  estimateCloudPromptsBatchCreditsPerProduct,
+} from "@/lib/ai-usage-pricing";
 import { resolveEffectiveSceneSlots, type SceneSlotConfig } from "@/lib/scene-blueprint";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import type { JobRecord } from "@/services/copywriting-service";
@@ -113,6 +116,8 @@ export default async function CatalogPage({
     ? resolveEffectiveSceneSlots(activeShop.scene_slots as SceneSlotConfig[] | null).length
     : 0;
   const cloudCreditsPerProduct = estimateCloudBatchCreditsPerProduct(sceneCount);
+  const cloudPromptsCreditsPerProduct =
+    estimateCloudPromptsBatchCreditsPerProduct();
 
   return (
     <CatalogClientView
@@ -125,7 +130,9 @@ export default async function CatalogPage({
       initialSearch={initialSearch}
       billingEnabled={isBillingEnabled()}
       scenesEnabled={aiCapabilities.scenesEnabled}
+      cloudCopyEnabled={aiCapabilities.copywritingApiEnabled}
       cloudCreditsPerProduct={cloudCreditsPerProduct}
+      cloudPromptsCreditsPerProduct={cloudPromptsCreditsPerProduct}
       copywritingMode={
         (workspace.copywriting_mode as "cli_queue" | "direct_api") || "cli_queue"
       }

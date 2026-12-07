@@ -23,6 +23,7 @@ import {
   MoreHorizontal,
   BookOpen,
   Check,
+  Wand2,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
 import type { JobRecord } from "@/services/copywriting-service";
@@ -32,7 +33,7 @@ import {
   BatchQueueModal,
   type CloudAutoBuildItemState,
 } from "@/components/studio/batch-queue-modal";
-import { OneShotGuide } from "@/components/one-shot-guide";
+import { OneShotGuide, type OneShotMode } from "@/components/one-shot-guide";
 import { parseQueueStateMessage } from "@/lib/harvest-queue-bridge";
 import { SupplierImage } from "@/components/supplier-image";
 import {
@@ -160,6 +161,18 @@ export function CatalogActivityToast({
   );
 }
 
+function resolveDefaultBatchMode(
+  copywritingMode: "cli_queue" | "direct_api",
+  scenesEnabled: boolean,
+  cloudCopyEnabled: boolean
+): OneShotMode {
+  if (copywritingMode === "direct_api") {
+    if (scenesEnabled) return "cloud";
+    if (cloudCopyEnabled) return "cloud-prompts";
+  }
+  return "flow";
+}
+
 interface PipelineStat {
   label: string;
   statusKey: string;
@@ -179,7 +192,9 @@ export function CatalogClientView({
   initialSearch,
   billingEnabled = false,
   scenesEnabled = true,
+  cloudCopyEnabled = true,
   cloudCreditsPerProduct = 0,
+  cloudPromptsCreditsPerProduct = 0,
   copywritingMode = "cli_queue",
   initialJobs: propInitialJobs,
   copyStatusMap: initialCopyStatusMap = {},
@@ -193,8 +208,11 @@ export function CatalogClientView({
   initialSearch: string;
   billingEnabled?: boolean;
   scenesEnabled?: boolean;
+  cloudCopyEnabled?: boolean;
   /** Server-computed Cloud batch estimate per product (copy + planning + one render per scene slot). */
   cloudCreditsPerProduct?: number;
+  /** Server-computed Cloud Copy + Scene Prompts estimate per product (no AI image rendering). */
+  cloudPromptsCreditsPerProduct?: number;
   copywritingMode?: "cli_queue" | "direct_api";
   initialJobs?: JobRecord[];
   copyStatusMap?: Record<string, ProductCopyStatus>;
@@ -208,11 +226,12 @@ export function CatalogClientView({
   const [activeStatus, setActiveStatus] = useState(currentStatus);
   const [search, setSearch] = useState(initialSearch);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [batchMode, setBatchMode] = useState<"cloud" | "flow">(
-    scenesEnabled && copywritingMode === "direct_api" ? "cloud" : "flow"
+  const [batchMode, setBatchMode] = useState<OneShotMode>(() =>
+    resolveDefaultBatchMode(copywritingMode, scenesEnabled, cloudCopyEnabled)
   );
   const [guideOpen, setGuideOpen] = useState(true);
   const cloudModeTabRef = useRef<HTMLButtonElement>(null);
+  const cloudPromptsModeTabRef = useRef<HTMLButtonElement>(null);
   const flowModeTabRef = useRef<HTMLButtonElement>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
@@ -302,9 +321,17 @@ export function CatalogClientView({
 
   useEffect(() => {
     setBatchMode(
-      scenesEnabled && copywritingMode === "direct_api" ? "cloud" : "flow"
+      resolveDefaultBatchMode(copywritingMode, scenesEnabled, cloudCopyEnabled)
     );
-  }, [copywritingMode, scenesEnabled]);
+  }, [copywritingMode, scenesEnabled, cloudCopyEnabled]);
+
+  const availableBatchModes = useMemo<OneShotMode[]>(() => {
+    const modes: OneShotMode[] = [];
+    if (scenesEnabled) modes.push("cloud");
+    if (cloudCopyEnabled) modes.push("cloud-prompts");
+    modes.push("flow");
+    return modes;
+  }, [scenesEnabled, cloudCopyEnabled]);
 
   useEffect(() => {
     try {
@@ -330,22 +357,34 @@ export function CatalogClientView({
   }
 
   function handleBatchModeKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    let nextMode: "cloud" | "flow" | null = null;
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-      nextMode = batchMode === "cloud" ? "flow" : "cloud";
+    if (availableBatchModes.length <= 1) return;
+    const currentIndex = availableBatchModes.indexOf(batchMode);
+    let nextMode: OneShotMode | null = null;
+    if (e.key === "ArrowRight") {
+      nextMode =
+        availableBatchModes[(currentIndex + 1) % availableBatchModes.length];
+    } else if (e.key === "ArrowLeft") {
+      nextMode =
+        availableBatchModes[
+          (currentIndex - 1 + availableBatchModes.length) %
+            availableBatchModes.length
+        ];
     } else if (e.key === "Home") {
-      nextMode = "cloud";
+      nextMode = availableBatchModes[0];
     } else if (e.key === "End") {
-      nextMode = "flow";
+      nextMode = availableBatchModes[availableBatchModes.length - 1];
     }
     if (!nextMode) return;
     e.preventDefault();
     setBatchMode(nextMode);
-    if (nextMode === "cloud") {
-      cloudModeTabRef.current?.focus();
-    } else {
-      flowModeTabRef.current?.focus();
-    }
+    const targetRef =
+      nextMode === "cloud"
+        ? cloudModeTabRef.current
+        : nextMode === "cloud-prompts"
+        ? cloudPromptsModeTabRef.current
+        : flowModeTabRef.current;
+    targetRef?.focus();
+    targetRef?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }
 
   useEffect(() => {
@@ -972,13 +1011,14 @@ export function CatalogClientView({
     }
   }
 
-  async function handleBatchDownloadFlowZip() {
-    if (selectedIds.length === 0) return;
+  async function handleBatchDownloadFlowZip(overrideIds?: string[]) {
+    const targetIds = Array.isArray(overrideIds) ? overrideIds : selectedIds;
+    if (targetIds.length === 0) return;
     setIsDownloadingBatchZip(true);
     showToast({
       tone: "info",
       title: "Preparing Flow ZIP...",
-      detail: `Packaging ${selectedIds.length} product(s).`,
+      detail: `Packaging ${targetIds.length} product(s).`,
     });
 
     try {
@@ -987,7 +1027,7 @@ export function CatalogClientView({
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ productIds: selectedIds }),
+          body: JSON.stringify({ productIds: targetIds }),
         }
       );
 
@@ -1012,7 +1052,7 @@ export function CatalogClientView({
       showToast({
         tone: "ok",
         title: `Downloaded ${downloadName}`,
-        detail: `Packaged ${selectedIds.length} item(s).`,
+        detail: `Packaged ${targetIds.length} item(s).`,
       });
     } catch (err) {
       showToast({
@@ -1026,7 +1066,15 @@ export function CatalogClientView({
     }
   }
 
-  function progressFromAutoBuild(p: CloudAutoBuildProgress): number {
+  function progressFromAutoBuild(
+    p: CloudAutoBuildProgress,
+    skipImages = false
+  ): number {
+    if (skipImages) {
+      if (p.step === "copy") return 35;
+      if (p.step === "prompts") return 75;
+      return 100;
+    }
     if (p.step === "copy") return 15;
     if (p.step === "prompts") return 35;
     if (p.step === "images") {
@@ -1037,7 +1085,7 @@ export function CatalogClientView({
     return 100;
   }
 
-  async function handleBatchCloudAutoBuild() {
+  async function handleBatchCloudAutoBuild(options?: { skipImages?: boolean }) {
     const targetProductIds =
       selectedIds.length > 0
         ? selectedIds
@@ -1045,10 +1093,14 @@ export function CatalogClientView({
 
     if (targetProductIds.length === 0) return;
 
+    const skipImages = Boolean(options?.skipImages);
+    const runLabel = skipImages ? "Cloud Copy + Prompts" : "Cloud One-Shot";
+    const trackLabel = skipImages ? "FLOW PACK" : "SCENES";
+
     setIsCloudAutoBuilding(true);
     showToast({
       tone: "progress",
-      title: `Starting Cloud One-Shot (0/${targetProductIds.length})`,
+      title: `Starting ${runLabel} (0/${targetProductIds.length})`,
       detail: `Preparing ${targetProductIds.length} product(s)...`,
       progressPercent: 5,
       actionLabel: "View Queue",
@@ -1063,7 +1115,8 @@ export function CatalogClientView({
           productId: id,
           status: "queued",
           step: "queued",
-          message: "Queued in Cloud One-Shot batch",
+          trackLabel,
+          message: `Queued in ${runLabel} batch`,
           progressPercent: 0,
           error: null,
           updatedAt: now,
@@ -1077,6 +1130,7 @@ export function CatalogClientView({
     let totalFailedImages = 0;
     let firstSceneError: string | null = null;
     let currentProductId: string | null = null;
+    const builtProductIds: string[] = [];
 
     try {
       for (let i = 0; i < targetProductIds.length; i += 1) {
@@ -1092,7 +1146,8 @@ export function CatalogClientView({
             productId,
             status: "processing",
             step: "copy",
-            message: "Starting Cloud Auto-Build...",
+            trackLabel,
+            message: `Starting ${runLabel}...`,
             progressPercent: 10,
             error: null,
             updatedAt: Date.now(),
@@ -1102,14 +1157,15 @@ export function CatalogClientView({
         const res = await runCloudAutoBuildForProduct({
           workspaceId,
           productId,
+          skipImages,
           onProgress: (p) => {
-            const itemPct = progressFromAutoBuild(p);
+            const itemPct = progressFromAutoBuild(p, skipImages);
             const overallPct = Math.round(
               ((i + itemPct / 100) / targetProductIds.length) * 100
             );
             showToast({
               tone: "progress",
-              title: `Auto-building ${label} (${i + 1}/${targetProductIds.length})`,
+              title: `${skipImages ? "Planning" : "Auto-building"} ${label} (${i + 1}/${targetProductIds.length})`,
               detail: p.message,
               progressPercent: overallPct,
               actionLabel: "View Queue",
@@ -1121,6 +1177,7 @@ export function CatalogClientView({
                 productId,
                 status: "processing",
                 step: p.step,
+                trackLabel,
                 message: p.message,
                 completedImages: p.completedImages,
                 totalImages: p.totalImages,
@@ -1140,6 +1197,7 @@ export function CatalogClientView({
         });
 
         builtCount += 1;
+        builtProductIds.push(productId);
         totalVariants += res.variants.length;
         totalFailedImages += res.failedCount;
         if (!firstSceneError && res.errors[0]) {
@@ -1149,25 +1207,39 @@ export function CatalogClientView({
         const totalPlanned = res.pack.prompts.length;
         setCloudAutoBuildMap((prev) => ({
           ...prev,
-          [productId]: {
-            productId,
-            status: res.failedCount > 0 ? "failed" : "completed",
-            step: res.failedCount > 0 ? "error" : "done",
-            completedImages: res.variants.length,
-            totalImages: totalPlanned,
-            progressPercent: 100,
-            message:
-              res.failedCount > 0
-                ? `Saved ${res.variants.length}/${totalPlanned} clean scene(s)`
-                : `Saved ${res.variants.length} clean scene(s)`,
-            error:
-              res.failedCount > 0
-                ? res.errors[0]
-                  ? `Saved ${res.variants.length}/${totalPlanned} scenes — ${res.errors[0]}`
-                  : `${res.failedCount} scene render(s) failed`
-                : null,
-            updatedAt: Date.now(),
-          },
+          [productId]: skipImages
+            ? {
+                productId,
+                status: "completed",
+                step: "done",
+                trackLabel: "FLOW PACK",
+                completedImages: 0,
+                totalImages: totalPlanned,
+                progressPercent: 100,
+                message: `Copy + ${totalPlanned} Flow prompt(s) ready`,
+                error: null,
+                updatedAt: Date.now(),
+              }
+            : {
+                productId,
+                status: res.failedCount > 0 ? "failed" : "completed",
+                step: res.failedCount > 0 ? "error" : "done",
+                trackLabel: "SCENES",
+                completedImages: res.variants.length,
+                totalImages: totalPlanned,
+                progressPercent: 100,
+                message:
+                  res.failedCount > 0
+                    ? `Saved ${res.variants.length}/${totalPlanned} clean scene(s)`
+                    : `Saved ${res.variants.length} clean scene(s)`,
+                error:
+                  res.failedCount > 0
+                    ? res.errors[0]
+                      ? `Saved ${res.variants.length}/${totalPlanned} scenes — ${res.errors[0]}`
+                      : `${res.failedCount} scene render(s) failed`
+                    : null,
+                updatedAt: Date.now(),
+              },
         }));
 
         await pollJobs();
@@ -1176,21 +1248,40 @@ export function CatalogClientView({
         });
       }
 
-      setSelectedIds([]);
-      showToast({
-        tone: totalFailedImages > 0 ? "error" : "ok",
-        title: `Cloud One-Shot finished (${builtCount} listing${builtCount === 1 ? "" : "s"})`,
-        detail: `${totalVariants} clean image(s) saved${
-          totalFailedImages > 0
-            ? ` · ${totalFailedImages} failed${firstSceneError ? `: ${firstSceneError}` : ""}`
-            : "."
-        }`,
-        actionLabel: "View Queue",
-        onAction: () => setBatchModalOpen(true),
-      });
+      if (skipImages) {
+        setSelectedIds(builtProductIds);
+        showToast({
+          tone: "ok",
+          title: `Cloud Copy + Prompts finished (${builtCount} listing${builtCount === 1 ? "" : "s"})`,
+          detail:
+            "Rows selected — click Flow ZIP to render scenes free in Google Flow.",
+          actionLabel:
+            builtProductIds.length > 0
+              ? `Flow ZIP (${builtProductIds.length})`
+              : "View Queue",
+          onAction:
+            builtProductIds.length > 0
+              ? () => void handleBatchDownloadFlowZip(builtProductIds)
+              : () => setBatchModalOpen(true),
+          autoDismissMs: 9000,
+        });
+      } else {
+        setSelectedIds([]);
+        showToast({
+          tone: totalFailedImages > 0 ? "error" : "ok",
+          title: `Cloud One-Shot finished (${builtCount} listing${builtCount === 1 ? "" : "s"})`,
+          detail: `${totalVariants} clean image(s) saved${
+            totalFailedImages > 0
+              ? ` · ${totalFailedImages} failed${firstSceneError ? `: ${firstSceneError}` : ""}`
+              : "."
+          }`,
+          actionLabel: "View Queue",
+          onAction: () => setBatchModalOpen(true),
+        });
+      }
     } catch (err) {
       const msg =
-        err instanceof Error ? err.message : "Cloud Auto-Build failed.";
+        err instanceof Error ? err.message : `${runLabel} failed.`;
       setCloudAutoBuildMap((prev) => {
         const next = { ...prev };
         if (currentProductId) {
@@ -1198,8 +1289,9 @@ export function CatalogClientView({
             productId: currentProductId,
             status: "failed",
             step: "error",
+            trackLabel,
             progressPercent: 100,
-            message: "Cloud Auto-Build failed",
+            message: `${runLabel} failed`,
             error: msg,
             updatedAt: Date.now(),
           };
@@ -1210,6 +1302,7 @@ export function CatalogClientView({
               ...next[id],
               status: "failed",
               step: "error",
+              trackLabel,
               progressPercent: 0,
               message: "Stopped before start",
               error: msg,
@@ -1222,7 +1315,7 @@ export function CatalogClientView({
       await pollJobs();
       showToast({
         tone: "error",
-        title: `Cloud One-Shot stopped after ${builtCount} listing(s)`,
+        title: `${runLabel} stopped after ${builtCount} listing(s)`,
         detail: msg,
         actionLabel: "View Queue",
         onAction: () => setBatchModalOpen(true),
@@ -1303,7 +1396,6 @@ export function CatalogClientView({
   }
 
   const selectedCount = selectedIds.length;
-  const estimatedCredits = selectedCount * cloudCreditsPerProduct;
 
   const trackedJobsByKey = new Map<string, JobRecord>();
   for (const job of jobs) {
@@ -1460,8 +1552,10 @@ export function CatalogClientView({
           surface="catalog"
           defaultMode={batchMode}
           scenesEnabled={scenesEnabled}
+          cloudCopyEnabled={cloudCopyEnabled}
           onModeChange={(nextMode) => {
             if (nextMode === "cloud" && !scenesEnabled) return;
+            if (nextMode === "cloud-prompts" && !cloudCopyEnabled) return;
             setBatchMode(nextMode);
           }}
           onDismiss={() => setGuideVisibility(false)}
@@ -1538,8 +1632,14 @@ export function CatalogClientView({
       {filteredProducts.length > 0 && (() => {
         const targetCount =
           selectedCount > 0 ? selectedCount : ungeneratedProducts.length;
-        const estimatedOneShotCredits =
-          targetCount * cloudCreditsPerProduct;
+        const activeCreditsPerProduct =
+          batchMode === "cloud" && scenesEnabled
+            ? cloudCreditsPerProduct
+            : batchMode === "cloud-prompts" && cloudCopyEnabled
+            ? cloudPromptsCreditsPerProduct
+            : 0;
+        const activeSelectedCredits = selectedCount * activeCreditsPerProduct;
+        const activeOneShotCredits = targetCount * activeCreditsPerProduct;
 
         return (
           <div
@@ -1547,35 +1647,54 @@ export function CatalogClientView({
             className="flex flex-wrap items-center justify-between gap-3 rounded-card border-2 border-line bg-ink px-4 py-3 text-bg shadow-hard-sm"
           >
             <div className="flex flex-wrap items-center gap-3">
-              {scenesEnabled && (
+              {availableBatchModes.length > 1 && (
                 <div
                   role="tablist"
                   aria-label="Batch workflow mode"
                   onKeyDown={handleBatchModeKeyDown}
-                  className="inline-flex rounded-control border border-bg/30 bg-bg/10 p-0.5"
+                  className="inline-flex max-w-full overflow-x-auto rounded-control border border-bg/30 bg-bg/10 p-0.5"
                 >
-                  <button
-                    ref={cloudModeTabRef}
-                    type="button"
-                    role="tab"
-                    aria-selected={batchMode === "cloud"}
-                    onClick={() => setBatchMode("cloud")}
-                    className={`relative inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 font-display text-xs font-bold whitespace-nowrap transition cursor-pointer after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0.5 after:border-b-2 ${
-                      batchMode === "cloud"
-                        ? "bg-accent text-accent-on after:border-current"
-                        : "text-bg/80 hover:text-bg after:border-transparent"
-                    }`}
-                  >
-                    <Zap size={12} aria-hidden="true" />
-                    <span>Cloud</span>
-                  </button>
+                  {scenesEnabled && (
+                    <button
+                      ref={cloudModeTabRef}
+                      type="button"
+                      role="tab"
+                      aria-selected={batchMode === "cloud"}
+                      onClick={() => setBatchMode("cloud")}
+                      className={`relative flex-none inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 font-display text-xs font-bold whitespace-nowrap transition cursor-pointer after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0.5 after:border-b-2 ${
+                        batchMode === "cloud"
+                          ? "bg-accent text-accent-on after:border-current"
+                          : "text-bg/80 hover:text-bg after:border-transparent"
+                      }`}
+                    >
+                      <Zap size={12} aria-hidden="true" />
+                      <span>Cloud</span>
+                    </button>
+                  )}
+                  {cloudCopyEnabled && (
+                    <button
+                      ref={cloudPromptsModeTabRef}
+                      type="button"
+                      role="tab"
+                      aria-selected={batchMode === "cloud-prompts"}
+                      onClick={() => setBatchMode("cloud-prompts")}
+                      className={`relative flex-none inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 font-display text-xs font-bold whitespace-nowrap transition cursor-pointer after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0.5 after:border-b-2 ${
+                        batchMode === "cloud-prompts"
+                          ? "bg-accent text-accent-on after:border-current"
+                          : "text-bg/80 hover:text-bg after:border-transparent"
+                      }`}
+                    >
+                      <Wand2 size={12} aria-hidden="true" />
+                      <span>Cloud Prompts</span>
+                    </button>
+                  )}
                   <button
                     ref={flowModeTabRef}
                     type="button"
                     role="tab"
                     aria-selected={batchMode === "flow"}
                     onClick={() => setBatchMode("flow")}
-                    className={`relative inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 font-display text-xs font-bold whitespace-nowrap transition cursor-pointer after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0.5 after:border-b-2 ${
+                    className={`relative flex-none inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 font-display text-xs font-bold whitespace-nowrap transition cursor-pointer after:pointer-events-none after:absolute after:inset-x-2 after:bottom-0.5 after:border-b-2 ${
                       batchMode === "flow"
                         ? "bg-accent text-accent-on after:border-current"
                         : "text-bg/80 hover:text-bg after:border-transparent"
@@ -1591,8 +1710,8 @@ export function CatalogClientView({
                 <>
                   <span className="font-mono text-xs font-bold">
                     {selectedCount} selected
-                    {batchMode === "cloud" && scenesEnabled && billingEnabled
-                      ? ` · ~${estimatedCredits} cr`
+                    {billingEnabled && activeCreditsPerProduct > 0
+                      ? ` · ~${activeSelectedCredits} cr`
                       : ""}
                   </span>
                   <button
@@ -1611,8 +1730,8 @@ export function CatalogClientView({
                 <>
                   <span className="font-mono text-xs font-bold">
                     {ungeneratedProducts.length} ready to one-shot
-                    {batchMode === "cloud" && scenesEnabled && billingEnabled
-                      ? ` · ~${estimatedOneShotCredits} cr`
+                    {billingEnabled && activeCreditsPerProduct > 0
+                      ? ` · ~${activeOneShotCredits} cr`
                       : ""}
                   </span>
                   <button
@@ -1648,7 +1767,7 @@ export function CatalogClientView({
               {batchMode === "cloud" && scenesEnabled ? (
                 <button
                   type="button"
-                  onClick={handleBatchCloudAutoBuild}
+                  onClick={() => void handleBatchCloudAutoBuild({ skipImages: false })}
                   disabled={isCloudAutoBuilding || targetCount === 0}
                   className="btn-primary min-h-[36px] px-3.5 text-xs"
                 >
@@ -1665,6 +1784,46 @@ export function CatalogClientView({
                         : "All Built (Tick Rows)"}
                   </span>
                 </button>
+              ) : batchMode === "cloud-prompts" && cloudCopyEnabled ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleBatchCloudAutoBuild({ skipImages: true })}
+                    disabled={isCloudAutoBuilding || targetCount === 0}
+                    className="btn-primary min-h-[36px] px-3.5 text-xs"
+                  >
+                    {isCloudAutoBuilding ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Wand2 size={14} aria-hidden="true" />
+                    )}
+                    <span>
+                      {selectedCount > 0
+                        ? "Copy + I2I (Cloud)"
+                        : ungeneratedProducts.length > 0
+                          ? `One-Shot ${ungeneratedProducts.length} Unbuilt (Cloud Prompts)`
+                          : "All Built (Tick Rows)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleBatchDownloadFlowZip()}
+                    disabled={isDownloadingBatchZip || selectedCount === 0}
+                    title="Select rows with generated I2I prompts to download Flow ZIP"
+                    className="btn-secondary min-h-[36px] px-3 text-xs"
+                  >
+                    {isDownloadingBatchZip ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Download size={14} aria-hidden="true" />
+                    )}
+                    <span>
+                      {selectedCount > 0
+                        ? `Flow ZIP (${selectedCount})`
+                        : "Flow ZIP (Select rows)"}
+                    </span>
+                  </button>
+                </>
               ) : (
                 <>
                   <button
@@ -1688,7 +1847,7 @@ export function CatalogClientView({
                   </button>
                   <button
                     type="button"
-                    onClick={handleBatchDownloadFlowZip}
+                    onClick={() => void handleBatchDownloadFlowZip()}
                     disabled={isDownloadingBatchZip || selectedCount === 0}
                     title="Select rows with generated I2I prompts to download Flow ZIP"
                     className="btn-secondary min-h-[36px] px-3 text-xs"

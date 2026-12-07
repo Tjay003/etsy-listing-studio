@@ -34,6 +34,7 @@ interface SettingsClientProps {
   creditBalance: number;
   billingEnabled: boolean;
   scenesEnabled?: boolean;
+  cloudCopyEnabled?: boolean;
 }
 
 const dateFormatter = new Intl.DateTimeFormat("en-US", {
@@ -57,6 +58,7 @@ export default function SettingsClient({
   creditBalance,
   billingEnabled,
   scenesEnabled = true,
+  cloudCopyEnabled = true,
 }: SettingsClientProps) {
   const [mode, setMode] = useState<Workspace["copywriting_mode"]>(
     workspace.copywriting_mode
@@ -384,8 +386,17 @@ export default function SettingsClient({
       <section id="oneshot-guide" data-testid="settings-oneshot-guide">
         <OneShotGuide
           surface="settings"
-          defaultMode={mode === "direct_api" && scenesEnabled ? "cloud" : "flow"}
+          defaultMode={
+            mode === "direct_api"
+              ? scenesEnabled
+                ? "cloud"
+                : cloudCopyEnabled
+                ? "cloud-prompts"
+                : "flow"
+              : "flow"
+          }
           scenesEnabled={scenesEnabled}
+          cloudCopyEnabled={cloudCopyEnabled}
         />
       </section>
 

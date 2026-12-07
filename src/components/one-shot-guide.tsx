@@ -8,18 +8,30 @@ import {
   ChevronDown,
   ChevronUp,
   Sparkles,
+  Wand2,
   X,
   Zap,
 } from "lucide-react";
 
-export type OneShotMode = "cloud" | "flow";
+export type OneShotMode = "cloud" | "cloud-prompts" | "flow";
 
 export interface OneShotGuideProps {
   surface: "catalog" | "settings";
   defaultMode: OneShotMode;
   scenesEnabled?: boolean;
+  cloudCopyEnabled?: boolean;
   onModeChange?: (mode: OneShotMode) => void;
   onDismiss?: () => void;
+}
+
+function resolveGuideMode(
+  mode: OneShotMode,
+  scenesEnabled: boolean,
+  cloudCopyEnabled: boolean
+): OneShotMode {
+  if (mode === "cloud" && !scenesEnabled) return "flow";
+  if (mode === "cloud-prompts" && !cloudCopyEnabled) return "flow";
+  return mode;
 }
 
 interface GuideStep {
@@ -31,23 +43,30 @@ export function OneShotGuide({
   surface,
   defaultMode,
   scenesEnabled = true,
+  cloudCopyEnabled = true,
   onModeChange,
   onDismiss,
 }: OneShotGuideProps) {
   const baseId = useId();
   const cloudTabId = `${baseId}-cloud-tab`;
+  const cloudPromptsTabId = `${baseId}-cloud-prompts-tab`;
   const flowTabId = `${baseId}-flow-tab`;
 
-  const resolvedDefault: OneShotMode = scenesEnabled ? defaultMode : "flow";
+  const resolvedDefault = resolveGuideMode(
+    defaultMode,
+    scenesEnabled,
+    cloudCopyEnabled
+  );
   const [activeTab, setActiveTab] = useState<OneShotMode>(resolvedDefault);
   const [isOpen, setIsOpen] = useState<boolean>(true);
 
   const cloudTabRef = useRef<HTMLButtonElement>(null);
+  const cloudPromptsTabRef = useRef<HTMLButtonElement>(null);
   const flowTabRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
-    setActiveTab(scenesEnabled ? defaultMode : "flow");
-  }, [defaultMode, scenesEnabled]);
+    setActiveTab(resolveGuideMode(defaultMode, scenesEnabled, cloudCopyEnabled));
+  }, [defaultMode, scenesEnabled, cloudCopyEnabled]);
 
   function selectTab(nextMode: OneShotMode) {
     setActiveTab(nextMode);
@@ -55,23 +74,30 @@ export function OneShotGuide({
   }
 
   function handleTabKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    const modes: OneShotMode[] = ["cloud", "cloud-prompts", "flow"];
+    const currentIndex = modes.indexOf(activeTab);
     let nextMode: OneShotMode | null = null;
-    if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-      nextMode = activeTab === "cloud" ? "flow" : "cloud";
+    if (e.key === "ArrowRight") {
+      nextMode = modes[(currentIndex + 1) % modes.length];
+    } else if (e.key === "ArrowLeft") {
+      nextMode = modes[(currentIndex - 1 + modes.length) % modes.length];
     } else if (e.key === "Home") {
-      nextMode = "cloud";
+      nextMode = modes[0];
     } else if (e.key === "End") {
-      nextMode = "flow";
+      nextMode = modes[modes.length - 1];
     }
     if (!nextMode) return;
 
     e.preventDefault();
     selectTab(nextMode);
-    if (nextMode === "cloud") {
-      cloudTabRef.current?.focus();
-    } else {
-      flowTabRef.current?.focus();
-    }
+    const targetRef =
+      nextMode === "cloud"
+        ? cloudTabRef.current
+        : nextMode === "cloud-prompts"
+        ? cloudPromptsTabRef.current
+        : flowTabRef.current;
+    targetRef?.focus();
+    targetRef?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }
 
   const workerTutorialHref =
@@ -121,6 +147,56 @@ export function OneShotGuide({
           </Link>{" "}
           (or the Studio footer) to <strong>Sync to Sheet</strong> or download
           the <strong>Listing Pack (.zip)</strong>.
+        </>
+      ),
+    },
+  ];
+
+  const cloudPromptsSteps: GuideStep[] = [
+    {
+      title: "Add Products",
+      body: (
+        <>
+          Paste AliExpress URLs (with the Chrome Extension) or drop/paste raw
+          photos in{" "}
+          <Link href="/harvest" className="font-bold text-accent-text underline">
+            Add Products
+          </Link>
+          . No terminal worker needed.
+        </>
+      ),
+    },
+    {
+      title: "One-Shot Copy + Prompts",
+      body: (
+        <>
+          Pick <strong>Cloud Prompts</strong> on the dark Catalog toolbar and
+          click <strong>One-Shot Unbuilt (Cloud Prompts)</strong> (~6 credits
+          per item — skips 164-cr AI image rendering).
+        </>
+      ),
+    },
+    {
+      title: "Flow ZIP → Google Flow",
+      body: (
+        <>
+          Click <strong>Flow ZIP</strong> on the finished rows, render scenes
+          for $0 in <strong>Google Flow</strong>, then drop them into{" "}
+          <strong>Studio</strong> to auto-scrub metadata.
+        </>
+      ),
+    },
+    {
+      title: "Approve & Export",
+      body: (
+        <>
+          Set your quotation price, approve clean scenes + draft, and{" "}
+          <strong>Sync to Sheet</strong> or download the{" "}
+          <strong>Listing Pack (.zip)</strong> in{" "}
+          <Link href="/sheets" className="font-bold text-accent-text underline">
+            Sheets &amp; Export
+          </Link>
+          .
         </>
       ),
     },
@@ -195,7 +271,7 @@ export function OneShotGuide({
                 : "How to One-Shot Catalog Products (End-to-End Workflow)"}
             </h2>
             <p className="mt-0.5 text-xs sm:text-sm text-muted">
-              Two ways to turn raw supplier items into Etsy SEO copy and
+              Three ways to turn raw supplier items into Etsy SEO copy and
               metadata-clean scene photos in one pass.
             </p>
           </div>
@@ -267,6 +343,22 @@ export function OneShotGuide({
               <span>1-Click Cloud (Credits)</span>
             </button>
             <button
+              ref={cloudPromptsTabRef}
+              type="button"
+              role="tab"
+              id={cloudPromptsTabId}
+              aria-selected={activeTab === "cloud-prompts"}
+              onClick={() => selectTab("cloud-prompts")}
+              className={`relative flex-none inline-flex items-center gap-1.5 rounded-[7px] border border-transparent px-3 py-2 font-display text-xs font-bold whitespace-nowrap cursor-pointer transition-colors after:pointer-events-none after:absolute after:inset-x-2.5 after:bottom-1 after:border-b-2 ${
+                activeTab === "cloud-prompts"
+                  ? "bg-accent text-accent-on after:border-current"
+                  : "bg-transparent text-ink hover:bg-card after:border-transparent"
+              }`}
+            >
+              <Wand2 size={14} aria-hidden="true" />
+              <span>Cloud Copy + Prompts (No AI Images)</span>
+            </button>
+            <button
               ref={flowTabRef}
               type="button"
               role="tab"
@@ -304,6 +396,49 @@ export function OneShotGuide({
               </div>
               <ol role="list" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 {cloudSteps.map((step, idx) => (
+                  <li
+                    key={step.title}
+                    className="flex flex-col gap-2 rounded-control border-2 border-line bg-bg p-3.5 shadow-hard-xs"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-line bg-accent font-mono text-xs font-bold text-accent-on">
+                        {idx + 1}
+                      </span>
+                      <h3 className="text-sm font-bold text-ink">
+                        {step.title}
+                      </h3>
+                    </div>
+                    <p className="text-xs leading-relaxed text-muted">
+                      {step.body}
+                    </p>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          </div>
+
+          {/* Cloud Copy + Prompts Tab Panel (zero layout/spacing styles on the panel element itself) */}
+          <div
+            role="tabpanel"
+            aria-labelledby={cloudPromptsTabId}
+            hidden={activeTab !== "cloud-prompts"}
+          >
+            <div className="space-y-3">
+              {!cloudCopyEnabled && (
+                <div className="rounded-control border-2 border-line bg-warn-bg px-3.5 py-2.5 text-xs font-semibold text-warn-fg">
+                  Cloud copy/prompt API keys are not configured on this server,
+                  so <strong>$0 Free Flow</strong> is active.
+                </div>
+              )}
+              <div className="rounded-control border-2 border-line bg-bg-2 p-3 text-xs text-ink">
+                <strong>Best value (~96% fewer credits, ~6 cr/item)</strong> —
+                writes Etsy SEO copy and 4 Google Flow prompts in the cloud
+                with <strong>no local CLI worker</strong>, then skips the
+                164-credit AI image render so you can render free in Google
+                Flow.
+              </div>
+              <ol role="list" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {cloudPromptsSteps.map((step, idx) => (
                   <li
                     key={step.title}
                     className="flex flex-col gap-2 rounded-control border-2 border-line bg-bg p-3.5 shadow-hard-xs"

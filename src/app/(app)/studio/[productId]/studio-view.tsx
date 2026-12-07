@@ -287,6 +287,7 @@ export function StudioView({
           {activeTab === "scene" && (
             <SceneStudioPane
               workspaceId={workspaceId}
+              copywritingMode={copywritingMode}
               billingEnabled={billingEnabled}
               creditsPerUsd={creditsPerUsd}
               aiCapabilities={aiCapabilities}

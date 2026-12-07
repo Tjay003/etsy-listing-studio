@@ -121,6 +121,14 @@ export function estimateCloudBatchCreditsPerProduct(
 }
 
 /**
+ * Reservation ceiling estimate per product for Cloud Copy + Scene Prompts
+ * without AI image rendering (copy ceiling + prompt-planning ceiling).
+ */
+export function estimateCloudPromptsBatchCreditsPerProduct(): number {
+  return estimateCloudTextCallCredits() * 2;
+}
+
+/**
  * Converts actual provider USD cost into integer credits.
  * Always rounds up and enforces a minimum of 1 credit per cloud call.
  */

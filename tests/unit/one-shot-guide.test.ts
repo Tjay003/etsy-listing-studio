@@ -63,15 +63,31 @@ describe("OneShotGuide", () => {
     expect(html).not.toContain("aria-controls=");
     expect(html).toContain('<ol role="list"');
 
-    // Cloud tab selected, Flow tab unselected
+    // Cloud tab selected, Cloud Prompts & Flow tabs unselected
     expect(html).toMatch(/id="[^"]*cloud-tab"[^>]*aria-selected="true"/);
+    expect(html).toMatch(/id="[^"]*cloud-prompts-tab"[^>]*aria-selected="false"/);
     expect(html).toMatch(/id="[^"]*flow-tab"[^>]*aria-selected="false"/);
 
-    // Cloud panel visible (no hidden attr), Flow panel hidden
+    // Cloud panel visible (no hidden attr), Cloud Prompts & Flow panels hidden
     const panels = html.match(/role="tabpanel"[^>]*>/g) ?? [];
-    expect(panels).toHaveLength(2);
+    expect(panels).toHaveLength(3);
     expect(panels[0]).not.toContain("hidden");
     expect(panels[1]).toContain("hidden");
+    expect(panels[2]).toContain("hidden");
+  });
+
+  it("selects cloud-prompts-tab when defaultMode='cloud-prompts' and scenesEnabled=false", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(OneShotGuide, {
+        surface: "catalog",
+        defaultMode: "cloud-prompts",
+        scenesEnabled: false,
+        cloudCopyEnabled: true,
+      }),
+    );
+
+    expect(html).toMatch(/id="[^"]*cloud-prompts-tab"[^>]*aria-selected="true"/);
+    expect(html).toMatch(/id="[^"]*flow-tab"[^>]*aria-selected="false"/);
   });
 
   it("activates $0 Free Flow when defaultMode='flow' or scenesEnabled=false and links to worker tutorial", () => {
@@ -138,7 +154,30 @@ describe("CatalogClientView zero-selection One-Shot discoverability", () => {
       }),
     );
 
+    expect(html).toContain("Cloud Prompts");
     expect(html).toContain("One-Shot 1 Unbuilt (Cloud)");
+  });
+
+  it("defaults to Cloud Prompts CTA when copywritingMode='direct_api', scenesEnabled=false, and cloudCopyEnabled=true", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(CatalogClientView, {
+        workspaceId: "ws-1",
+        shopProfileId: "shop-1",
+        nextItemNumber: 2,
+        products: [sampleProduct],
+        pipelineCounts: { draft: 1 },
+        currentStatus: "all",
+        initialSearch: "",
+        scenesEnabled: false,
+        cloudCopyEnabled: true,
+        copywritingMode: "direct_api",
+        copyStatusMap: {},
+      } as never),
+    );
+
+    expect(html).toContain("Cloud Prompts");
+    expect(html).toContain("One-Shot 1 Unbuilt (Cloud Prompts)");
+    expect(html).toContain("Flow ZIP (Select rows)");
   });
 });
 

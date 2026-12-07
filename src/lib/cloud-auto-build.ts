@@ -34,6 +34,7 @@ export async function runCloudAutoBuildForProduct(params: {
   provider?: ImageProviderId;
   strictLock?: boolean;
   skipCopyIfDraftExists?: boolean;
+  skipImages?: boolean;
   onProgress?: (progress: CloudAutoBuildProgress) => void;
 }): Promise<CloudAutoBuildResult> {
   const {
@@ -42,13 +43,16 @@ export async function runCloudAutoBuildForProduct(params: {
     provider = "openai-gpt-image",
     strictLock = false,
     skipCopyIfDraftExists = false,
+    skipImages = false,
     onProgress,
   } = params;
+
+  const totalSteps = skipImages ? (skipCopyIfDraftExists ? 1 : 2) : 3;
 
   if (!skipCopyIfDraftExists) {
     onProgress?.({
       step: "copy",
-      message: "1/3 Generating Etsy SEO copy (Cloud)...",
+      message: `1/${totalSteps} Generating Etsy SEO copy (Cloud)...`,
     });
     const copyRes = await fetch(`/api/workspaces/${workspaceId}/jobs`, {
       method: "POST",
@@ -65,9 +69,10 @@ export async function runCloudAutoBuildForProduct(params: {
     }
   }
 
+  const promptsStepNumber = skipImages && skipCopyIfDraftExists ? 1 : 2;
   onProgress?.({
     step: "prompts",
-    message: "2/3 Planning scene prompts & angles (Cloud Vision)...",
+    message: `${promptsStepNumber}/${totalSteps} Planning scene prompts & angles (Cloud Vision)...`,
   });
   const promptRes = await fetch(
     `/api/workspaces/${workspaceId}/products/${productId}/scene-prompts`,
@@ -90,6 +95,23 @@ export async function runCloudAutoBuildForProduct(params: {
   const errors: string[] = [];
   let creditsDeducted =
     typeof promptData.creditsDeducted === "number" ? promptData.creditsDeducted : 0;
+
+  if (skipImages) {
+    onProgress?.({
+      step: "done",
+      message: `Cloud Copy + ${totalImages} I2I prompt(s) ready for Google Flow.`,
+      completedImages: 0,
+      totalImages,
+    });
+    return {
+      pack,
+      variants: [],
+      failedCount: 0,
+      errors: [],
+      creditsDeducted,
+    };
+  }
+
   const createdVariants: SceneVariantRecord[] = [];
 
   onProgress?.({

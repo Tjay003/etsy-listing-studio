@@ -115,6 +115,32 @@ describe("BatchQueueModal live Cloud Auto-Build tracking", () => {
     expect(html).toContain("Failed");
     expect(html).toContain("Error: Saved 2/4 scenes — Insufficient credits");
   });
+
+  it("renders custom FLOW PACK track label when provided", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(BatchQueueModal, {
+        open: true,
+        onClose: () => {},
+        jobs: [],
+        products: [productOne],
+        onInspectProduct: () => {},
+        cloudAutoBuildByProduct: {
+          "prod-1": {
+            productId: "prod-1",
+            status: "completed",
+            step: "done",
+            trackLabel: "FLOW PACK",
+            progressPercent: 100,
+            message: "Copy + 4 Flow prompt(s) ready",
+            updatedAt: 2000,
+          },
+        },
+      } as never),
+    );
+
+    expect(html).toContain("FLOW PACK");
+    expect(html).toContain("Copy + 4 Flow prompt(s) ready");
+  });
 });
 
 describe("CatalogClientView Queue header badge", () => {

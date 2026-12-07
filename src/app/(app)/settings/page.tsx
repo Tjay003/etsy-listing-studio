@@ -15,6 +15,7 @@ export default async function SettingsPage() {
   ]);
 
   const discordConfig = getDiscordConfig();
+  const aiCapabilities = getAiCapabilities();
 
   return (
     <SettingsClient
@@ -25,7 +26,8 @@ export default async function SettingsPage() {
       discordInviteUrl={discordConfig.inviteUrl}
       creditBalance={totalAvailableCredits(wallet)}
       billingEnabled={isBillingEnabled()}
-      scenesEnabled={getAiCapabilities().scenesEnabled}
+      scenesEnabled={aiCapabilities.scenesEnabled}
+      cloudCopyEnabled={aiCapabilities.copywritingApiEnabled}
     />
   );
 }

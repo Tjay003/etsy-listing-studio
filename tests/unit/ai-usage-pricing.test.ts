@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
   calculateTokenUsdCost,
+  estimateCloudBatchCreditsPerProduct,
+  estimateCloudPromptsBatchCreditsPerProduct,
   estimateCloudTextCallCeilingCredits,
   estimateSceneCredits,
   getCreditsPerUsd,
@@ -66,6 +68,8 @@ describe("ai usage pricing", () => {
     expect(estimateSceneCredits(3, "openai-gpt-image")).toBe(123);
     expect(estimateSceneCredits(2, "google-nanobanana")).toBe(78);
     expect(estimateSceneCredits(0)).toBe(0);
+    expect(estimateCloudPromptsBatchCreditsPerProduct()).toBe(52);
+    expect(estimateCloudBatchCreditsPerProduct(4)).toBe(216);
   });});
 
 describe("client-safe scene estimates", () => {

@@ -21,6 +21,7 @@ export interface CloudAutoBuildItemState {
   productId: string;
   status: "queued" | "processing" | "completed" | "failed";
   step: "queued" | "copy" | "prompts" | "images" | "done" | "error";
+  trackLabel?: "SCENES" | "FLOW PACK";
   message: string;
   completedImages?: number;
   totalImages?: number;
@@ -688,7 +689,7 @@ export function BatchQueueModal({
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex min-w-0 flex-1 items-center gap-2">
                               <span className="inline-flex shrink-0 items-center justify-center rounded border border-line bg-accent px-1.5 py-0.5 font-mono text-[10px] font-extrabold uppercase tracking-wide text-accent-on">
-                                SCENES
+                                {scenesVisible.trackLabel ?? "SCENES"}
                               </span>
 
                               <span

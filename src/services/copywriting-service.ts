@@ -735,8 +735,9 @@ export async function executeDirectApiJob(
 
   let stage: "setup" | "provider" | "validation" | "save" = "setup";
   let saved: { draft: ListingDraftRecord; job: JobRecord };
-  let usage: VisionUsage;
+  let usage: VisionUsage | undefined;
   let productId: string;
+  let generatedDraft: CopywritingResultDraftV1 | undefined;
 
   try {
     // Claim the job first
@@ -768,7 +769,7 @@ export async function executeDirectApiJob(
     // Generate draft (if provider fails, 0 credits are deducted)
     stage = "provider";
     const generated = await generateCopywritingDraftWithVision(context);
-    const generatedDraft = generated.draft;
+    generatedDraft = sanitizeCloudListingDraft(generated.draft);
     usage = generated.usage;
 
     // Advance progress to validation
@@ -783,7 +784,42 @@ export async function executeDirectApiJob(
 
     // Validate before charging: a rejected draft costs nothing
     // context.job was read after the claim above; the save RPC re-checks the status.
-    const validated = await validateJobCompletion(db, context.job, generatedDraft);
+    let validated: ValidatedCompletion;
+    try {
+      validated = await validateJobCompletion(db, context.job, generatedDraft);
+    } catch (valErr) {
+      if (
+        valErr instanceof DraftValidationError &&
+        /defensible listing category|useful tag/i.test(valErr.message)
+      ) {
+        const valMsg = shortErrorMessage(valErr);
+        console.warn(
+          `[copywriting] Cloud copy job ${jobId} retrying once after empty category/tags:`,
+          { model: usage.model, error: valMsg }
+        );
+        try {
+          const retried = await generateCopywritingDraftWithVision(
+            context,
+            `Previous output failed validation (${valMsg}). You MUST populate listing.category with a specific Etsy category path and listing.tags with 13 unique tags (<= 20 chars each).`
+          );
+          generatedDraft = sanitizeCloudListingDraft(retried.draft);
+          usage = {
+            model: retried.usage.model,
+            promptTokens: usage.promptTokens + retried.usage.promptTokens,
+            outputTokens: usage.outputTokens + retried.usage.outputTokens,
+            thinkingTokens: usage.thinkingTokens + retried.usage.thinkingTokens,
+            estimatedUsdCost: Number(
+              (usage.estimatedUsdCost + retried.usage.estimatedUsdCost).toFixed(6)
+            ),
+          };
+        } catch {
+          throw valErr;
+        }
+        validated = await validateJobCompletion(db, context.job, generatedDraft);
+      } else {
+        throw valErr;
+      }
+    }
 
     stage = "save";
     saved = await saveJobCompletion(db, validated);
@@ -794,7 +830,24 @@ export async function executeDirectApiJob(
       err instanceof DraftValidationError ? 422 : stage === "provider" ? 502 : 500;
     // Operators see jobs.error in the job list: validation messages are written
     // for them; provider and database text is logged here, never stored.
-    if (status !== 422) {
+    if (status === 422) {
+      const draftObj = generatedDraft as unknown as Record<string, unknown> | undefined;
+      const listingObj =
+        draftObj && typeof draftObj.listing === "object" && draftObj.listing !== null
+          ? (draftObj.listing as Record<string, unknown>)
+          : undefined;
+      console.warn(
+        `[copywriting] Cloud copy job ${jobId} failed validation:`,
+        shortErrorMessage(err),
+        {
+          model: usage?.model,
+          category: generatedDraft?.listing?.category,
+          tagsCount: generatedDraft?.listing?.tags?.length ?? 0,
+          draftKeys: draftObj ? Object.keys(draftObj) : [],
+          listingKeys: listingObj ? Object.keys(listingObj) : [],
+        }
+      );
+    } else {
       console.error(`[copywriting] Cloud copy job ${jobId} failed (${stage}):`, err);
     }
     const storedError =
@@ -840,10 +893,249 @@ export async function executeDirectApiJob(
 export const executeDirectApiCopywriting = executeDirectApiJob;
 
 
-function parseDraftJson(text: string): CopywritingResultDraftV1 {
-  const parsed = JSON.parse(text);
-  if (!parsed?.listing) throw new Error("Model response did not contain a listing.");
-  return parsed as CopywritingResultDraftV1;
+const COPYWRITING_GEMINI_RESPONSE_SCHEMA: Record<string, unknown> = {
+  type: "OBJECT",
+  properties: {
+    listing: {
+      type: "OBJECT",
+      properties: {
+        title: { type: "STRING" },
+        description: { type: "STRING" },
+        tags: { type: "ARRAY", minItems: 1, items: { type: "STRING" } },
+        category: { type: "STRING" },
+        price: { type: "NUMBER", nullable: true },
+      },
+      required: ["title", "description", "tags", "category", "price"],
+    },
+    evidence: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          id: { type: "STRING" },
+          field: { type: "STRING" },
+          value: { type: "STRING" },
+          kind: { type: "STRING" },
+          source_path: { type: "STRING" },
+          excerpt: { type: "STRING" },
+        },
+        required: ["id", "field", "value", "kind", "source_path", "excerpt"],
+      },
+    },
+    inspected_images: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          relative_path: { type: "STRING" },
+          role: { type: "STRING" },
+          purpose: { type: "STRING" },
+        },
+        required: ["relative_path", "role", "purpose"],
+      },
+    },
+    conflicts: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          field: { type: "STRING" },
+          description: { type: "STRING" },
+          sources: { type: "ARRAY", items: { type: "STRING" } },
+        },
+      },
+    },
+    omitted_fields: { type: "ARRAY", items: { type: "STRING" } },
+    warnings: {
+      type: "ARRAY",
+      items: {
+        type: "OBJECT",
+        properties: {
+          code: { type: "STRING" },
+          message: { type: "STRING" },
+          severity: { type: "STRING" },
+        },
+      },
+    },
+    notes: { type: "STRING", nullable: true },
+  },
+  required: [
+    "listing",
+    "evidence",
+    "inspected_images",
+    "conflicts",
+    "omitted_fields",
+    "warnings",
+  ],
+};
+
+const COPYWRITING_OPENAI_JSON_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    listing: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        title: { type: "string" },
+        description: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        category: { type: "string" },
+        price: { type: ["number", "null"] },
+      },
+      required: ["title", "description", "tags", "category", "price"],
+    },
+    evidence: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          id: { type: "string" },
+          field: { type: "string" },
+          value: { type: "string" },
+          kind: { type: "string" },
+          source_path: { type: "string" },
+          excerpt: { type: "string" },
+        },
+        required: ["id", "field", "value", "kind", "source_path", "excerpt"],
+      },
+    },
+    inspected_images: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          relative_path: { type: "string" },
+          role: { type: "string" },
+          purpose: { type: "string" },
+        },
+        required: ["relative_path", "role", "purpose"],
+      },
+    },
+    conflicts: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          field: { type: "string" },
+          description: { type: "string" },
+          sources: { type: "array", items: { type: "string" } },
+        },
+        required: ["field", "description", "sources"],
+      },
+    },
+    omitted_fields: { type: "array", items: { type: "string" } },
+    warnings: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        properties: {
+          code: { type: "string" },
+          message: { type: "string" },
+          severity: { type: "string" },
+        },
+        required: ["code", "message", "severity"],
+      },
+    },
+    notes: { type: ["string", "null"] },
+  },
+  required: [
+    "listing",
+    "evidence",
+    "inspected_images",
+    "conflicts",
+    "omitted_fields",
+    "warnings",
+    "notes",
+  ],
+};
+
+function stripJsonCodeFences(raw: string): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+  return match ? match[1].trim() : trimmed;
+}
+
+/**
+ * Parses and normalizes a Cloud LLM JSON response into CopywritingResultDraftV1.
+ * Models without strict schema enforcement occasionally place `tags`, `category`,
+ * or `price` at the root object instead of nested inside `listing`.
+ */
+export function parseDraftJson(text: string): CopywritingResultDraftV1 {
+  const raw = JSON.parse(stripJsonCodeFences(text)) as unknown;
+  const parsed = (Array.isArray(raw) ? raw[0] : raw) as Record<string, unknown> | null;
+  if (!parsed || typeof parsed !== "object" || !parsed.listing || typeof parsed.listing !== "object") {
+    throw new Error("Model response did not contain a listing.");
+  }
+
+  const rawListing = parsed.listing as Record<string, unknown>;
+  const tags = Array.isArray(rawListing.tags)
+    ? rawListing.tags
+    : Array.isArray(parsed.tags)
+      ? parsed.tags
+      : [];
+  const category =
+    typeof rawListing.category === "string" && rawListing.category.trim().length > 0
+      ? rawListing.category
+      : typeof parsed.category === "string"
+        ? parsed.category
+        : "";
+  const rawPrice =
+    rawListing.price !== undefined && rawListing.price !== ""
+      ? rawListing.price
+      : parsed.price;
+  const price = rawPrice === undefined || rawPrice === "" ? null : (rawPrice as null);
+
+  return {
+    ...(parsed as unknown as CopywritingResultDraftV1),
+    listing: {
+      title: String(rawListing.title ?? ""),
+      description: String(rawListing.description ?? ""),
+      tags: tags.map((tag) => String(tag)),
+      category,
+      price,
+    },
+  };
+}
+
+/**
+ * Normalizes Cloud LLM listing tags (<= 13 unique tags, <= 20 chars each) so minor
+ * overruns like 21-char tags don't trigger a 422 while preserving title/category/price checks.
+ */
+export function sanitizeCloudListingDraft(
+  draft: CopywritingResultDraftV1
+): CopywritingResultDraftV1 {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const rawTag of draft.listing.tags ?? []) {
+    let tag = String(rawTag ?? "").replace(/\s+/g, " ").trim();
+    if (!tag) continue;
+    if (tag.length > 20) {
+      const words = tag.split(" ");
+      while (words.length > 1 && words.join(" ").length > 20) {
+        words.pop();
+      }
+      tag = words.join(" ").trim();
+      if (!tag || tag.length > 20) continue;
+    }
+    const key = tag.toLocaleLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tags.push(tag);
+    if (tags.length >= 13) break;
+  }
+
+  return {
+    ...draft,
+    listing: {
+      ...draft.listing,
+      tags,
+    },
+  };
 }
 
 type VisionUsage = {
@@ -878,6 +1170,7 @@ async function callGeminiVision(
       prompt,
       images,
       temperature: 0.2,
+      responseSchema: COPYWRITING_GEMINI_RESPONSE_SCHEMA,
       signal,
     })
   );
@@ -895,13 +1188,18 @@ async function callOpenAiVision(
       prompt,
       images,
       temperature: 0.2,
+      openAiJsonSchema: {
+        name: "copywriting_listing_draft",
+        schema: COPYWRITING_OPENAI_JSON_SCHEMA,
+      },
       signal,
     })
   );
 }
 
 async function generateCopywritingDraftWithVision(
-  context: JobContext
+  context: JobContext,
+  repairHint?: string
 ): Promise<VisionGenerationResult> {
   const productTitle = context.product.title || "Handmade Artisan Product";
   const specs = context.product.specs || {};
@@ -937,7 +1235,7 @@ async function generateCopywritingDraftWithVision(
   }
 
   if ((geminiKey || openaiKey) && (!isTest || process.env.VITEST_MOCK_FETCH === "true")) {
-    const prompt = buildCopywritingPrompt({
+    const basePrompt = buildCopywritingPrompt({
       productTitle,
       specs,
       supplierDescription: context.product.description_text,
@@ -947,6 +1245,9 @@ async function generateCopywritingDraftWithVision(
       parentDraft: context.parentDraft,
       targetFields,
     });
+    const prompt = repairHint
+      ? `${basePrompt}\n\nVALIDATION REPAIR REQUIRED: ${repairHint}`
+      : basePrompt;
 
     // Reference image + first main image + the 48-tile contact sheet
     const images64: Array<{ mimeType: string; data: string }> = [];
@@ -1225,5 +1526,379 @@ export async function resetBuiltRecords(
     deletedDrafts: deletedDrafts ?? 0,
     deletedJobs: deletedJobs ?? 0,
     deletedScenes: deletedScenes ?? 0,
+  };
+}
+
+/**
+ * Deletes finished (`completed`, `failed`, `cancelled`) queue jobs for a workspace
+ * while preserving active (`queued`, `processing`) jobs and saved drafts/prompt packs.
+ */
+export async function clearFinishedJobs(
+  db: Db,
+  workspaceId: string
+): Promise<{ deletedCount: number }> {
+  const { count, error } = await db
+    .from("jobs")
+    .delete({ count: "exact" })
+    .eq("workspace_id", workspaceId)
+    .in("status", ["completed", "failed", "cancelled"]);
+
+  if (error) {
+    throw new Error(`Failed to clear finished jobs: ${error.message}`);
+  }
+
+  return { deletedCount: count ?? 0 };
+}
+
+export interface AuditPolishResult {
+  audit: {
+    score: number;
+    faithfulness: number;
+    highTicketTone: number;
+    seoAndClarity: number;
+    findings: string[];
+    polished: boolean;
+  };
+  draft: ListingDraftRecord | null;
+  creditsDeducted: number;
+}
+
+const AUDIT_POLISH_GEMINI_SCHEMA: Record<string, unknown> = {
+  type: "OBJECT",
+  properties: {
+    score: { type: "INTEGER" },
+    faithfulness: { type: "INTEGER" },
+    highTicketTone: { type: "INTEGER" },
+    seoAndClarity: { type: "INTEGER" },
+    findings: { type: "ARRAY", items: { type: "STRING" } },
+    needsPolish: { type: "BOOLEAN" },
+    polishedListing: {
+      type: "OBJECT",
+      nullable: true,
+      properties: {
+        title: { type: "STRING" },
+        description: { type: "STRING" },
+        tags: { type: "ARRAY", minItems: 1, items: { type: "STRING" } },
+        category: { type: "STRING" },
+        price: { type: "NUMBER", nullable: true },
+      },
+      required: ["title", "description", "tags", "category", "price"],
+    },
+  },
+  required: [
+    "score",
+    "faithfulness",
+    "highTicketTone",
+    "seoAndClarity",
+    "findings",
+    "needsPolish",
+    "polishedListing",
+  ],
+};
+
+const AUDIT_POLISH_OPENAI_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    score: { type: "integer" },
+    faithfulness: { type: "integer" },
+    highTicketTone: { type: "integer" },
+    seoAndClarity: { type: "integer" },
+    findings: { type: "array", items: { type: "string" } },
+    needsPolish: { type: "boolean" },
+    polishedListing: {
+      type: ["object", "null"],
+      additionalProperties: false,
+      properties: {
+        title: { type: "string" },
+        description: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        category: { type: "string" },
+        price: { type: ["number", "null"] },
+      },
+      required: ["title", "description", "tags", "category", "price"],
+    },
+  },
+  required: [
+    "score",
+    "faithfulness",
+    "highTicketTone",
+    "seoAndClarity",
+    "findings",
+    "needsPolish",
+    "polishedListing",
+  ],
+};
+
+const clampScore = (val: unknown): number => {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(0, Math.min(100, Math.round(n)));
+};
+
+/**
+ * Layer 2 LLM-as-a-Judge & Polish: evaluates a saved listing draft for
+ * faithfulness to confirmed specs/evidence, high-ticket buyer tone, and Etsy SEO.
+ * When score < 85 or findings exist, saves a polished next draft version.
+ */
+export async function auditAndPolishListingDraft(
+  db: Db,
+  workspaceId: string,
+  productId: string,
+  draftId: string
+): Promise<AuditPolishResult> {
+  const { data: draftRow, error: draftErr } = await db
+    .from("listing_drafts")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .eq("id", draftId)
+    .maybeSingle();
+
+  if (draftErr || !draftRow) {
+    throw new NotFoundError("Listing draft");
+  }
+  const sourceDraft = draftRow as ListingDraftRecord;
+
+  const { data: productRow, error: prodErr } = await db
+    .from("source_products")
+    .select("id, title, specs, description_text, shop_profile_id")
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .maybeSingle();
+
+  if (prodErr || !productRow) {
+    throw new NotFoundError("Product");
+  }
+
+  let shopProfile: Record<string, unknown> | undefined;
+  if (productRow.shop_profile_id) {
+    const { data: shop } = await db
+      .from("shop_profiles")
+      .select("*")
+      .eq("id", productRow.shop_profile_id)
+      .maybeSingle();
+    if (shop) shopProfile = shop as Record<string, unknown>;
+  }
+
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const openaiKey = process.env.OPENAI_API_KEY;
+  if (!geminiKey && !openaiKey) {
+    throw new Error("No cloud LLM API key configured for Audit & Polish.");
+  }
+
+  const reservationId = await reserveCloudTextCallCredits(db, workspaceId);
+
+  let textResult: VisionTextResult;
+  try {
+    const systemPrompt =
+      "You are a senior High-Ticket Etsy Editor & Faithfulness Auditor. " +
+      "Grade listing drafts strictly against confirmed supplier facts and evidence. " +
+      "Never invent unconfirmed materials, dimensions, or claims. Keep price strictly null.";
+
+    const userPrompt = [
+      `CONFIRMED PRODUCT FACTS:`,
+      `- Source Title: ${productRow.title || ""}`,
+      `- Specs: ${JSON.stringify(productRow.specs || {}, null, 2)}`,
+      productRow.description_text
+        ? `- Supplier Description: ${String(productRow.description_text).slice(0, 1200)}`
+        : "",
+      `- Evidence Ledger: ${JSON.stringify(sourceDraft.evidence || [], null, 2)}`,
+      shopProfile
+        ? `\nSHOP PROFILE:\n- Voice: ${shopProfile.voice || ""}\n- Banned Language: ${shopProfile.banned_language || ""}\n- Required Policy Footer (${shopProfile.require_policy_footer ? "REQUIRED" : "optional"}): ${shopProfile.policy_footer || ""}`
+        : "",
+      `\nCURRENT DRAFT (v${sourceDraft.version}):`,
+      JSON.stringify(
+        {
+          title: sourceDraft.title,
+          description: sourceDraft.description,
+          tags: sourceDraft.tags,
+          category: sourceDraft.category,
+          price: null,
+        },
+        null,
+        2
+      ),
+      `\nTASK:`,
+      `1. Grade 0-100 on: faithfulness (no unconfirmed claims), highTicketTone (calm architectural/tactile buyer copy, zero AI clichés), seoAndClarity (13 unique multi-word tags <=20 chars, front-loaded <=140-char title, clear buyer details & policy footer).`,
+      `2. List concrete 'findings' (empty array if >=85 and clean).`,
+      `3. Set 'needsPolish' = true if score < 85 or findings.length > 0.`,
+      `4. When 'needsPolish' is true, output 'polishedListing' fixing all findings while keeping only verified facts, price: null, and any required policy footer.`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    const signal = providerDeadline();
+    const errors: string[] = [];
+    let resolved: VisionTextResult | null = null;
+
+    if (geminiKey) {
+      try {
+        resolved = await callGeminiVisionText(geminiKey, {
+          systemPrompt,
+          prompt: userPrompt,
+          images: [],
+          temperature: 0.2,
+          responseSchema: AUDIT_POLISH_GEMINI_SCHEMA,
+          signal,
+        });
+      } catch (e) {
+        errors.push(`Gemini: ${(describeProviderError(e, "Gemini") as Error).message}`);
+      }
+    }
+    if (!resolved && openaiKey) {
+      try {
+        resolved = await callOpenAiVisionText(openaiKey, {
+          systemPrompt,
+          prompt: userPrompt,
+          images: [],
+          temperature: 0.2,
+          openAiJsonSchema: {
+            name: "copywriting_audit_polish",
+            schema: AUDIT_POLISH_OPENAI_SCHEMA,
+          },
+          signal,
+        });
+      } catch (e) {
+        errors.push(`OpenAI: ${(describeProviderError(e, "OpenAI") as Error).message}`);
+      }
+    }
+    if (!resolved) {
+      throw new Error(`Audit & Polish failed. ${errors.join(" | ")}`);
+    }
+    textResult = resolved;
+  } catch (err) {
+    await releaseReservation(reservationId);
+    throw err;
+  }
+
+  const parsed = JSON.parse(stripJsonCodeFences(textResult.text)) as {
+    score?: unknown;
+    faithfulness?: unknown;
+    highTicketTone?: unknown;
+    seoAndClarity?: unknown;
+    findings?: unknown;
+    needsPolish?: unknown;
+    polishedListing?: Partial<CopywritingResultDraftV1["listing"]> | null;
+  };
+
+  const score = clampScore(parsed.score);
+  const faithfulness = clampScore(parsed.faithfulness);
+  const highTicketTone = clampScore(parsed.highTicketTone);
+  const seoAndClarity = clampScore(parsed.seoAndClarity);
+  const findings = Array.isArray(parsed.findings)
+    ? parsed.findings.map((f) => String(f).trim()).filter(Boolean)
+    : [];
+
+  let savedDraft: ListingDraftRecord | null = null;
+  const shouldPolish = Boolean(parsed.needsPolish) && Boolean(parsed.polishedListing);
+
+  if (shouldPolish && parsed.polishedListing) {
+    const candidateDraft = sanitizeCloudListingDraft({
+      listing: {
+        title: String(parsed.polishedListing.title ?? sourceDraft.title),
+        description: String(parsed.polishedListing.description ?? sourceDraft.description),
+        tags: Array.isArray(parsed.polishedListing.tags)
+          ? parsed.polishedListing.tags.map((t) => String(t))
+          : sourceDraft.tags,
+        category: String(parsed.polishedListing.category ?? sourceDraft.category),
+        price: null,
+      },
+      evidence: sourceDraft.evidence || [],
+      inspected_images: sourceDraft.inspected_images || [],
+      conflicts: sourceDraft.conflicts || [],
+      omitted_fields: sourceDraft.omitted_fields || [],
+      warnings: sourceDraft.warnings || [],
+      notes: sourceDraft.review_note || undefined,
+    });
+
+    const changed =
+      candidateDraft.listing.title !== sourceDraft.title ||
+      candidateDraft.listing.description !== sourceDraft.description ||
+      candidateDraft.listing.category !== sourceDraft.category ||
+      JSON.stringify(candidateDraft.listing.tags) !== JSON.stringify(sourceDraft.tags);
+
+    const validationIssues = validateCopywritingDraft(candidateDraft, {
+      bannedLanguage:
+        typeof shopProfile?.banned_language === "string"
+          ? shopProfile.banned_language
+          : undefined,
+    });
+    const hasBlocking = validationIssues.some((i) => i.severity === "blocking");
+
+    if (changed && !hasBlocking) {
+      const { data: existingVersions } = await db
+        .from("listing_drafts")
+        .select("version")
+        .eq("workspace_id", workspaceId)
+        .eq("product_id", productId)
+        .order("version", { ascending: false })
+        .limit(1);
+
+      const nextVersion =
+        ((existingVersions?.[0]?.version as number | undefined) ?? sourceDraft.version) + 1;
+      const noteSummary =
+        findings.length > 0 ? ` · Polished: ${findings.slice(0, 3).join("; ")}` : " · Polished";
+
+      const { data: inserted, error: insertErr } = await db
+        .from("listing_drafts")
+        .insert({
+          product_id: productId,
+          workspace_id: workspaceId,
+          version: nextVersion,
+          parent_draft_id: sourceDraft.id,
+          title: candidateDraft.listing.title,
+          description: candidateDraft.listing.description,
+          tags: candidateDraft.listing.tags,
+          category: candidateDraft.listing.category,
+          evidence: sourceDraft.evidence || [],
+          inspected_images: sourceDraft.inspected_images || [],
+          conflicts: sourceDraft.conflicts || [],
+          omitted_fields: sourceDraft.omitted_fields || [],
+          warnings: sourceDraft.warnings || [],
+          validation_issues: validationIssues,
+          review_status: "needs_review",
+          review_note: `AI Judge ${score}/100${noteSummary}`.slice(0, 300),
+        })
+        .select("*")
+        .single();
+
+      if (!insertErr && inserted) {
+        savedDraft = inserted as ListingDraftRecord;
+      }
+    }
+  }
+
+  const estimatedUsdCost = calculateTokenUsdCost(textResult.usage.model, textResult.usage);
+  let creditsDeducted = 0;
+  try {
+    const settled = await settleReservation(getCreditSettlementDb(), reservationId, {
+      actualCredits: usdToCredits(estimatedUsdCost),
+      productId,
+      provider: textResult.usage.model,
+      estimatedUsdCost,
+      metadata: {
+        kind: "audit_polish",
+        draft_id: draftId,
+        score,
+        polished: Boolean(savedDraft),
+      },
+    });
+    creditsDeducted = settled.actual_deducted;
+  } catch (settleErr) {
+    console.error(`[copywriting] audit-polish credit settlement failed:`, settleErr);
+  }
+
+  return {
+    audit: {
+      score,
+      faithfulness,
+      highTicketTone,
+      seoAndClarity,
+      findings,
+      polished: Boolean(savedDraft),
+    },
+    draft: savedDraft,
+    creditsDeducted,
   };
 }

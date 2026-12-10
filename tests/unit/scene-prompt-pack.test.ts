@@ -556,4 +556,77 @@ describe("buildBatchFlowAgentZip", () => {
     expect(names).toContain("007-bauhaus-chair/007-ref-angle-1.jpg");
     expect(names).toContain("007-bauhaus-chair/007-ref-angle-2.jpg");
   });
+
+  it("includes Smart Reference Picker bad-tile disqualification and multi-angle selection in instructions", () => {
+    const instruction = buildScenePromptPackInstruction({
+      productTitle: "Bauhaus Chair",
+      sheetPath: "/tmp/sheet.jpg",
+    });
+
+    expect(instruction).toContain("SMART REFERENCE PICKER");
+    expect(instruction).toContain("DISQUALIFY bad tiles");
+    expect(instruction).toContain("dimension charts");
+    expect(instruction).toContain("watermarks");
+    expect(instruction).toContain("3 complementary clean angles");
+  });
+
+  it("bundles slot template images into single and batch Flow Agent ZIPs and mentions them in batch prompt", async () => {
+    const imagesById = new Map([
+      ["img-1", { id: "img-1", storage_kind: "remote_cdn", remote_url: "https://cdn.example.com/hero.jpg", r2_key: null }],
+    ]);
+    const pack = {
+      id: "pack-tpl",
+      workspace_id: "ws-1",
+      product_id: "prod-1",
+      job_id: "job-1",
+      flow_prompt: "Generate scenes",
+      flow_reference_image_id: "img-1",
+      prompts: [
+        { id: "hero", label: "Hero Thumbnail", prompt: "Hero shot", tileNumber: 1, referenceImageId: "img-1" },
+        { id: "scale", label: "Scale Comparison", prompt: "Scale comparison", tileNumber: 1, referenceImageId: "img-1" },
+      ],
+      created_at: "2026-12-11T00:00:00Z",
+      updated_at: "2026-12-11T00:00:00Z",
+    };
+    const slotTemplates = [
+      {
+        slotId: "scale",
+        label: "Scale Comparison",
+        r2Key: "workspaces/ws-1/shop-profiles/shop-1/slot-templates/scale.jpg",
+      },
+    ];
+    const fakeFetch = vi.fn(async ({ r2Key, remoteUrl }: { r2Key?: string | null; remoteUrl?: string | null }) => ({
+      buffer: Buffer.from(r2Key || remoteUrl || "img"),
+      contentType: "image/jpeg",
+    }));
+
+    const single = await buildPromptPackZip(pack, imagesById, "flow-agent", fakeFetch, {
+      productTitle: "Bauhaus Chair",
+      workspaceId: "ws-1",
+      slotTemplates,
+    });
+    const singleZip = await JSZip.loadAsync(single.zipBuffer);
+    expect(Object.keys(singleZip.files)).toContain("template-scale-comparison.jpg");
+    const singlePrompt = await singleZip.file("02-agent-batch-prompt.txt")?.async("string");
+    expect(singlePrompt).toContain("template-scale-comparison.jpg");
+
+    const batch = await buildBatchFlowAgentZip(
+      [
+        {
+          productId: "prod-1",
+          itemNumber: "001",
+          title: "Bauhaus Chair",
+          pack,
+          imagesById,
+          workspaceId: "ws-1",
+          slotTemplates,
+        },
+      ],
+      fakeFetch
+    );
+    const batchZip = await JSZip.loadAsync(batch.zipBuffer);
+    expect(Object.keys(batchZip.files)).toContain("001-bauhaus-chair/001-template-scale-comparison.jpg");
+    const batchPrompt = await batchZip.file("001-bauhaus-chair/02-agent-batch-prompt.txt")?.async("string");
+    expect(batchPrompt).toContain("001-template-scale-comparison.jpg");
+  });
 });

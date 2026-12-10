@@ -7,16 +7,20 @@ import {
   estimateSceneCredits,
   getCreditsPerUsd,
   getGeminiCopyModel,
+  getGeminiScenePromptModel,
   usdToCredits,
 } from "@/lib/ai-usage-pricing";
 
 describe("ai usage pricing", () => {
   const savedModel = process.env.GEMINI_COPY_MODEL;
+  const savedPromptModel = process.env.GEMINI_SCENE_PROMPT_MODEL;
   const savedScale = process.env.CREDITS_PER_USD;
 
   afterEach(() => {
     if (savedModel === undefined) delete process.env.GEMINI_COPY_MODEL;
     else process.env.GEMINI_COPY_MODEL = savedModel;
+    if (savedPromptModel === undefined) delete process.env.GEMINI_SCENE_PROMPT_MODEL;
+    else process.env.GEMINI_SCENE_PROMPT_MODEL = savedPromptModel;
     if (savedScale === undefined) delete process.env.CREDITS_PER_USD;
     else process.env.CREDITS_PER_USD = savedScale;
   });
@@ -70,7 +74,20 @@ describe("ai usage pricing", () => {
     expect(estimateSceneCredits(0)).toBe(0);
     expect(estimateCloudPromptsBatchCreditsPerProduct()).toBe(52);
     expect(estimateCloudBatchCreditsPerProduct(4)).toBe(216);
-  });});
+  });
+
+  it("uses GEMINI_SCENE_PROMPT_MODEL independently from GEMINI_COPY_MODEL when set", () => {
+    delete process.env.GEMINI_COPY_MODEL;
+    delete process.env.GEMINI_SCENE_PROMPT_MODEL;
+    expect(getGeminiScenePromptModel()).toBe("gemini-2.5-flash");
+
+    process.env.GEMINI_SCENE_PROMPT_MODEL = "gemini-2.5-pro";
+    expect(getGeminiCopyModel()).toBe("gemini-2.5-flash");
+    expect(getGeminiScenePromptModel()).toBe("gemini-2.5-pro");
+    // 26 (copy flash) + 105 (prompt pro) = 131
+    expect(estimateCloudPromptsBatchCreditsPerProduct()).toBe(131);
+  });
+});
 
 describe("client-safe scene estimates", () => {
   const saved = process.env.CREDITS_PER_USD;

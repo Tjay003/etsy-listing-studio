@@ -18,6 +18,8 @@ import {
 import { getStorageService } from "./storage-service";
 import { fetchImageBuffer } from "@/lib/image-fetch";
 import { estimateSceneCredits } from "@/lib/ai-usage-pricing";
+import { buildCloudScenePrompt } from "@/lib/scene-flow-agent";
+import type { ScenePromptAnalysis } from "@/lib/domain/contracts";
 import {
   sanitizeImageBuffer,
   type ScrubAudit,
@@ -92,7 +94,7 @@ export async function generateScenesForProduct(
   // 1. Verify product
   const { data: product, error: prodErr } = await db
     .from("source_products")
-    .select("id, reference_image_id")
+    .select("id, title, reference_image_id")
     .eq("id", productId)
     .eq("workspace_id", workspaceId)
     .single();
@@ -101,48 +103,105 @@ export async function generateScenesForProduct(
     throw new NotFoundError("Product");
   }
 
-  // 2. Resolve reference image
-  let imageQuery = db
-    .from("product_images")
-    .select("id, role, storage_kind, remote_url, r2_key")
-    .eq("product_id", productId)
-    .eq("workspace_id", workspaceId);
-
-  if (params.referenceImageId) {
-    imageQuery = imageQuery.eq("id", params.referenceImageId);
-  } else if (product.reference_image_id) {
-    imageQuery = imageQuery.eq("id", product.reference_image_id);
-  }
-
-  const { data: candidateImages, error: imgErr } = await imageQuery;
-  if (imgErr || !candidateImages || candidateImages.length === 0) {
-    // Fallback: fetch any image for the product
-    const { data: anyImages } = await db
-      .from("product_images")
-      .select("id, role, storage_kind, remote_url, r2_key")
+  // 2. Best-effort load latest Scene Prompt Pack for multi-angle identity & analysis
+  let latestPack: {
+    analysis: ScenePromptAnalysis | null;
+    flow_reference_image_id: string | null;
+    prompts: Array<{ referenceImageId?: string | null }>;
+  } | null = null;
+  try {
+    const { data: packRow } = await db
+      .from("scene_prompt_packs")
+      .select("analysis, flow_reference_image_id, prompts")
       .eq("product_id", productId)
       .eq("workspace_id", workspaceId)
-      .order("sort_index", { ascending: true })
-      .limit(1);
-
-    if (!anyImages || anyImages.length === 0) {
-      throw new ValidationError("No product images available for scene generation");
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (packRow) {
+      latestPack = {
+        analysis: (packRow.analysis as ScenePromptAnalysis | null) ?? null,
+        flow_reference_image_id: (packRow.flow_reference_image_id as string | null) ?? null,
+        prompts: Array.isArray(packRow.prompts)
+          ? (packRow.prompts as Array<{ referenceImageId?: string | null }>)
+          : [],
+      };
     }
-    candidateImages?.push(anyImages[0]);
+  } catch {
+    // Non-fatal if scene_prompt_packs is unavailable
   }
 
-  const refImage = candidateImages?.[0];
+  // 3. Resolve primary + up to 2 secondary reference angles (Flow-Agent style)
+  const { data: allImages, error: imgErr } = await db
+    .from("product_images")
+    .select("id, role, storage_kind, remote_url, r2_key, sort_index")
+    .eq("product_id", productId)
+    .eq("workspace_id", workspaceId)
+    .order("sort_index", { ascending: true });
+
+  if (imgErr || !allImages || allImages.length === 0) {
+    throw new ValidationError("No product images available for scene generation");
+  }
+
+  const imagesById = new Map(allImages.map((img) => [img.id as string, img]));
+  const preferredPrimaryId =
+    params.referenceImageId ||
+    latestPack?.flow_reference_image_id ||
+    product.reference_image_id;
+  const refImage =
+    (preferredPrimaryId ? imagesById.get(preferredPrimaryId) : undefined) || allImages[0];
+
   if (!refImage) {
     throw new ValidationError("Reference product image could not be resolved");
   }
 
-  // 3. Fetch reference image buffer into memory
+  const secondaryRefs: typeof allImages = [];
+  const seenRefIds = new Set<string>([refImage.id]);
+  const pushSecondaryIfUsable = (candidateId: string | null | undefined) => {
+    if (!candidateId || seenRefIds.has(candidateId) || secondaryRefs.length >= 2) return;
+    const candidate = imagesById.get(candidateId);
+    if (!candidate) return;
+    seenRefIds.add(candidateId);
+    secondaryRefs.push(candidate);
+  };
+
+  for (const item of latestPack?.prompts ?? []) {
+    pushSecondaryIfUsable(item.referenceImageId);
+  }
+  for (const img of allImages) {
+    if (img.role === "main" || img.role === "variation") {
+      pushSecondaryIfUsable(img.id);
+    }
+  }
+  for (const img of allImages) {
+    pushSecondaryIfUsable(img.id);
+  }
+
+  // 4. Fetch primary reference image buffer + up to 2 secondary angles
   const { buffer: refBuffer, contentType: refContentType } = await fetchImageBuffer({
     storageKind: refImage.storage_kind,
     remoteUrl: refImage.remote_url,
     r2Key: refImage.r2_key,
     workspaceId,
   });
+
+  const additionalReferenceImages: Array<{ buffer: Buffer; mimeType?: string }> = [];
+  for (const sec of secondaryRefs) {
+    try {
+      const fetched = await fetchImageBuffer({
+        storageKind: sec.storage_kind,
+        remoteUrl: sec.remote_url,
+        r2Key: sec.r2_key,
+        workspaceId,
+      });
+      additionalReferenceImages.push({
+        buffer: fetched.buffer,
+        mimeType: fetched.contentType,
+      });
+    } catch {
+      // Non-fatal if a secondary angle fails to download
+    }
+  }
 
   // 4. Construct prompt
   let prompt = "";
@@ -164,6 +223,13 @@ export async function generateScenesForProduct(
     actionType: "scene_generation",
   });
 
+  const providerPrompt = buildCloudScenePrompt({
+    shotPrompt: prompt,
+    productTitle: (product.title as string | null) ?? null,
+    analysis: latestPack?.analysis ?? null,
+    referenceCount: 1 + additionalReferenceImages.length,
+  });
+
   // 6. Call provider adapter (if this fails, the reservation is released at 0 credits)
   let generatedVariants: GeneratedVariantResult[];
   let savedVariants: SceneVariantRecord[];
@@ -171,9 +237,10 @@ export async function generateScenesForProduct(
     const adapter = getImageProvider(provider);
     generatedVariants = await adapter.generateSceneVariants({
       provider,
-      prompt,
+      prompt: providerPrompt,
       referenceImage: refBuffer,
       referenceMimeType: refContentType,
+      additionalReferenceImages,
       presetKey: params.presetKey ?? null,
       strictProductLock: strictLock,
       count,

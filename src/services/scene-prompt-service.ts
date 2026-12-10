@@ -2,15 +2,17 @@ import crypto from "node:crypto";
 import JSZip from "jszip";
 import type { Db } from "./errors";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
-import { reserveCloudTextCallCredits, type JobRecord } from "./copywriting-service";
+import type { JobRecord } from "./copywriting-service";
 import {
   getCreditSettlementDb,
   releaseReservation,
+  reserveCredits,
   settleReservation,
 } from "./credit-wallet-service";
 import {
   calculateTokenUsdCost,
-  getGeminiCopyModel,
+  estimateCloudScenePromptCallCredits,
+  getGeminiScenePromptModel,
   usdToCredits,
 } from "@/lib/ai-usage-pricing";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
@@ -329,7 +331,10 @@ export function buildScenePromptPackInstruction(params: {
     "   - `scaleAndSetting`: real-world size/scale and where a buyer naturally uses, wears, mounts, or places it.",
     "   - `rationale`: 1-2 sentence conclusion explaining why the chosen scenes and reference tile(s) are the best fit for THIS specific product (e.g. a floor-standing table belongs beside a sofa or reading chair, NOT a flatlay; a ring belongs on a hand or vanity tray, NOT a living room floor).",
     "2. Base ALL prompts on that `analysis` conclusion (and the shop theme baseline if provided above).",
-    "3. Select the single cleanest, unobstructed product tile number for `flowTileNumber`.",
+    "3. SMART REFERENCE PICKER — Audit every contact-sheet tile BEFORE selecting `flowTileNumber` or slot `tileNumber`s:",
+    "   - DISQUALIFY bad tiles: NEVER pick tiles with dimension charts, measurement arrows, spec tables, Chinese/English text overlays, promotional badges, watermarks, split-screen collages, or heavily obstructed/cropped views when clean product photos exist.",
+    "   - Pick `flowTileNumber`: the single cleanest, sharpest, unobstructed full-product hero tile (front or 3/4 view showing exact silhouette, proportions, color, and finish).",
+    "   - Pick complementary clean angles across `prompts[].tileNumber`: whenever multiple clean angles exist on the contact sheet, assign distinct clean `tileNumber`s across slots (e.g. front hero for Hero, 3/4 or side/full-body angle for Lifestyle/Scale, clean close-up for Detail) so downstream Flow ZIP and Cloud Multi-Ref receive up to 3 complementary clean angles.",
     "4. Write `flowPrompt`: 1-2 crisp sentences for batch I2I generation (where the tool outputs 4 separate single-image variations from one prompt). It MUST describe ONE full-frame standalone Etsy lifestyle scene tailored to `analysis` (never a numbered list of multiple scenes, never a grid, collage, or split-panel image) and explicitly instruct the model to preserve the exact product geometry, text, labels, colors, and proportions in a single full-bleed photo.",
     `5. Write \`prompts\`: an array of exactly ${effectiveSlots.length} objects (\`id\`, \`label\`, \`prompt\`, \`tileNumber\`) matching these configured Shop Scene Slots in order:`,
     ...slotLines,
@@ -608,6 +613,34 @@ function collectSecondaryRefIds(
   return secondaryIds;
 }
 
+export interface SlotTemplateRef {
+  slotId: string;
+  label: string;
+  r2Key: string;
+}
+
+export function extractSlotTemplates(
+  slots?: Array<{
+    id?: string;
+    label?: string;
+    enabled?: boolean;
+    templateImageKey?: string | null;
+  }> | null
+): SlotTemplateRef[] {
+  const out: SlotTemplateRef[] = [];
+  for (const s of slots ?? []) {
+    if (s.enabled === false) continue;
+    const key = typeof s.templateImageKey === "string" ? s.templateImageKey.trim() : "";
+    if (!key) continue;
+    out.push({
+      slotId: String(s.id || "slot"),
+      label: String(s.label || "Template"),
+      r2Key: key,
+    });
+  }
+  return out;
+}
+
 export async function buildPromptPackZip(
   pack: ScenePromptPackPayload,
   imagesById: Map<string, PromptPackImageSource>,
@@ -619,6 +652,7 @@ export async function buildPromptPackZip(
     orderedImageIds?: string[];
     /** Workspace that owns the images; `r2` keys outside it are refused. */
     workspaceId?: string | null;
+    slotTemplates?: SlotTemplateRef[];
   }
 ): Promise<{ zipBuffer: Buffer; filename: string }> {
   const zip = new JSZip();
@@ -645,10 +679,26 @@ export async function buildPromptPackZip(
   }
 
   if (mode === "flow-agent") {
+    const bundledTemplates: Array<{ slotLabel: string; filename: string }> = [];
+    for (const tpl of options?.slotTemplates ?? []) {
+      const fetched = await tryFetchImage(`template-${tpl.slotId}`, {
+        id: tpl.slotId,
+        storage_kind: "r2",
+        r2_key: tpl.r2Key,
+      });
+      if (fetched) {
+        const ext = extFromContentType(fetched.contentType);
+        const filename = `template-${slugifyLabel(tpl.label).slice(0, 32)}.${ext}`;
+        zip.file(filename, fetched.buffer);
+        bundledTemplates.push({ slotLabel: tpl.label, filename });
+      }
+    }
+
     const brief = buildFlowAgentBrief({
       productTitle: options?.productTitle,
       analysis: pack.analysis,
       prompts: pack.prompts,
+      slotTemplates: bundledTemplates,
     });
 
     const primaryRefId = resolvePrimaryRefId(
@@ -843,6 +893,7 @@ export interface BatchFlowAgentZipEntry {
   imagesById: Map<string, PromptPackImageSource>;
   /** Workspace that owns the images; `r2` keys outside it are refused. */
   workspaceId?: string | null;
+  slotTemplates?: SlotTemplateRef[];
 }
 
 export async function buildBatchFlowAgentZip(
@@ -868,11 +919,6 @@ export async function buildBatchFlowAgentZip(
     const pack = entry.pack;
     const folder = `${entry.itemNumber}-${slugifyLabel(entry.title).slice(0, 36)}`;
     const warnings: string[] = [];
-    const brief = buildFlowAgentBrief({
-      productTitle: entry.title,
-      analysis: pack.analysis,
-      prompts: pack.prompts,
-    });
 
     async function tryFetchBatchImage(
       refId: string,
@@ -893,6 +939,28 @@ export async function buildBatchFlowAgentZip(
         return null;
       }
     }
+
+    const bundledTemplates: Array<{ slotLabel: string; filename: string }> = [];
+    for (const tpl of entry.slotTemplates ?? []) {
+      const fetched = await tryFetchBatchImage(`template-${tpl.slotId}`, {
+        id: tpl.slotId,
+        storage_kind: "r2",
+        r2_key: tpl.r2Key,
+      });
+      if (fetched) {
+        const ext = extFromContentType(fetched.contentType);
+        const filename = `${entry.itemNumber}-template-${slugifyLabel(tpl.label).slice(0, 32)}.${ext}`;
+        zip.file(`${folder}/${filename}`, fetched.buffer);
+        bundledTemplates.push({ slotLabel: tpl.label, filename });
+      }
+    }
+
+    const brief = buildFlowAgentBrief({
+      productTitle: entry.title,
+      analysis: pack.analysis,
+      prompts: pack.prompts,
+      slotTemplates: bundledTemplates,
+    });
 
     const primaryRefId = resolvePrimaryRefId(
       pack,
@@ -1003,7 +1071,10 @@ export async function planScenePromptsViaCloudApi(
   }
 
   // Reserve the per-model ceiling before any paid work; released at 0 on failure.
-  const reservationId = await reserveCloudTextCallCredits(db, workspaceId);
+  const reservationId = await reserveCredits(db, workspaceId, {
+    credits: estimateCloudScenePromptCallCredits(),
+    actionType: "vision_copywriting",
+  });
 
   let planned: Awaited<ReturnType<typeof runCloudScenePlanning>>;
   try {
@@ -1139,7 +1210,7 @@ async function runCloudScenePlanning(
       thinkingTokens: 0,
     };
   } else if (geminiKey) {
-    const geminiModel = getGeminiCopyModel();
+    const geminiModel = getGeminiScenePromptModel();
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`,
       {

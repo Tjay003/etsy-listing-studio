@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useEffect } from "react";
+import { useState, useTransition, useEffect, useMemo } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -18,6 +18,8 @@ import {
   Sheet,
   Activity,
   Save,
+  ShieldCheck,
+  Loader2,
 } from "lucide-react";
 import type {
   CopywritingResultDraftV1,
@@ -25,7 +27,12 @@ import type {
   ListingValidationIssueV1,
 } from "@/lib/domain/contracts";
 import { validateCopywritingDraft } from "@/lib/domain/contracts";
-import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
+import { evaluateListingQuality } from "@/lib/copywriting/quality-eval";
+import type {
+  AuditPolishResult,
+  ListingDraftRecord,
+  JobRecord,
+} from "@/services/copywriting-service";
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import { buildRetryRequest } from "@/lib/job-retry";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
@@ -41,6 +48,8 @@ export interface CopywriterPaneProps {
   shopProfile?: {
     shop_name?: string;
     banned_language?: string;
+    policy_footer?: string;
+    require_policy_footer?: boolean;
   };
   product?: {
     quotation_price?: string | null;
@@ -93,6 +102,9 @@ export function CopywriterPane({
   const [trialExceededBanner, setTrialExceededBanner] = useState<string | null>(
     null
   );
+  const [scorecardOpen, setScorecardOpen] = useState(false);
+  const [isAuditing, setIsAuditing] = useState(false);
+  const [lastAudit, setLastAudit] = useState<AuditPolishResult["audit"] | null>(null);
 
   // Active draft selection
   const currentDraft = drafts[selectedVersionIndex] || null;
@@ -119,7 +131,67 @@ export function CopywriterPane({
       setCategory("");
       setTags([]);
     }
+    setLastAudit(null);
   }, [currentDraft]);
+
+  const qualityReport = useMemo(
+    () =>
+      evaluateListingQuality({
+        title,
+        description,
+        tags,
+        category,
+        evidenceCount: currentDraft?.evidence?.length ?? 0,
+        policyFooter: shopProfile?.policy_footer,
+        requirePolicyFooter: shopProfile?.require_policy_footer,
+      }),
+    [
+      title,
+      description,
+      tags,
+      category,
+      currentDraft?.evidence?.length,
+      shopProfile?.policy_footer,
+      shopProfile?.require_policy_footer,
+    ]
+  );
+
+  const handleAuditPolish = async () => {
+    if (!currentDraft || isAuditing) return;
+    setIsAuditing(true);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${productId}/drafts/${currentDraft.id}/audit-polish`,
+        { method: "POST" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast(`Error: ${data.error || "Audit & Polish failed"}`);
+        return;
+      }
+      if (data.audit) {
+        setLastAudit(data.audit as AuditPolishResult["audit"]);
+        setScorecardOpen(true);
+      }
+      if (data.draft) {
+        const polishedDraft = data.draft as ListingDraftRecord;
+        setDrafts((prev) => [polishedDraft, ...prev]);
+        setSelectedVersionIndex(0);
+        showToast(
+          `Polished to v${polishedDraft.version} (Judge ${data.audit?.score ?? "--"}/100)`
+        );
+      } else {
+        showToast(
+          `Judge score: ${data.audit?.score ?? "--"}/100 — already high-ticket ready`
+        );
+      }
+      startTransition(() => router.refresh());
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Audit & Polish failed");
+    } finally {
+      setIsAuditing(false);
+    }
+  };
 
   const isDirty = currentDraft
     ? title !== currentDraft.title ||
@@ -839,6 +911,134 @@ export function CopywriterPane({
             <Check size={14} className="stroke-[3]" />
             Category set
           </span>
+        </div>
+      )}
+
+      {/* Layer 1 Quality Scorecard + Layer 2 Audit & Polish */}
+      {currentDraft && (
+        <div className="border-b-2 border-line bg-bg px-4 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border border-line px-2.5 py-0.5 font-mono text-[11px] font-bold ${
+                  qualityReport.score >= 85
+                    ? "bg-ok-bg text-ok-fg"
+                    : qualityReport.score >= 65
+                      ? "bg-warn-bg text-warn-fg"
+                      : "bg-danger-bg text-danger-fg"
+                }`}
+              >
+                <ShieldCheck size={12} aria-hidden="true" />
+                <span>
+                  Score {qualityReport.score}/100 · {qualityReport.grade}
+                </span>
+              </span>
+
+              <button
+                type="button"
+                aria-expanded={scorecardOpen}
+                onClick={() => setScorecardOpen((prev) => !prev)}
+                className="inline-flex items-center gap-1 rounded-control px-2 py-1 font-mono text-[11px] font-bold text-muted hover:bg-bg-2 hover:text-ink cursor-pointer"
+              >
+                <span>{scorecardOpen ? "Hide checks" : "Details"}</span>
+                <ChevronDown
+                  size={12}
+                  aria-hidden="true"
+                  className={`transition-transform ${scorecardOpen ? "rotate-180" : ""}`}
+                />
+              </button>
+            </div>
+
+            {copywritingApiEnabled && (
+              <button
+                type="button"
+                disabled={isAuditing || isDirty}
+                onClick={() => void handleAuditPolish()}
+                title={
+                  isDirty
+                    ? "Save your manual edits first before running Audit & Polish"
+                    : "Run LLM-as-a-Judge faithfulness & high-ticket tone audit (~2-4 credits); polishes into a new version if < 85"
+                }
+                className="btn-secondary min-h-[32px] px-2.5 text-xs"
+              >
+                {isAuditing ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                    <span>Auditing...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={13} aria-hidden="true" />
+                    <span>Audit &amp; Polish (Cloud)</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+
+          {scorecardOpen && (
+            <div className="mt-2.5 space-y-2.5 border-t border-hair pt-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {qualityReport.checks.map((check) => (
+                  <div
+                    key={check.id}
+                    className="flex items-start gap-2 rounded-control border border-line bg-card p-2 text-xs"
+                  >
+                    {check.passed ? (
+                      <Check
+                        size={14}
+                        aria-hidden="true"
+                        className="mt-0.5 shrink-0 text-ok-fg stroke-[3]"
+                      />
+                    ) : (
+                      <AlertTriangle
+                        size={14}
+                        aria-hidden="true"
+                        className="mt-0.5 shrink-0 text-warn-fg"
+                      />
+                    )}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-display font-bold text-ink">
+                        <span>{check.label}</span>
+                        <span className="font-mono text-[10px] text-muted">
+                          {check.points}/{check.maxPoints}
+                        </span>
+                      </div>
+                      <p className="text-[11px] leading-snug text-muted">
+                        {check.detail}
+                      </p>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {lastAudit && (
+                <div className="rounded-control border-2 border-line bg-card p-2.5 text-xs space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] font-bold">
+                    <span className="text-ink">
+                      Cloud Judge: {lastAudit.score}/100
+                    </span>
+                    <span className="text-muted">
+                      Faithfulness {lastAudit.faithfulness} · Tone{" "}
+                      {lastAudit.highTicketTone} · SEO {lastAudit.seoAndClarity}
+                    </span>
+                    {lastAudit.polished && (
+                      <span className="rounded-full border border-line bg-ok-bg px-2 py-0.5 text-[10px] text-ok-fg">
+                        Polished new version
+                      </span>
+                    )}
+                  </div>
+                  {lastAudit.findings.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4 text-[11px] text-muted">
+                      {lastAudit.findings.map((f, idx) => (
+                        <li key={idx}>{f}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 

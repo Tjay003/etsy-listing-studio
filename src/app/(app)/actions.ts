@@ -2,7 +2,6 @@
 
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { ACTIVE_SHOP_COOKIE, requireAppSession } from "@/lib/app-session";
 import { isBillingEnabled } from "@/lib/feature-flags";
 import { TOPUP_PACKAGES, topUpCredits, type TopUpPackage } from "@/services/credit-wallet-service";
@@ -103,7 +102,7 @@ export async function createShopProfileAction(_prev: FormState, formData: FormDa
   }
   cookies().set(ACTIVE_SHOP_COOKIE, id, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 365 });
   revalidatePath("/", "layout");
-  redirect("/shop-profiles");
+  return { saved: true };
 }
 
 export async function setCopywritingModeAction(formData: FormData) {

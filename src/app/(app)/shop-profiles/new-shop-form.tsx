@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import { useFormState, useFormStatus } from "react-dom";
 import { Plus } from "lucide-react";
 import { createShopProfileAction, type FormState } from "../actions";
@@ -17,11 +18,19 @@ const initial: FormState = {};
 
 export default function NewShopForm() {
   const [state, action] = useFormState(createShopProfileAction, initial);
+  const formRef = useRef<HTMLFormElement>(null);
+
+  useEffect(() => {
+    if (state?.saved) {
+      formRef.current?.reset();
+    }
+  }, [state]);
+
   return (
-    <form action={action} className="space-y-2">
+    <form ref={formRef} action={action} className="space-y-2">
       <label htmlFor="new_shop_name" className="label">New shop name</label>
       <input id="new_shop_name" name="shop_name" required placeholder="e.g. MugMuse" className="input" />
-      {state.error && <p role="alert" className="text-sm font-semibold text-danger-fg">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm font-semibold text-danger-fg">{state.error}</p>}
       <Add />
     </form>
   );

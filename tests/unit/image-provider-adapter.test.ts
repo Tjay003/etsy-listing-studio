@@ -12,6 +12,7 @@ import {
   type GenerateSceneInput,
 } from "@/services/image-provider-adapter";
 import { ImageProviderError } from "@/services/errors";
+import { buildCloudScenePrompt } from "@/lib/scene-flow-agent";
 
 describe("ImageProviderAdapter (Seam 1)", () => {
   let sampleProductBuffer: Buffer;
@@ -363,6 +364,101 @@ describe("ImageProviderAdapter (Seam 1)", () => {
 
       const provider = getImageProvider("openai-gpt-image");
       expect(provider).toBe(mockAdapter);
+    });
+  });
+
+  describe("Flow-Agent multi-reference & identity lock", () => {
+    it("OpenAiImageProvider sends image[] when additionalReferenceImages are provided on gpt-image-*", async () => {
+      const dummyPng = await sharp({
+        create: { width: 16, height: 16, channels: 4, background: { r: 200, g: 100, b: 50, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+
+      const mockFetch = vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ data: [{ b64_json: dummyPng.toString("base64") }] }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        })
+      );
+
+      const provider = new OpenAiImageProvider({
+        apiKey: "sk-test-12345",
+        modelId: "gpt-image-2.5-sunburst",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+
+      await provider.generateSceneVariants({
+        provider: "openai-gpt-image",
+        prompt: "Editorial kitchen counter",
+        referenceImage: sampleProductBuffer,
+        additionalReferenceImages: [
+          { buffer: sampleProductBuffer, mimeType: "image/png" },
+          { buffer: sampleProductBuffer, mimeType: "image/png" },
+        ],
+        count: 1,
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const sentBody = mockFetch.mock.calls[0]?.[1]?.body as FormData;
+      expect(sentBody.getAll("image[]")).toHaveLength(3);
+      expect(sentBody.getAll("image")).toHaveLength(0);
+    });
+
+    it("GoogleNanoBananaProvider sends multiple inlineData parts when additionalReferenceImages are provided", async () => {
+      const dummyPng = await sharp({
+        create: { width: 16, height: 16, channels: 4, background: { r: 50, g: 150, b: 200, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+
+      const mockFetch = vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            candidates: [{ content: { parts: [{ inlineData: { data: dummyPng.toString("base64") } }] } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+      );
+
+      const provider = new GoogleNanoBananaProvider({
+        apiKey: "gemini-test-12345",
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
+
+      await provider.generateSceneVariants({
+        provider: "google-nanobanana",
+        prompt: "Editorial kitchen counter",
+        referenceImage: sampleProductBuffer,
+        additionalReferenceImages: [{ buffer: sampleProductBuffer, mimeType: "image/jpeg" }],
+        count: 1,
+      });
+
+      const payload = JSON.parse(String(mockFetch.mock.calls[0]?.[1]?.body));
+      const parts = payload.contents[0].parts;
+      expect(parts).toHaveLength(3);
+      expect(parts[0].inlineData).toBeDefined();
+      expect(parts[1].inlineData).toBeDefined();
+      expect(parts[2].text).toBe("Editorial kitchen counter");
+    });
+
+    it("buildCloudScenePrompt includes product identity, multi-angle inspection, and SCENE DIRECTION", () => {
+      const prompt = buildCloudScenePrompt({
+        shotPrompt: "Warm oak desk by morning window",
+        productTitle: "Bauhaus Brass Desk Lamp",
+        analysis: {
+          productType: "Brushed brass dome desk lamp",
+          scaleAndSetting: "Compact 32cm tabletop accent lamp",
+          rationale: "Grounded on solid oak.",
+        },
+        referenceCount: 3,
+      });
+
+      expect(prompt).toContain("PRODUCT IDENTITY LOCK");
+      expect(prompt).toContain("Brushed brass dome desk lamp");
+      expect(prompt).toContain("Compact 32cm tabletop accent lamp");
+      expect(prompt).toContain("Inspect all 3 attached reference photos");
+      expect(prompt).toContain("SCENE DIRECTION:\nWarm oak desk by morning window");
     });
   });
 });

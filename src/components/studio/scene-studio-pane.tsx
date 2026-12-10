@@ -172,6 +172,36 @@ export function SceneStudioPane({
   const [isAutoBuilding, setIsAutoBuilding] = useState<boolean>(false);
   const [autoBuildProgress, setAutoBuildProgress] =
     useState<CloudAutoBuildProgress | null>(null);
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const [cloudHeaderAction, setCloudHeaderAction] = useState<"auto-build" | "copy-i2i-only">(
+    "auto-build"
+  );
+  const [flowHeaderAction, setFlowHeaderAction] = useState<
+    "suggest-cloud" | "copy-i2i-cloud" | "suggest-cli"
+  >(() =>
+    cloudCopyEnabled && copywritingMode === "direct_api"
+      ? "suggest-cloud"
+      : "suggest-cli"
+  );
+  const actionMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!actionMenuOpen) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (actionMenuRef.current && !actionMenuRef.current.contains(e.target as Node)) {
+        setActionMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActionMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [actionMenuOpen]);
 
   // Scene Variants State
   const [variants, setVariants] = useState<SceneVariantRecord[]>(initialVariants);
@@ -742,7 +772,10 @@ export function SceneStudioPane({
                   type="button"
                   role="tab"
                   aria-selected={promptMode === "separate"}
-                  onClick={() => setPromptMode("separate")}
+                  onClick={() => {
+                    setActionMenuOpen(false);
+                    setPromptMode("separate");
+                  }}
                   className={`inline-flex items-center gap-1.5 h-8 px-2.5 font-display text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     promptMode === "separate"
                       ? "bg-ink text-bg"
@@ -756,7 +789,10 @@ export function SceneStudioPane({
                   type="button"
                   role="tab"
                   aria-selected={promptMode === "flow-agent"}
-                  onClick={() => setPromptMode("flow-agent")}
+                  onClick={() => {
+                    setActionMenuOpen(false);
+                    setPromptMode("flow-agent");
+                  }}
                   className={`inline-flex items-center gap-1.5 h-8 px-2.5 font-display text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     promptMode === "flow-agent"
                       ? "bg-ink text-bg"
@@ -770,162 +806,185 @@ export function SceneStudioPane({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {promptJob && (
-              <button
-                type="button"
-                onClick={() => setPromptFlowModalOpen(true)}
-                className="btn-secondary min-h-[38px] px-3 text-xs"
-                title="Inspect AI Flow & Live CLI activity for prompt suggestions"
-              >
-                <Terminal size={14} />
-                <span>AI Flow</span>
-              </button>
-            )}
-            {promptMode === "separate" && scenesEnabled ? (
-              <>
-                {cloudCopyEnabled && (
+          {(() => {
+            const isCloudTab = promptMode === "separate" && scenesEnabled;
+            const isHeaderBusy = isAutoBuilding || isSuggestingPrompts || isPromptJobActive;
+            const headerActions = isCloudTab
+              ? [
+                  {
+                    id: "auto-build",
+                    label: "Auto-Build",
+                    badge: "Full",
+                    title: "1-Click Cloud Auto-Build: Copy + Scene Prompts + Render & Auto-Clean Images",
+                    Icon: Zap,
+                    run: () => void handleCloudAutoBuild({ skipImages: false }),
+                  },
+                  ...(cloudCopyEnabled
+                    ? [
+                        {
+                          id: "copy-i2i-only",
+                          label: "Copy + I2I Only",
+                          badge: "No img",
+                          title: "Cloud Copy + I2I Scene Prompts only (~6 credits, skips AI image rendering)",
+                          Icon: Wand2,
+                          run: () => void handleCloudAutoBuild({ skipImages: true }),
+                        },
+                      ]
+                    : []),
+                ]
+              : cloudCopyEnabled
+                ? [
+                    {
+                      id: "suggest-cloud",
+                      label: "Suggest I2I (Cloud)",
+                      badge: "Cloud",
+                      title: "Plan 4 I2I Scene Prompts in Cloud (~2 cr, no local CLI worker needed)",
+                      Icon: Sparkles,
+                      run: () => void handleSuggestPrompts("cloud"),
+                    },
+                    {
+                      id: "copy-i2i-cloud",
+                      label: "Copy + I2I (Cloud)",
+                      badge: "Full text",
+                      title: "Run Cloud SEO Copy + 4 I2I Scene Prompts without AI image rendering (~6 cr)",
+                      Icon: Wand2,
+                      run: () => void handleCloudAutoBuild({ skipImages: true }),
+                    },
+                    {
+                      id: "suggest-cli",
+                      label: "Suggest I2I ($0 CLI)",
+                      badge: "$0",
+                      title: "Queue I2I prompts to your local CLI worker ($0)",
+                      Icon: Terminal,
+                      run: () => void handleSuggestPrompts("cli"),
+                    },
+                  ]
+                : [
+                    {
+                      id: "suggest-cli",
+                      label: "Suggest I2I ($0)",
+                      badge: "$0",
+                      title: "Queue I2I prompts to your local CLI worker ($0)",
+                      Icon: Sparkles,
+                      run: () => void handleSuggestPrompts("cli"),
+                    },
+                  ];
+
+            const selectedId = isCloudTab ? cloudHeaderAction : flowHeaderAction;
+            const activeAction =
+              headerActions.find((a) => a.id === selectedId) ?? headerActions[0];
+            const ActiveIcon = activeAction.Icon;
+            const busyText = isAutoBuilding
+              ? "Auto-Building..."
+              : isPromptJobActive && promptJob?.progress_percent
+                ? `Scanning ${promptJob.progress_percent}%`
+                : isCloudTab
+                  ? "Planning..."
+                  : "Scanning...";
+
+            return (
+              <div className="flex items-center gap-2">
+                {promptJob && (
                   <button
                     type="button"
-                    onClick={() => void handleCloudAutoBuild({ skipImages: true })}
-                    disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
-                    title="Cloud Copy + I2I Scene Prompts only (~6 credits, skips 164-cr AI image rendering)"
-                    className="btn-secondary min-h-[38px] px-3 text-xs"
+                    onClick={() => setPromptFlowModalOpen(true)}
+                    className="btn-secondary min-h-[38px] w-[38px] px-0 text-xs"
+                    title="AI Flow Logs"
+                    aria-label="Inspect AI Flow & Live CLI activity"
                   >
-                    <Wand2 size={14} aria-hidden="true" />
-                    <span>Copy + I2I Only</span>
+                    <Terminal size={15} aria-hidden="true" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => void handleCloudAutoBuild({ skipImages: false })}
-                  disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
-                  title="1-Click Cloud Auto-Build: Copy + Scene Prompts + Render & Auto-Clean Images"
-                  className="btn-primary min-h-[38px] px-3.5 text-xs"
-                >
-                  {isAutoBuilding ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      <span>Auto-Building...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Zap size={14} />
-                      <span>Auto-Build (Cloud)</span>
-                    </>
+
+                <div ref={actionMenuRef} className="relative">
+                  <div className="inline-flex items-stretch overflow-hidden rounded-control border-2 border-line bg-accent text-accent-on shadow-hard-sm">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActionMenuOpen(false);
+                        activeAction.run();
+                      }}
+                      disabled={isHeaderBusy || images.length === 0}
+                      title={activeAction.title}
+                      className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isHeaderBusy ? (
+                        <>
+                          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                          <span>{busyText}</span>
+                        </>
+                      ) : (
+                        <>
+                          <ActiveIcon size={14} aria-hidden="true" />
+                          <span>{activeAction.label}</span>
+                        </>
+                      )}
+                    </button>
+
+                    {headerActions.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setActionMenuOpen((prev) => !prev)}
+                        disabled={isHeaderBusy || images.length === 0}
+                        aria-label="Choose build action"
+                        aria-haspopup="menu"
+                        aria-expanded={actionMenuOpen}
+                        className="inline-flex min-h-[34px] cursor-pointer items-center justify-center border-l-2 border-line px-2 hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <ChevronDown size={14} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+
+                  {actionMenuOpen && headerActions.length > 1 && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-full z-30 mt-2 w-56 rounded-card border-2 border-line bg-card p-1.5 text-ink shadow-hard-md"
+                    >
+                      {headerActions.map((action) => {
+                        const ItemIcon = action.Icon;
+                        const isSelected = action.id === activeAction.id;
+                        return (
+                          <button
+                            key={action.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              if (isCloudTab) {
+                                setCloudHeaderAction(
+                                  action.id as "auto-build" | "copy-i2i-only"
+                                );
+                              } else {
+                                setFlowHeaderAction(
+                                  action.id as
+                                    | "suggest-cloud"
+                                    | "copy-i2i-cloud"
+                                    | "suggest-cli"
+                                );
+                              }
+                              setActionMenuOpen(false);
+                              action.run();
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-control px-2.5 py-2 text-left text-xs font-semibold hover:bg-bg-2 ${
+                              isSelected ? "bg-bg-2" : ""
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <ItemIcon size={13} aria-hidden="true" />
+                              <span>{action.label}</span>
+                            </span>
+                            <span className="font-mono text-[10px] text-muted">
+                              {action.badge}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                </button>
-              </>
-            ) : cloudCopyEnabled && copywritingMode === "direct_api" ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleCloudAutoBuild({ skipImages: true })}
-                  disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
-                  title="Run Cloud SEO Copy + 4 I2I Scene Prompts without AI image rendering (~6 cr)"
-                  className="btn-secondary min-h-[38px] px-3 text-xs"
-                >
-                  {isAutoBuilding ? (
-                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Wand2 size={14} aria-hidden="true" />
-                  )}
-                  <span>Copy + I2I (Cloud)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSuggestPrompts("cloud")}
-                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                  title="Plan 4 I2I Scene Prompts in Cloud (~2 cr, no local CLI worker needed)"
-                  className="btn-primary min-h-[38px] px-3.5 text-xs"
-                >
-                  {isSuggestingPrompts || isPromptJobActive ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      <span>
-                        {isPromptJobActive && promptJob?.progress_percent
-                          ? `Scanning ${promptJob.progress_percent}%`
-                          : "Planning..."}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={14} />
-                      <span>Suggest I2I (Cloud)</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSuggestPrompts("cli")}
-                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                  title="Queue I2I prompts to your local CLI worker ($0)"
-                  className="btn-secondary min-h-[38px] px-2.5 text-xs"
-                >
-                  <Terminal size={14} aria-hidden="true" />
-                  <span>$0 CLI</span>
-                </button>
-              </>
-            ) : cloudCopyEnabled ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleSuggestPrompts("cloud")}
-                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                  title="Plan 4 I2I Scene Prompts in Cloud (~2 cr, no local CLI worker needed)"
-                  className="btn-secondary min-h-[38px] px-3 text-xs"
-                >
-                  <Wand2 size={14} aria-hidden="true" />
-                  <span>Suggest I2I (Cloud)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSuggestPrompts("cli")}
-                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                  className="btn-primary min-h-[38px] px-3.5 text-xs"
-                >
-                  {isSuggestingPrompts || isPromptJobActive ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      <span>
-                        {isPromptJobActive && promptJob?.progress_percent
-                          ? `Scanning ${promptJob.progress_percent}%`
-                          : "Scanning..."}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={14} />
-                      <span>Suggest I2I ($0)</span>
-                    </>
-                  )}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleSuggestPrompts("cli")}
-                disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                className="btn-primary min-h-[38px] px-3.5 text-xs"
-              >
-                {isSuggestingPrompts || isPromptJobActive ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" />
-                    <span>
-                      {isPromptJobActive && promptJob?.progress_percent
-                        ? `Scanning ${promptJob.progress_percent}%`
-                        : "Scanning..."}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={14} />
-                    <span>Suggest I2I ($0)</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {autoBuildProgress && (

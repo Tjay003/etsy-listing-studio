@@ -438,6 +438,31 @@ describe("usage-based cloud metering", () => {
     expect(wallet.topup_credits_balance).toBe(100);
   });
 
+  it("retries once with a repair hint when the first draft is missing category or tags", async () => {
+    const { db, jobs, ledger } = createMockMeteringDb({
+      copywritingMode: "direct_api",
+      initialCredits: 100,
+    });
+
+    process.env.GEMINI_API_KEY = "test-key";
+    process.env.VITEST_MOCK_FETCH = "true";
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        geminiResponse({ ...validListing(), category: "", tags: [] })
+      )
+      .mockResolvedValueOnce(geminiResponse(validListing()));
+
+    const job = await enqueueCopywritingJob(db, "ws-1", { productId: "prod-1" });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const secondBody = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body));
+    expect(secondBody.contents[0].parts[0].text).toContain("VALIDATION REPAIR REQUIRED");
+    expect(job.status).toBe("completed");
+    expect(jobs[0].status).toBe("completed");
+    expect(ledger).toHaveLength(1);
+  });
+
   it("releases the reservation and charges nothing when saving the draft fails", async () => {
     const { db, jobs, ledger, wallet, failDraftInsert, reservations } = createMockMeteringDb({
       copywritingMode: "direct_api",

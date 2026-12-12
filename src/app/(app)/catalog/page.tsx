@@ -113,17 +113,17 @@ export default async function CatalogPage({
     const latestCopyJobByProduct = new Map<string, JobRecord>();
     const latestI2IJobByProduct = new Map<string, JobRecord>();
     for (const job of jobs || []) {
-      if (!productIdSet.has(job.product_id)) continue;
+      if (!job.product_id || !productIdSet.has(job.product_id)) continue;
       if (job.kind === "scene.prompts") {
         if (!latestI2IJobByProduct.has(job.product_id)) {
-          latestI2IJobByProduct.set(job.product_id, job as JobRecord);
+          latestI2IJobByProduct.set(job.product_id, job as unknown as JobRecord);
         }
       } else if (
         job.kind === "copywriting.create" ||
         job.kind === "copywriting.tweak"
       ) {
         if (!latestCopyJobByProduct.has(job.product_id)) {
-          latestCopyJobByProduct.set(job.product_id, job as JobRecord);
+          latestCopyJobByProduct.set(job.product_id, job as unknown as JobRecord);
         }
       }
     }

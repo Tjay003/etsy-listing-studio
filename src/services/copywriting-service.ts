@@ -1,4 +1,5 @@
 import type { Db } from "./errors";
+import type { Json } from "@/lib/database.types";
 import {
   ConflictError,
   DraftValidationError,
@@ -117,7 +118,7 @@ export async function consumeWorkspaceTrialQuota(
     }
 
     const used = Number(row.used ?? 0);
-    const limit = Number(row.trial_limit ?? row.limit ?? 10);
+    const limit = Number(row.trial_limit ?? 10);
     if (!row.allowed) {
       throw new TrialQuotaExceededError(used, limit);
     }
@@ -285,7 +286,7 @@ export async function getJobById(db: Db, jobId: string): Promise<JobRecord> {
 export async function reclaimStaleJobs(db: Db, workspaceId?: string): Promise<number> {
   if (typeof (db as { rpc?: unknown }).rpc !== "function") return 0;
   const { data, error } = await db.rpc("reclaim_stale_jobs", {
-    p_workspace_id: workspaceId ?? null,
+    p_workspace_id: (workspaceId ?? null) as unknown as string,
   });
   if (error) throw new Error(`Failed to reclaim stale jobs: ${error.message}`);
   return Number(data ?? 0);
@@ -542,11 +543,11 @@ async function validateJobCompletion(
           : parent.category,
         price: null,
       },
-      evidence: parent.evidence || [],
-      inspected_images: parent.inspected_images || [],
+      evidence: (parent.evidence || []) as unknown as CopywritingResultDraftV1["evidence"],
+      inspected_images: (parent.inspected_images || []) as unknown as CopywritingResultDraftV1["inspected_images"],
       conflicts: parent.conflicts || [],
       omitted_fields: parent.omitted_fields || [],
-      warnings: parent.warnings || [],
+      warnings: (parent.warnings || []) as unknown as CopywritingResultDraftV1["warnings"],
       notes: draft?.notes ?? parent.review_note,
     };
   }
@@ -619,7 +620,7 @@ async function saveJobCompletion(
       warnings: effectiveDraft.warnings || [],
       validation_issues: validationIssues,
       review_note: effectiveDraft.notes || "",
-    },
+    } as unknown as Json,
   });
 
   if (error) {
@@ -1953,7 +1954,7 @@ export async function auditAndPolishListingDraft(
           conflicts: sourceDraft.conflicts || [],
           omitted_fields: sourceDraft.omitted_fields || [],
           warnings: sourceDraft.warnings || [],
-          validation_issues: validationIssues,
+          validation_issues: validationIssues as unknown as NonNullable<Json>,
           review_status: "needs_review",
           review_note: `AI Judge ${score}/100${noteSummary}`.slice(0, 300),
         })

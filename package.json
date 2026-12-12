@@ -16,7 +16,8 @@
     "db:start": "supabase start",
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
-    "db:migrate:local": "supabase migration up --local"
+    "db:migrate:local": "supabase migration up --local",
+    "db:types": "supabase gen types typescript --local > src/lib/database.types.ts"
   },
   "engines": {
     "node": ">=22"

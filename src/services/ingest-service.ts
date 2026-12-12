@@ -1,4 +1,5 @@
 import type { Db } from "./errors";
+import type { Database, Json } from "@/lib/database.types";
 import { NotFoundError, UnsupportedImageSourceError, ValidationError } from "./errors";
 import { getStorageService } from "./storage-service";
 import { normalizeSupplierImageUrl } from "@/lib/image-fetch";
@@ -284,7 +285,7 @@ export async function ingestAliExpressProduct(
 
     const restoredUpdate = await db
       .from("source_products")
-      .update(updateFields)
+      .update(updateFields as Database["public"]["Tables"]["source_products"]["Update"])
       .eq("id", existing.id)
       .select()
       .single();
@@ -358,7 +359,7 @@ export async function ingestAliExpressProduct(
       title,
       supplier_price: supplierPrice || null,
       quotation_price: quotationPrice || null,
-      specs,
+      specs: specs as NonNullable<Json>,
       description_text: descriptionText,
       notes,
       status: "draft",
@@ -523,7 +524,7 @@ export async function ingestManualProduct(
       source_domain: sourceDomain,
       title,
       supplier_price: supplierPrice?.trim() || null,
-      specs,
+      specs: specs as NonNullable<Json>,
       description_text: descriptionText,
       notes,
       status: "draft",
@@ -577,7 +578,7 @@ export async function ingestManualProduct(
     throw new Error(`Failed to insert product images: ${imagesInsert.error.message}`);
   }
 
-  const insertedImages = imagesInsert.data as ProductImageRecord[];
+  const insertedImages = imagesInsert.data as unknown as ProductImageRecord[];
   const chosenRef =
     insertedImages[referenceIndex] || insertedImages[0];
   const referenceImageId = chosenRef?.id || null;
@@ -590,7 +591,7 @@ export async function ingestManualProduct(
   ).slice(0, 5);
 
   if (referenceImageId || sizingImageIds.length > 0) {
-    const productPatch: Record<string, unknown> = {};
+    const productPatch: Database["public"]["Tables"]["source_products"]["Update"] = {};
     if (referenceImageId) {
       productPatch.reference_image_id = referenceImageId;
       product.reference_image_id = referenceImageId;
@@ -883,7 +884,7 @@ export async function updateProduct(
 
   const { error, data } = await db
     .from("source_products")
-    .update(allowedUpdates)
+    .update(allowedUpdates as Database["public"]["Tables"]["source_products"]["Update"])
     .eq("workspace_id", workspaceId)
     .eq("id", productId)
     .select()
@@ -913,8 +914,8 @@ export async function getSourceProduct(
   }
 
   const storage = getStorageService();
-  const images: ProductImageRecord[] = (data.product_images || []).sort(
-    (a: ProductImageRecord, b: ProductImageRecord) => a.sort_index - b.sort_index
+  const images = ((data.product_images || []) as unknown as ProductImageRecord[]).sort(
+    (a, b) => a.sort_index - b.sort_index
   );
 
   let mainCount = 0;
@@ -951,7 +952,7 @@ export async function getSourceProduct(
   }));
 
   return {
-    ...data,
+    ...(data as unknown as SourceProductRecord),
     itemNumberFormatted: formatItemNumber(data.item_number),
     imageCounts: {
       main: mainCount,

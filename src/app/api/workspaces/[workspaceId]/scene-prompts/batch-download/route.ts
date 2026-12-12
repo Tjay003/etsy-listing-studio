@@ -89,7 +89,7 @@ export async function POST(
     for (const row of packRes.data || []) {
       const pid = row.product_id as string;
       if (!latestPackByProduct.has(pid)) {
-        latestPackByProduct.set(pid, row as ScenePromptPackPayload);
+        latestPackByProduct.set(pid, row as unknown as ScenePromptPackPayload);
       }
     }
 

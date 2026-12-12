@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { Db } from "./errors";
+import type { Json } from "@/lib/database.types";
 import { NotFoundError, ValidationError } from "./errors";
 import {
   getCreditSettlementDb,
@@ -365,7 +366,7 @@ async function saveGeneratedVariant(
     width: sanitized.audit.width || 1024,
     height: sanitized.audit.height || 1024,
     format: "jpeg" as const,
-    scrub_audit: sanitized.audit,
+    scrub_audit: sanitized.audit as unknown as NonNullable<Json>,
     approved: false,
   };
 
@@ -380,7 +381,7 @@ async function saveGeneratedVariant(
     throw new Error(`Failed to persist scene variant: ${insertErr?.message}`);
   }
 
-  return inserted as SceneVariantRecord;
+  return inserted as unknown as SceneVariantRecord;
 }
 
 /**
@@ -402,7 +403,7 @@ export async function listSceneVariants(
     throw new Error(`Failed to list scene variants: ${error.message}`);
   }
 
-  return (data || []) as SceneVariantRecord[];
+  return (data || []) as unknown as SceneVariantRecord[];
 }
 
 /**
@@ -442,7 +443,7 @@ export async function setVariantApproval(
     .eq("id", productId)
     .eq("workspace_id", workspaceId);
 
-  return updated as SceneVariantRecord;
+  return updated as unknown as SceneVariantRecord;
 }
 
 /**

@@ -57,7 +57,7 @@ export async function listShopProfiles(db: Db, workspaceId: string): Promise<Sho
     .eq("workspace_id", workspaceId)
     .order("created_at", { ascending: true });
   if (error) throw new Error(error.message);
-  return data as ShopProfile[];
+  return data as unknown as ShopProfile[];
 }
 
 export async function getShopProfile(db: Db, workspaceId: string, id: string): Promise<ShopProfile> {
@@ -69,7 +69,7 @@ export async function getShopProfile(db: Db, workspaceId: string, id: string): P
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new NotFoundError("Shop profile");
-  return data as ShopProfile;
+  return data as unknown as ShopProfile;
 }
 
 export async function createShopProfile(
@@ -84,7 +84,7 @@ export async function createShopProfile(
     .select("*")
     .single();
   if (error) throw new Error(error.message);
-  return data as ShopProfile;
+  return data as unknown as ShopProfile;
 }
 
 export async function updateShopProfile(
@@ -103,5 +103,5 @@ export async function updateShopProfile(
     .maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new NotFoundError("Shop profile");
-  return data as ShopProfile;
+  return data as unknown as ShopProfile;
 }

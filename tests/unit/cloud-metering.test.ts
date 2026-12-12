@@ -252,7 +252,7 @@ async function seedQueuedJob(db: Db): Promise<string> {
     .insert({ workspace_id: "ws-1", product_id: "prod-1", kind: "copywriting.create", status: "queued", target_fields: [] })
     .select()
     .single();
-  return data.id;
+  return data!.id;
 }
 
 describe("usage-based cloud metering", () => {

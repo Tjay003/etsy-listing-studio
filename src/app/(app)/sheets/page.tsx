@@ -52,7 +52,7 @@ export default async function SheetsPage() {
       workspaceId={workspace.id}
       shopProfiles={shopProfiles}
       initialActiveShopId={activeShop.id}
-      products={enrichedProducts}
+      products={enrichedProducts as unknown as Parameters<typeof SheetsClientView>[0]["products"]}
       scriptTemplate={GOOGLE_APPS_SCRIPT_TEMPLATE}
     />
   );

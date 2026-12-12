@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import JSZip from "jszip";
 import type { Db } from "./errors";
+import type { Json } from "@/lib/database.types";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
 import type { JobRecord } from "./copywriting-service";
 import {
@@ -135,7 +136,7 @@ export async function saveScenePromptPack(
       analysis: params.analysis ?? null,
       flow_prompt: params.flowPrompt,
       flow_reference_image_id: params.flowReferenceImageId,
-      prompts: params.prompts,
+      prompts: params.prompts as unknown as NonNullable<Json>,
       created_at: now,
       updated_at: now,
     })
@@ -146,7 +147,7 @@ export async function saveScenePromptPack(
     throw new Error(`Failed to save scene prompt pack: ${error?.message}`);
   }
 
-  return data as ScenePromptPackPayload;
+  return data as unknown as ScenePromptPackPayload;
 }
 
 export interface ScenePromptJobResult {
@@ -175,7 +176,7 @@ export async function completeScenePromptJob(
       flow_prompt: result.flowPrompt,
       flow_reference_image_id: result.flowReferenceImageId,
       prompts: result.prompts,
-    },
+    } as unknown as Json,
     p_progress_message: progressMessage,
   });
 
@@ -226,7 +227,7 @@ export async function updateScenePromptPackSelections(
     throw new NotFoundError("Scene prompt pack");
   }
 
-  const currentPack = existing as ScenePromptPackPayload;
+  const currentPack = existing as unknown as ScenePromptPackPayload;
   const nextFlowRefId =
     updates.flowReferenceImageId !== undefined
       ? updates.flowReferenceImageId
@@ -258,7 +259,7 @@ export async function updateScenePromptPackSelections(
     .from("scene_prompt_packs")
     .update({
       flow_reference_image_id: nextFlowRefId,
-      prompts: nextPrompts,
+      prompts: nextPrompts as unknown as NonNullable<Json>,
       updated_at: new Date().toISOString(),
     })
     .eq("id", packId)
@@ -271,7 +272,7 @@ export async function updateScenePromptPackSelections(
     throw new Error(`Failed to update scene prompt pack: ${updateErr?.message}`);
   }
 
-  return updated as ScenePromptPackPayload;
+  return updated as unknown as ScenePromptPackPayload;
 }
 
 export function resolveTileToImageId(
@@ -475,7 +476,7 @@ export async function uploadScrubbedScenesBatch(
       width: sanitized.audit.width || 1024,
       height: sanitized.audit.height || 1024,
       format: "jpeg" as const,
-      scrub_audit: sanitized.audit,
+      scrub_audit: sanitized.audit as unknown as NonNullable<Json>,
       approved: true,
     };
 
@@ -489,7 +490,7 @@ export async function uploadScrubbedScenesBatch(
       throw new Error(`Failed to persist uploaded scene variant: ${insertErr?.message}`);
     }
 
-    savedVariants.push(inserted as SceneVariantRecord);
+    savedVariants.push(inserted as unknown as SceneVariantRecord);
   }
 
   const { error: prodUpdateErr } = await db
@@ -869,7 +870,7 @@ export async function buildCleanScenesZip(
 
   const zip = new JSZip();
   for (let i = 0; i < variants.length; i += 1) {
-    const variant = variants[i] as SceneVariantRecord;
+    const variant = variants[i] as unknown as SceneVariantRecord;
     const fetched = await fetchImage({
       storageKind: variant.r2_key ? "r2" : "remote_cdn",
       r2Key: variant.r2_key,
@@ -1134,10 +1135,10 @@ async function runCloudScenePlanning(
     const { data: shop } = await db
       .from("shop_profiles")
       .select("scene_design_theme, scene_slots")
-      .eq("id", product.shop_profile_id)
+      .eq("id", String(product.shop_profile_id))
       .maybeSingle();
     sceneDesignTheme = (shop?.scene_design_theme as string | null) ?? null;
-    sceneSlots = (shop?.scene_slots as SceneSlotConfig[] | null) ?? null;
+    sceneSlots = (shop?.scene_slots as unknown as SceneSlotConfig[] | null) ?? null;
   }
 
   const evidenceSheet = await prepareEvidenceSheet({

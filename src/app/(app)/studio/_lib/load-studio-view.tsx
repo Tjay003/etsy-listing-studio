@@ -6,6 +6,7 @@ import { pickStudioInitialJob } from "@/lib/job-retry";
 import { getListingDrafts } from "@/services/copywriting-service";
 import { listSceneVariants } from "@/services/scene-generation-service";
 import { StudioView, type StudioRailProduct } from "../[productId]/studio-view";
+import type { JobRecord } from "@/services/copywriting-service";
 
 function resolveRailThumbnailUrl(img?: {
   storage_kind?: string;
@@ -104,7 +105,11 @@ export async function loadStudioProductView({
     notFound();
   }
 
-  const activeJob = pickStudioInitialJob(runningJob, latestCopyJob, drafts);
+  const activeJob = pickStudioInitialJob(
+    runningJob as unknown as Parameters<typeof pickStudioInitialJob>[0],
+    latestCopyJob as unknown as Parameters<typeof pickStudioInitialJob>[1],
+    drafts
+  );
 
   const railSourceProducts = shopProducts || [];
   const railProductIdSet = new Set(railSourceProducts.map((p) => p.id));
@@ -140,7 +145,7 @@ export async function loadStudioProductView({
       { status: string; progress_percent: number | null }
     >();
     for (const job of railJobs || []) {
-      if (!railProductIdSet.has(job.product_id)) continue;
+      if (!job.product_id || !railProductIdSet.has(job.product_id)) continue;
       if (!activeJobByProduct.has(job.product_id)) {
         activeJobByProduct.set(job.product_id, {
           status: job.status,
@@ -189,7 +194,7 @@ export async function loadStudioProductView({
       images={images || []}
       drafts={drafts}
       variants={variants}
-      activeJob={activeJob}
+      activeJob={activeJob as unknown as JobRecord | null}
       shopProfile={activeShop}
       prevProductId={prevProductId}
       nextProductId={nextProductId}

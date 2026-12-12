@@ -1,5 +1,6 @@
 import { type Db, InsufficientCreditsError, NotFoundError } from "./errors";
 import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import type { Json } from "@/lib/database.types";
 
 export { InsufficientCreditsError };
 
@@ -111,10 +112,10 @@ export async function deductCredits(db: Db, workspaceId: string, input: DeductIn
     p_workspace_id: workspaceId,
     p_amount: input.amount,
     p_action_type: input.actionType,
-    p_provider: input.provider ?? null,
-    p_product_id: input.productId ?? null,
+    p_provider: input.provider ?? undefined,
+    p_product_id: input.productId ?? undefined,
     p_estimated_usd_cost: input.estimatedUsdCost ?? 0,
-    p_metadata: input.metadata ?? {},
+    p_metadata: (input.metadata ?? {}) as Json,
   });
   if (error) throw mapRpcError(error);
   return toBalances(data);
@@ -133,10 +134,10 @@ export async function settleUsageCredits(db: Db, workspaceId: string, input: Ded
     p_workspace_id: workspaceId,
     p_credits: input.amount,
     p_action_type: input.actionType,
-    p_provider: input.provider ?? null,
-    p_product_id: input.productId ?? null,
+    p_provider: input.provider ?? undefined,
+    p_product_id: input.productId ?? undefined,
     p_estimated_usd_cost: input.estimatedUsdCost ?? 0,
-    p_metadata: input.metadata ?? {},
+    p_metadata: (input.metadata ?? {}) as Json,
   });
   if (error) throw mapRpcError(error);
   const row = (Array.isArray(data) ? data[0] : data) as SettleResult;
@@ -209,10 +210,10 @@ export async function settleReservation(
   const { data, error } = await db.rpc("settle_reservation", {
     p_reservation_id: reservationId,
     p_actual_credits: Math.max(0, Math.ceil(input.actualCredits)),
-    p_provider: input.provider ?? null,
-    p_product_id: input.productId ?? null,
+    p_provider: input.provider ?? undefined,
+    p_product_id: input.productId ?? undefined,
     p_estimated_usd_cost: input.estimatedUsdCost ?? 0,
-    p_metadata: input.metadata ?? {},
+    p_metadata: (input.metadata ?? {}) as Json,
   });
   if (error) throw mapRpcError(error);
   const row = (Array.isArray(data) ? data[0] : data) as SettleResult;
@@ -244,7 +245,7 @@ export async function adminAdjustCredits(
     p_credits_delta: input.creditsDelta,
     p_reason: input.reason,
     p_admin_email: input.adminEmail,
-    p_metadata: input.metadata ?? {},
+    p_metadata: (input.metadata ?? {}) as Json,
   });
   if (error) throw mapRpcError(error);
   const row = (Array.isArray(data) ? data[0] : data) as AdminAdjustResult;

@@ -1,3 +1,4 @@
+import type { Json } from "@/lib/database.types";
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { getListingDrafts } from "@/services/copywriting-service";
@@ -67,7 +68,7 @@ export async function POST(
         conflicts: [],
         omitted_fields: [],
         warnings: [],
-        validation_issues: validation.issues,
+        validation_issues: validation.issues as unknown as NonNullable<Json>,
       })
       .select("*")
       .single();

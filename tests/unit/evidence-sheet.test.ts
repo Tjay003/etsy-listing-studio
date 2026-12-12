@@ -86,4 +86,36 @@ describe("evidence-sheet service (Seam 1)", () => {
     // 48 images with 6 columns = 8 rows
     expect(result.height).toBe(8 * 220);
   });
+
+  it("prioritizes sizingImageIds right after referenceImageId and emits tileBuffers when requested", async () => {
+    const buf = await sharp({
+      create: { width: 100, height: 100, channels: 3, background: { r: 200, g: 200, b: 200 } },
+    })
+      .png()
+      .toBuffer();
+
+    const images: EvidenceImageInput[] = [
+      { id: "img-main", role: "main", sort_index: 0, buffer: buf },
+      { id: "img-var-size", role: "variation", sort_index: 5, buffer: buf },
+      { id: "img-ref", role: "main", sort_index: 2, buffer: buf },
+    ];
+
+    const result = await prepareEvidenceSheet({
+      images,
+      referenceImageId: "img-ref",
+      sizingImageIds: ["img-var-size"],
+      includeTileBuffers: true,
+    });
+
+    expect(result.manifest.images.map((i) => i.id)).toEqual([
+      "img-ref",
+      "img-var-size",
+      "img-main",
+    ]);
+    expect(result.manifest.images[1].sizing).toBe(true);
+    expect(result.manifest.images[0].sizing).toBe(false);
+    expect(result.tileBuffers).toHaveLength(3);
+    expect(result.tileBuffers?.[1].position).toBe(2);
+    expect(result.tileBuffers?.[1].buffer.length).toBeGreaterThan(0);
+  });
 });

@@ -20,6 +20,7 @@ import {
   Save,
   ShieldCheck,
   Loader2,
+  Copy,
 } from "lucide-react";
 import type {
   CopywritingResultDraftV1,
@@ -84,6 +85,25 @@ export function CopywriterPane({
     "title" | "description" | "tags" | "category" | null
   >(null);
   const [tweakInstruction, setTweakInstruction] = useState("");
+  const [copiedField, setCopiedField] = useState<
+    "title" | "category" | "description" | "tags" | null
+  >(null);
+
+  async function handleCopyField(
+    field: "title" | "category" | "description" | "tags",
+    text: string
+  ) {
+    if (!text.trim()) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedField(field);
+      window.setTimeout(() => {
+        setCopiedField((prev) => (prev === field ? null : prev));
+      }, 1800);
+    } catch {
+      // ignore clipboard permission errors
+    }
+  }
 
   // Filter for Evidence Ledger
   const [ledgerFilter, setLedgerFilter] = useState<string>("all");
@@ -1086,6 +1106,19 @@ export function CopywriterPane({
               </span>
               <button
                 type="button"
+                onClick={() => void handleCopyField("title", title)}
+                disabled={!title.trim()}
+                className={`inline-flex items-center gap-1 h-6 px-2 rounded border border-line font-display text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-40 ${
+                  copiedField === "title"
+                    ? "bg-ok-bg text-ok-fg"
+                    : "bg-bg-2 text-ink hover:bg-accent-soft"
+                }`}
+              >
+                {copiedField === "title" ? <Check size={11} /> : <Copy size={11} />}
+                {copiedField === "title" ? "Copied" : "Copy"}
+              </button>
+              <button
+                type="button"
                 onClick={() =>
                   setActiveTweakField((prev) => (prev === "title" ? null : "title"))
                 }
@@ -1133,17 +1166,32 @@ export function CopywriterPane({
             <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
               Category
             </label>
-            <button
-              type="button"
-              onClick={() =>
-                setActiveTweakField((prev) =>
-                  prev === "category" ? null : "category"
-                )
-              }
-              className="inline-flex items-center gap-1 h-6 px-2 bg-transparent text-muted font-display text-[11px] font-bold rounded border border-transparent opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-bg-2 hover:text-ink hover:border-line transition-all cursor-pointer"
-            >
-              Tweak
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleCopyField("category", category)}
+                disabled={!category.trim()}
+                className={`inline-flex items-center gap-1 h-6 px-2 rounded border border-line font-display text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-40 ${
+                  copiedField === "category"
+                    ? "bg-ok-bg text-ok-fg"
+                    : "bg-bg-2 text-ink hover:bg-accent-soft"
+                }`}
+              >
+                {copiedField === "category" ? <Check size={11} /> : <Copy size={11} />}
+                {copiedField === "category" ? "Copied" : "Copy"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveTweakField((prev) =>
+                    prev === "category" ? null : "category"
+                  )
+                }
+                className="inline-flex items-center gap-1 h-6 px-2 bg-transparent text-muted font-display text-[11px] font-bold rounded border border-transparent opacity-40 group-hover:opacity-100 group-focus-within:opacity-100 focus:opacity-100 hover:bg-bg-2 hover:text-ink hover:border-line transition-all cursor-pointer"
+              >
+                Tweak
+              </button>
+            </div>
           </div>
           <input
             type="text"
@@ -1184,6 +1232,23 @@ export function CopywriterPane({
               <span className="font-mono text-xs font-semibold text-muted">
                 {description.length} chars
               </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyField("description", description)}
+                disabled={!description.trim()}
+                className={`inline-flex items-center gap-1 h-6 px-2 rounded border border-line font-display text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-40 ${
+                  copiedField === "description"
+                    ? "bg-ok-bg text-ok-fg"
+                    : "bg-bg-2 text-ink hover:bg-accent-soft"
+                }`}
+              >
+                {copiedField === "description" ? (
+                  <Check size={11} />
+                ) : (
+                  <Copy size={11} />
+                )}
+                {copiedField === "description" ? "Copied" : "Copy"}
+              </button>
               <button
                 type="button"
                 onClick={() =>
@@ -1237,6 +1302,20 @@ export function CopywriterPane({
               <span className="font-mono text-xs font-semibold text-muted">
                 {tags.length}/13
               </span>
+              <button
+                type="button"
+                onClick={() => void handleCopyField("tags", tags.join(", "))}
+                disabled={tags.length === 0}
+                title="Copy all tags comma-separated (ready for Etsy tag box)"
+                className={`inline-flex items-center gap-1 h-6 px-2 rounded border border-line font-display text-[11px] font-bold transition-colors cursor-pointer disabled:opacity-40 ${
+                  copiedField === "tags"
+                    ? "bg-ok-bg text-ok-fg"
+                    : "bg-bg-2 text-ink hover:bg-accent-soft"
+                }`}
+              >
+                {copiedField === "tags" ? <Check size={11} /> : <Copy size={11} />}
+                {copiedField === "tags" ? "Copied" : "Copy"}
+              </button>
               <button
                 type="button"
                 onClick={() =>

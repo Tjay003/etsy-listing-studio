@@ -24,6 +24,7 @@ import {
   BookOpen,
   Check,
   Wand2,
+  Upload,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
 import type { JobRecord } from "@/services/copywriting-service";
@@ -33,6 +34,7 @@ import {
   BatchQueueModal,
   type CloudAutoBuildItemState,
 } from "@/components/studio/batch-queue-modal";
+import { BatchSceneUploadModal } from "@/components/studio/batch-scene-upload-modal";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { OneShotGuide, type OneShotMode } from "@/components/one-shot-guide";
 import { parseQueueStateMessage } from "@/lib/harvest-queue-bridge";
@@ -47,6 +49,11 @@ import { buildRetryRequest } from "@/lib/job-retry";
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
   latestJob: JobRecord | null;
+}
+
+export interface ProductSceneStatus {
+  hasPromptPack: boolean;
+  sceneCount: number;
 }
 
 export interface CatalogToastState {
@@ -199,6 +206,7 @@ export function CatalogClientView({
   copywritingMode = "cli_queue",
   initialJobs: propInitialJobs,
   copyStatusMap: initialCopyStatusMap = {},
+  sceneStatusMap: initialSceneStatusMap = {},
 }: {
   workspaceId: string;
   shopProfileId: string;
@@ -217,6 +225,7 @@ export function CatalogClientView({
   copywritingMode?: "cli_queue" | "direct_api";
   initialJobs?: JobRecord[];
   copyStatusMap?: Record<string, ProductCopyStatus>;
+  sceneStatusMap?: Record<string, ProductSceneStatus>;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -247,6 +256,10 @@ export function CatalogClientView({
   const [copyStatusMap, setCopyStatusMap] = useState<
     Record<string, ProductCopyStatus>
   >(initialCopyStatusMap);
+  const [sceneStatusMap, setSceneStatusMap] = useState<
+    Record<string, ProductSceneStatus>
+  >(initialSceneStatusMap);
+  const [batchUploadModalOpen, setBatchUploadModalOpen] = useState(false);
   const [jobs, setJobs] = useState<JobRecord[]>(() => {
     if (propInitialJobs && propInitialJobs.length > 0) {
       return propInitialJobs;
@@ -396,6 +409,7 @@ export function CatalogClientView({
 
   useEffect(() => {
     setCopyStatusMap(initialCopyStatusMap);
+    setSceneStatusMap(initialSceneStatusMap);
     const serverJobs =
       propInitialJobs && propInitialJobs.length > 0
         ? propInitialJobs
@@ -421,7 +435,7 @@ export function CatalogClientView({
         return Array.from(merged.values());
       });
     }
-  }, [propInitialJobs, initialCopyStatusMap]);
+  }, [propInitialJobs, initialCopyStatusMap, initialSceneStatusMap]);
 
   const livePipelineCounts = useMemo(() => {
     const counts: Record<string, number> = {
@@ -442,11 +456,28 @@ export function CatalogClientView({
     return counts;
   }, [products]);
 
+  const isNeedsFlowImages = useCallback(
+    (p: ProductWithDetails) => {
+      if (p.trashed_at) return false;
+      const status = sceneStatusMap[p.id];
+      return Boolean(status?.hasPromptPack) && (status?.sceneCount ?? 0) === 0;
+    },
+    [sceneStatusMap]
+  );
+
+  const needsImagesProducts = useMemo(() => {
+    return products
+      .filter((p) => isNeedsFlowImages(p))
+      .sort((a, b) => a.item_number - b.item_number);
+  }, [products, isNeedsFlowImages]);
+
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
       if (activeStatus === "trashed") {
         if (!p.trashed_at) return false;
+      } else if (activeStatus === "needs_images") {
+        if (!isNeedsFlowImages(p)) return false;
       } else {
         if (p.trashed_at) return false;
         if (activeStatus && activeStatus !== "all" && activeStatus !== "active") {
@@ -461,7 +492,7 @@ export function CatalogClientView({
         (p.itemNumberFormatted || "").toLowerCase().includes(q)
       );
     });
-  }, [products, activeStatus, search]);
+  }, [products, activeStatus, search, isNeedsFlowImages]);
 
   const hasActiveJobs = jobs.some(
     (j) => j.status === "queued" || j.status === "processing"
@@ -576,6 +607,14 @@ export function CatalogClientView({
       bg: "#A8A29E",
       btnBg: activeStatus === "draft" ? "var(--bg-2)" : "var(--card)",
       btnBorder: activeStatus === "draft" ? "var(--line)" : "var(--hair)",
+    },
+    {
+      label: "Needs Images",
+      statusKey: "needs_images",
+      count: needsImagesProducts.length,
+      bg: "#0F766E",
+      btnBg: activeStatus === "needs_images" ? "var(--bg-2)" : "var(--card)",
+      btnBorder: activeStatus === "needs_images" ? "var(--line)" : "var(--hair)",
     },
     {
       label: "Approved",
@@ -813,6 +852,9 @@ export function CatalogClientView({
     jobs.length > 0 ||
     Object.values(copyStatusMap).some(
       (s) => Boolean(s.latestDraft) || Boolean(s.latestJob)
+    ) ||
+    Object.values(sceneStatusMap).some(
+      (s) => s.hasPromptPack || s.sceneCount > 0
     );
 
   function requestResetBuilt() {
@@ -867,17 +909,25 @@ export function CatalogClientView({
           }
           return next;
         });
+        setSceneStatusMap((prev) => {
+          const next = { ...prev };
+          for (const id of targetIds) {
+            delete next[id];
+          }
+          return next;
+        });
       } else {
         setJobs([]);
         setCloudAutoBuildMap({});
         setCopyStatusMap({});
+        setSceneStatusMap({});
       }
 
       setSelectedIds([]);
       showToast({
         tone: "ok",
         title: `Reset ${data.resetProductCount ?? 0} product(s)`,
-        detail: `Removed ${data.deletedDrafts ?? 0} draft(s), ${data.deletedJobs ?? 0} job(s), ${data.deletedScenes ?? 0} scene(s).`,
+        detail: `Removed ${data.deletedDrafts ?? 0} draft(s), ${data.deletedJobs ?? 0} job(s), ${data.deletedScenes ?? 0} scene(s), ${data.deletedPromptPacks ?? 0} prompt pack(s).`,
       });
       startTransition(() => {
         router.refresh();
@@ -1931,6 +1981,39 @@ export function CatalogClientView({
                         : "Flow ZIP (Select rows)"}
                     </span>
                   </button>
+                  {needsImagesProducts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const batch = needsImagesProducts.slice(0, 30);
+                        setSelectedIds(batch.map((p) => p.id));
+                        if (needsImagesProducts.length > 30) {
+                          showToast({
+                            tone: "info",
+                            title: "Selected first 30 listings",
+                            detail: `Batch Flow ZIP supports up to 30 listings per download (${needsImagesProducts.length} total need images).`,
+                          });
+                        }
+                      }}
+                      title="Select listings that have I2I prompts ready and 0 scenes"
+                      className="btn-secondary min-h-[36px] px-3 text-xs"
+                    >
+                      <CheckSquare size={14} aria-hidden="true" />
+                      <span>
+                        Select Needs Images ({Math.min(needsImagesProducts.length, 30)})
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setBatchUploadModalOpen(true)}
+                    disabled={selectedCount === 0 && needsImagesProducts.length === 0}
+                    title="Batch upload Google Flow scenes onto selected or ready listings"
+                    className="btn-secondary min-h-[36px] px-3 text-xs"
+                  >
+                    <Upload size={14} aria-hidden="true" />
+                    <span>Upload Scenes</span>
+                  </button>
                 </>
               ) : (
                 <>
@@ -1970,6 +2053,39 @@ export function CatalogClientView({
                         ? `Flow ZIP (${selectedCount})`
                         : "Flow ZIP (Select rows)"}
                     </span>
+                  </button>
+                  {needsImagesProducts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const batch = needsImagesProducts.slice(0, 30);
+                        setSelectedIds(batch.map((p) => p.id));
+                        if (needsImagesProducts.length > 30) {
+                          showToast({
+                            tone: "info",
+                            title: "Selected first 30 listings",
+                            detail: `Batch Flow ZIP supports up to 30 listings per download (${needsImagesProducts.length} total need images).`,
+                          });
+                        }
+                      }}
+                      title="Select listings that have I2I prompts ready and 0 scenes"
+                      className="btn-secondary min-h-[36px] px-3 text-xs"
+                    >
+                      <CheckSquare size={14} aria-hidden="true" />
+                      <span>
+                        Select Needs Images ({Math.min(needsImagesProducts.length, 30)})
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setBatchUploadModalOpen(true)}
+                    disabled={selectedCount === 0 && needsImagesProducts.length === 0}
+                    title="Batch upload Google Flow scenes onto selected or ready listings"
+                    className="btn-secondary min-h-[36px] px-3 text-xs"
+                  >
+                    <Upload size={14} aria-hidden="true" />
+                    <span>Upload Scenes</span>
                   </button>
                 </>
               )}
@@ -2153,9 +2269,26 @@ export function CatalogClientView({
                         })()}
                       </span>
                       {renderCopyStatusBadge(p.id)}
-                      <span className="chip border bg-bg-2 text-[11px] whitespace-nowrap">
-                        Scenes: {p.edited_photos_ready ? "Ready" : "0 / 4"}
-                      </span>
+                      {(() => {
+                        const uploadedScenes = sceneStatusMap[p.id]?.sceneCount ?? 0;
+                        const isScenesReady = p.edited_photos_ready || uploadedScenes > 0;
+                        return (
+                          <span
+                            className={`chip border text-[11px] whitespace-nowrap ${
+                              isScenesReady
+                                ? "border-line bg-ok-bg text-ok-fg font-semibold"
+                                : "bg-bg-2"
+                            }`}
+                          >
+                            Scenes:{" "}
+                            {isScenesReady
+                              ? uploadedScenes > 0
+                                ? `Ready (${uploadedScenes})`
+                                : "Ready"
+                              : "0 / 4"}
+                          </span>
+                        );
+                      })()}
 
                       <div className="ml-auto flex items-center">
                         {editingPriceId === p.id ? (
@@ -2324,9 +2457,25 @@ export function CatalogClientView({
 
                       {/* Scene Status */}
                       <td className="px-2 py-2.5 whitespace-nowrap">
-                        <span className="chip border bg-bg-2 whitespace-nowrap">
-                          {p.edited_photos_ready ? "Ready" : "0 / 4"}
-                        </span>
+                        {(() => {
+                          const uploadedScenes = sceneStatusMap[p.id]?.sceneCount ?? 0;
+                          const isScenesReady = p.edited_photos_ready || uploadedScenes > 0;
+                          return (
+                            <span
+                              className={`chip border whitespace-nowrap ${
+                                isScenesReady
+                                  ? "border-line bg-ok-bg text-ok-fg font-semibold"
+                                  : "bg-bg-2"
+                              }`}
+                            >
+                              {isScenesReady
+                                ? uploadedScenes > 0
+                                  ? `Ready (${uploadedScenes})`
+                                  : "Ready"
+                                : "0 / 4"}
+                            </span>
+                          );
+                        })()}
                       </td>
 
                       {/* Quotation Price */}
@@ -2486,6 +2635,47 @@ export function CatalogClientView({
         onRetryJob={handleRetryJob}
         onClearHistory={handleClearQueueHistory}
         clearingHistory={isClearingHistory}
+      />
+
+      <BatchSceneUploadModal
+        open={batchUploadModalOpen}
+        onClose={() => {
+          setBatchUploadModalOpen(false);
+          startTransition(() => {
+            router.refresh();
+          });
+        }}
+        workspaceId={workspaceId}
+        products={
+          selectedIds.length > 0
+            ? products
+                .filter((p) => !p.trashed_at && selectedIds.includes(p.id))
+                .sort((a, b) => a.item_number - b.item_number)
+            : needsImagesProducts
+        }
+        sceneStatusMap={sceneStatusMap}
+        onProductUploaded={(productId, addedCount) => {
+          setSceneStatusMap((prev) => {
+            const current = prev[productId] ?? {
+              hasPromptPack: true,
+              sceneCount: 0,
+            };
+            return {
+              ...prev,
+              [productId]: {
+                ...current,
+                sceneCount: current.sceneCount + addedCount,
+              },
+            };
+          });
+          setProducts((prev) =>
+            prev.map((item) =>
+              item.id === productId
+                ? { ...item, edited_photos_ready: true }
+                : item
+            )
+          );
+        }}
       />
 
       <ConfirmDialog

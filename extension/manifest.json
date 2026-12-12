@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Etsy Listing Studio - Product Scraper",
-  "version": "2.1.0",
-  "description": "Scrapes AliExpress supplier listings, provides in-page 1-click ingest pill, and runs automated bulk harvest queues directly into Etsy Listing Studio with zero byte bucket overhead.",
+  "version": "2.2.0",
+  "description": "Scrapes AliExpress supplier listings, provides a Universal Product Clipper Side Panel for any website, and runs bulk harvest queues directly into Etsy Listing Studio.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
@@ -14,8 +14,13 @@
     "scripting",
     "webRequest",
     "tabs",
-    "alarms"
+    "alarms",
+    "sidePanel",
+    "contextMenus"
   ],
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
@@ -53,7 +58,9 @@
     "https://*.alicdn.com/*",
     "https://*.aliexpress-media.com/*",
     "https://*.aliexpress.com/*",
-    "https://*.aliexpress.us/*"
+    "https://*.aliexpress.us/*",
+    "https://*/*",
+    "http://*/*"
   ],
   "externally_connectable": {
     "matches": [

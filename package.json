@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit --incremental false",
-    "extension:check": "node --check extension/background.js && node --check extension/content.js && node --check extension/popup.js && node --check extension/studio-bridge.js",
+    "extension:check": "node --check extension/background.js && node --check extension/content.js && node --check extension/popup.js && node --check extension/sidepanel.js && node --check extension/studio-bridge.js",
     "test": "vitest run",
     "test:unit": "vitest run --no-cache tests/unit",
     "jobs": "tsx src/cli/jobs.ts",

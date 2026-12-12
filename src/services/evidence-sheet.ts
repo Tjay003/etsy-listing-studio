@@ -19,6 +19,8 @@ export interface EvidenceImageInput {
 export interface PrepareEvidenceSheetOptions {
   images?: EvidenceImageInput[];
   referenceImageId?: string | null;
+  sizingImageIds?: string[];
+  includeTileBuffers?: boolean;
   productId?: string;
   db?: Db;
   workspaceId?: string;
@@ -30,6 +32,7 @@ export interface EvidenceManifestImageEntry {
   role: ImageRole;
   variation_name?: string | null;
   reference: boolean;
+  sizing?: boolean;
   remote_url?: string | null;
   r2_key?: string | null;
 }
@@ -46,6 +49,7 @@ export interface EvidenceSheetResult {
     total_images: number;
     images: EvidenceManifestImageEntry[];
   };
+  tileBuffers?: Array<{ position: number; id: string; buffer: Buffer }>;
 }
 
 const EVIDENCE_ROLE_PRIORITY: Record<string, number> = {
@@ -56,13 +60,19 @@ const EVIDENCE_ROLE_PRIORITY: Record<string, number> = {
 
 export function sortImagesForEvidenceSheet<
   T extends { id: string; role?: string | null; sort_index?: number | null }
->(images: T[], referenceImageId?: string | null): T[] {
+>(images: T[], referenceImageId?: string | null, sizingImageIds?: string[]): T[] {
+  const sizingSet = new Set(sizingImageIds ?? []);
   return [...images]
     .sort((a, b) => {
       const aIsRef = Boolean(referenceImageId) && a.id === referenceImageId;
       const bIsRef = Boolean(referenceImageId) && b.id === referenceImageId;
       if (aIsRef && !bIsRef) return -1;
       if (!aIsRef && bIsRef) return 1;
+
+      const aIsSizing = sizingSet.has(a.id);
+      const bIsSizing = sizingSet.has(b.id);
+      if (aIsSizing && !bIsSizing) return -1;
+      if (!aIsSizing && bIsSizing) return 1;
 
       const prioDiff =
         (EVIDENCE_ROLE_PRIORITY[a.role ?? ""] ?? 99) -
@@ -79,6 +89,7 @@ export async function prepareEvidenceSheet(
 ): Promise<EvidenceSheetResult> {
   let images: EvidenceImageInput[] = [];
   let refId = options.referenceImageId ?? null;
+  let sizingIds: string[] = Array.isArray(options.sizingImageIds) ? options.sizingImageIds : [];
 
   if (options.images && options.images.length > 0) {
     images = [...options.images];
@@ -86,13 +97,20 @@ export async function prepareEvidenceSheet(
     // Query product_images and product reference_image_id from database
     const { data: prodData } = await options.db
       .from("source_products")
-      .select("id, reference_image_id")
+      .select("id, reference_image_id, sizing_image_ids")
       .eq("workspace_id", options.workspaceId)
       .eq("id", options.productId)
       .maybeSingle();
 
     if (prodData && !refId) {
       refId = prodData.reference_image_id;
+    }
+    if (
+      prodData &&
+      sizingIds.length === 0 &&
+      Array.isArray((prodData as { sizing_image_ids?: unknown }).sizing_image_ids)
+    ) {
+      sizingIds = (prodData as { sizing_image_ids: string[] }).sizing_image_ids;
     }
 
     const { data: imgRows, error } = await options.db
@@ -117,7 +135,8 @@ export async function prepareEvidenceSheet(
     }));
   }
 
-  const sortedImages = sortImagesForEvidenceSheet(images, refId);
+  const sizingSet = new Set(sizingIds);
+  const sortedImages = sortImagesForEvidenceSheet(images, refId, sizingIds);
 
   const tileSize = 220;
   const columns = 6;
@@ -125,6 +144,7 @@ export async function prepareEvidenceSheet(
   const rows = Math.max(1, Math.ceil(count / columns));
   const composites: OverlayOptions[] = [];
   const manifestEntries: EvidenceManifestImageEntry[] = [];
+  const tileBuffers: Array<{ position: number; id: string; buffer: Buffer }> = [];
 
   for (let position = 0; position < count; position += 1) {
     const item = sortedImages[position];
@@ -179,11 +199,13 @@ export async function prepareEvidenceSheet(
     // Composite 1-based index badge on the top-left of each tile
     const posNum = position + 1;
     const isRef = item.id === refId;
-    const badgeText = isRef ? `#${posNum} REF` : `#${posNum}`;
-    const badgeWidth = isRef ? 54 : 32;
+    const isSizing = sizingSet.has(item.id);
+    const badgeText = isRef ? `#${posNum} REF` : isSizing ? `#${posNum} SIZE` : `#${posNum}`;
+    const badgeWidth = isRef ? 54 : isSizing ? 58 : 32;
+    const badgeColor = isRef ? "#F1641E" : isSizing ? "#0F766E" : "#18181B";
     const badgeSvg = Buffer.from(
       `<svg width="${badgeWidth}" height="20" xmlns="http://www.w3.org/2000/svg">` +
-        `<rect width="${badgeWidth}" height="20" rx="4" fill="${isRef ? "#F1641E" : "#18181B"}" />` +
+        `<rect width="${badgeWidth}" height="20" rx="4" fill="${badgeColor}" />` +
         `<text x="${badgeWidth / 2}" y="14" font-family="monospace, sans-serif" font-size="11" font-weight="bold" fill="#FFFFFF" text-anchor="middle">${badgeText}</text>` +
         `</svg>`
     );
@@ -194,12 +216,26 @@ export async function prepareEvidenceSheet(
       top: tileTop + 4,
     });
 
+    if (options.includeTileBuffers) {
+      const hiRes = await sharp(imgBuffer)
+        .rotate()
+        .resize(1400, 1400, {
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .flatten({ background: "#f7f4ed" })
+        .jpeg({ quality: 86 })
+        .toBuffer();
+      tileBuffers.push({ position: posNum, id: item.id, buffer: hiRes });
+    }
+
     manifestEntries.push({
       position: posNum,
       id: item.id,
       role: item.role,
       variation_name: item.variation_name ?? null,
       reference: isRef,
+      sizing: isSizing,
       remote_url: item.remote_url ?? null,
       r2_key: item.r2_key ?? null,
     });
@@ -232,5 +268,6 @@ export async function prepareEvidenceSheet(
       total_images: count,
       images: manifestEntries,
     },
+    ...(options.includeTileBuffers ? { tileBuffers } : {}),
   };
 }

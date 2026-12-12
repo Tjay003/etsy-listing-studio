@@ -417,6 +417,7 @@ export async function getJobContext(db: Db, jobId: string): Promise<JobContext> 
       workspaceId: job.workspace_id,
       productId: product.id,
       referenceImageId: product.reference_image_id,
+      sizingImageIds: product.sizing_image_ids ?? [],
     });
   } catch (err) {
     // If image fetching fails, continue without evidenceSheet
@@ -1433,6 +1434,89 @@ export async function approveDraft(
   return updated as ListingDraftRecord;
 }
 
+export interface BatchApproveResult {
+  approvedProductIds: string[];
+  approvedCount: number;
+  skippedCount: number;
+}
+
+export async function batchApproveLatestDrafts(
+  db: Db,
+  workspaceId: string,
+  productIds: string[],
+  reviewNote = "Batch approved"
+): Promise<BatchApproveResult> {
+  const uniqueIds = Array.from(
+    new Set(
+      productIds
+        .filter((id): id is string => typeof id === "string")
+        .map((id) => id.trim())
+        .filter(Boolean)
+    )
+  ).slice(0, 100);
+
+  if (uniqueIds.length === 0) {
+    return { approvedProductIds: [], approvedCount: 0, skippedCount: 0 };
+  }
+
+  const { data: drafts, error: draftsErr } = await db
+    .from("listing_drafts")
+    .select("id, product_id, version, review_status")
+    .eq("workspace_id", workspaceId)
+    .in("product_id", uniqueIds)
+    .order("version", { ascending: false });
+
+  if (draftsErr) {
+    throw new Error(`Failed to load drafts for batch approval: ${draftsErr.message}`);
+  }
+
+  const latestByProduct = new Map<string, { id: string; review_status: string }>();
+  for (const row of drafts || []) {
+    const pid = row.product_id as string;
+    if (!latestByProduct.has(pid)) {
+      latestByProduct.set(pid, {
+        id: row.id as string,
+        review_status: row.review_status as string,
+      });
+    }
+  }
+
+  const approvedProductIds = Array.from(latestByProduct.keys());
+  const draftIdsToApprove = Array.from(latestByProduct.values()).map((d) => d.id);
+
+  if (draftIdsToApprove.length > 0) {
+    const { error: approveErr } = await db
+      .from("listing_drafts")
+      .update({
+        review_status: "approved",
+        review_note: reviewNote || "Batch approved",
+      })
+      .eq("workspace_id", workspaceId)
+      .in("id", draftIdsToApprove);
+
+    if (approveErr) {
+      throw new Error(`Failed to batch approve drafts: ${approveErr.message}`);
+    }
+
+    const { error: prodErr } = await db
+      .from("source_products")
+      .update({ status: "approved" })
+      .eq("workspace_id", workspaceId)
+      .in("id", approvedProductIds)
+      .is("trashed_at", null);
+
+    if (prodErr) {
+      throw new Error(`Failed to update approved products: ${prodErr.message}`);
+    }
+  }
+
+  return {
+    approvedProductIds,
+    approvedCount: approvedProductIds.length,
+    skippedCount: uniqueIds.length - approvedProductIds.length,
+  };
+}
+
 export interface ResetBuiltRecordsParams {
   productIds?: string[];
   shopProfileId?: string;
@@ -1443,6 +1527,7 @@ export interface ResetBuiltRecordsResult {
   deletedDrafts: number;
   deletedJobs: number;
   deletedScenes: number;
+  deletedPromptPacks: number;
 }
 
 export async function resetBuiltRecords(
@@ -1473,6 +1558,7 @@ export async function resetBuiltRecords(
       deletedDrafts: 0,
       deletedJobs: 0,
       deletedScenes: 0,
+      deletedPromptPacks: 0,
     };
   }
 
@@ -1506,6 +1592,16 @@ export async function resetBuiltRecords(
     throw new Error(`Failed to delete scene variants: ${scenesErr.message}`);
   }
 
+  const { count: deletedPromptPacks, error: promptPacksErr } = await db
+    .from("scene_prompt_packs")
+    .delete({ count: "exact" })
+    .eq("workspace_id", workspaceId)
+    .in("product_id", targetIds);
+
+  if (promptPacksErr) {
+    throw new Error(`Failed to delete scene prompt packs: ${promptPacksErr.message}`);
+  }
+
   const { error: updateErr } = await db
     .from("source_products")
     .update({
@@ -1526,6 +1622,7 @@ export async function resetBuiltRecords(
     deletedDrafts: deletedDrafts ?? 0,
     deletedJobs: deletedJobs ?? 0,
     deletedScenes: deletedScenes ?? 0,
+    deletedPromptPacks: deletedPromptPacks ?? 0,
   };
 }
 

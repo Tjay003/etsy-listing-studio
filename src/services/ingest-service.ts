@@ -30,7 +30,12 @@ export interface IngestManualParams {
   shopProfileId: string;
   title?: string;
   notes?: string;
+  sourceUrl?: string;
+  supplierPrice?: string;
+  descriptionText?: string;
+  specs?: Record<string, unknown>;
   referenceIndex?: number;
+  sizingIndices?: number[];
   files: Array<{
     filename: string;
     buffer: Buffer | Uint8Array;
@@ -53,6 +58,7 @@ export interface SourceProductRecord {
   specs: Record<string, unknown>;
   description_text: string;
   reference_image_id: string | null;
+  sizing_image_ids?: string[];
   notes: string;
   status: "draft" | "approved" | "published" | "archived" | "rejected";
   edited_photos_ready: boolean;
@@ -456,6 +462,19 @@ export async function ingestAliExpressProduct(
   };
 }
 
+function deriveSourceDomain(sourceUrl?: string): string {
+  if (!sourceUrl) return "manual";
+  try {
+    const parsed = new URL(sourceUrl.trim());
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.hostname.replace(/^www\./i, "") || "manual";
+    }
+  } catch {
+    // Ignore malformed URLs and fall back to "manual"
+  }
+  return "manual";
+}
+
 export async function ingestManualProduct(
   db: Db,
   params: IngestManualParams
@@ -465,7 +484,12 @@ export async function ingestManualProduct(
     shopProfileId,
     title = "Manual Product",
     notes = "",
+    sourceUrl,
+    supplierPrice,
+    descriptionText = "",
+    specs = {},
     referenceIndex = 0,
+    sizingIndices = [],
     files,
   } = params;
 
@@ -484,6 +508,8 @@ export async function ingestManualProduct(
 
   const itemNumber = nextItemRpc.data as number;
   const storage = getStorageService();
+  const cleanUrl = sourceUrl?.trim() ? cleanProductSourceUrl(sourceUrl.trim()) : null;
+  const sourceDomain = deriveSourceDomain(sourceUrl);
 
   // Create product record first
   const productInsert = await db
@@ -493,8 +519,12 @@ export async function ingestManualProduct(
       shop_profile_id: shopProfileId,
       item_number: itemNumber,
       source_key: `manual:${crypto.randomUUID()}`,
-      source_domain: "manual",
+      source_url: cleanUrl,
+      source_domain: sourceDomain,
       title,
+      supplier_price: supplierPrice?.trim() || null,
+      specs,
+      description_text: descriptionText,
       notes,
       status: "draft",
     })
@@ -551,13 +581,28 @@ export async function ingestManualProduct(
   const chosenRef =
     insertedImages[referenceIndex] || insertedImages[0];
   const referenceImageId = chosenRef?.id || null;
+  const sizingImageIds = Array.from(
+    new Set(
+      (sizingIndices ?? [])
+        .map((idx) => insertedImages[idx]?.id)
+        .filter((id): id is string => Boolean(id))
+    )
+  ).slice(0, 5);
 
-  if (referenceImageId) {
+  if (referenceImageId || sizingImageIds.length > 0) {
+    const productPatch: Record<string, unknown> = {};
+    if (referenceImageId) {
+      productPatch.reference_image_id = referenceImageId;
+      product.reference_image_id = referenceImageId;
+    }
+    if (sizingImageIds.length > 0) {
+      productPatch.sizing_image_ids = sizingImageIds;
+      product.sizing_image_ids = sizingImageIds;
+    }
     await db
       .from("source_products")
-      .update({ reference_image_id: referenceImageId })
+      .update(productPatch)
       .eq("id", product.id);
-    product.reference_image_id = referenceImageId;
   }
 
   return {
@@ -589,6 +634,8 @@ export interface AddManualProductImageParams {
   sortIndex?: number;
   /** Make this image the product's reference image. */
   setAsReference?: boolean;
+  /** Pin this image as a sizing/dimension reference for full-res AI zoom-in. */
+  isSizing?: boolean;
   file: IngestManualParams["files"][number];
 }
 
@@ -601,7 +648,7 @@ export async function addManualProductImage(
   db: Db,
   params: AddManualProductImageParams
 ): Promise<ProductImageRecord> {
-  const { workspaceId, productId, file, setAsReference = false } = params;
+  const { workspaceId, productId, file, setAsReference = false, isSizing = false } = params;
 
   const { data: product, error: productErr } = await db
     .from("source_products")
@@ -652,6 +699,24 @@ export async function addManualProductImage(
 
   if (setAsReference) {
     await setReferenceImage(db, workspaceId, productId, image.id);
+  }
+
+  if (isSizing) {
+    const { data: cur } = await db
+      .from("source_products")
+      .select("sizing_image_ids")
+      .eq("workspace_id", workspaceId)
+      .eq("id", productId)
+      .maybeSingle();
+    const existing = Array.isArray((cur as { sizing_image_ids?: unknown } | null)?.sizing_image_ids)
+      ? ((cur as { sizing_image_ids: string[] }).sizing_image_ids)
+      : [];
+    const nextSizing = Array.from(new Set([...existing, image.id])).slice(0, 5);
+    await db
+      .from("source_products")
+      .update({ sizing_image_ids: nextSizing })
+      .eq("workspace_id", workspaceId)
+      .eq("id", productId);
   }
 
   return image as ProductImageRecord;
@@ -804,6 +869,15 @@ export async function updateProduct(
   if (patch.status !== undefined) allowedUpdates.status = patch.status;
   if (patch.notes !== undefined) allowedUpdates.notes = patch.notes;
   if (patch.reference_image_id !== undefined) allowedUpdates.reference_image_id = patch.reference_image_id;
+  if (Array.isArray(patch.sizing_image_ids)) {
+    allowedUpdates.sizing_image_ids = Array.from(
+      new Set(
+        patch.sizing_image_ids
+          .map((id) => String(id || "").trim())
+          .filter(Boolean)
+      )
+    ).slice(0, 5);
+  }
   if (patch.edited_photos_ready !== undefined) allowedUpdates.edited_photos_ready = patch.edited_photos_ready;
   if (patch.last_synced_at !== undefined) allowedUpdates.last_synced_at = patch.last_synced_at;
 

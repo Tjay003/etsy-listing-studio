@@ -1,8 +1,21 @@
 import { NextResponse } from "next/server";
+import { revalidatePath } from "next/cache";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { ingestManualProduct } from "@/services/ingest-service";
 import { toHttpError } from "@/lib/http-errors";
 import { readUploadedImage } from "@/lib/uploaded-image";
+
+function parseSpecsJson(raw: FormDataEntryValue | null): Record<string, unknown> {
+  if (typeof raw !== "string" || !raw.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
 
 export async function POST(
   request: Request,
@@ -23,11 +36,16 @@ export async function POST(
 
     const title = (formData.get("title") as string) || "Manual Product";
     const notes = (formData.get("notes") as string) || "";
+    const sourceUrl = (formData.get("sourceUrl") as string) || undefined;
+    const supplierPrice = (formData.get("supplierPrice") as string) || undefined;
+    const descriptionText = (formData.get("descriptionText") as string) || "";
+    const specs = parseSpecsJson(formData.get("specs"));
     const refIndexParsed = parseInt(
       (formData.get("referenceIndex") as string) || "0",
       10
     );
     const referenceIndex = Number.isNaN(refIndexParsed) ? 0 : refIndexParsed;
+    const sizingFirst = formData.get("sizingFirst") === "true";
 
     const files: Array<{
       filename: string;
@@ -57,9 +75,17 @@ export async function POST(
       shopProfileId,
       title,
       notes,
+      sourceUrl,
+      supplierPrice,
+      descriptionText,
+      specs,
       referenceIndex,
+      sizingIndices: sizingFirst ? [0] : undefined,
       files,
     });
+
+    revalidatePath("/catalog");
+    revalidatePath("/studio");
 
     return NextResponse.json({
       ok: true,

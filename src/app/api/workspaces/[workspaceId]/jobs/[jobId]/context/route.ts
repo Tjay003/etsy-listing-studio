@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
-import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
+import {
+  buildCopywritingPrompt,
+  buildTileZoomGuidance,
+  COPYWRITING_SYSTEM_PROMPT,
+} from "@/lib/copywriting/prompts";
 import { getJobById, getJobContext } from "@/services/copywriting-service";
 import { buildScenePromptPackInstruction } from "@/services/scene-prompt-service";
 import { toHttpError } from "@/lib/http-errors";
@@ -27,6 +31,16 @@ export async function GET(
 
     const context = await getJobContext(authCtx.client, params.jobId);
 
+    const manifestImages = context.evidenceSheet?.manifest?.images ?? [];
+    const pinnedSizingTiles = manifestImages
+      .filter((img) => img.sizing)
+      .map((img) => img.position);
+    const tileZoomGuidance = buildTileZoomGuidance({
+      tileCount: manifestImages.length,
+      pinnedSizingTiles,
+      tilesDir: "./tiles",
+    });
+
     const isSceneJob = job.kind === "scene.prompts";
     const serverPrompt = isSceneJob
       ? buildScenePromptPackInstruction({
@@ -36,6 +50,7 @@ export async function GET(
           sceneDesignTheme: context.shopProfile?.scene_design_theme,
           sceneSlots: context.shopProfile?.scene_slots,
           sheetPath: "./contact-sheet.jpg",
+          tileZoomGuidance,
         })
       : `${COPYWRITING_SYSTEM_PROMPT}\n\n${buildCopywritingPrompt({
           productTitle: context.product.title || "Handmade Artisan Product",
@@ -46,6 +61,7 @@ export async function GET(
           isTweak: job.kind === "copywriting.tweak",
           parentDraft: context.parentDraft,
           targetFields: job.target_fields || [],
+          tileZoomGuidance,
         })}\n\nThe contact sheet image is at: ./contact-sheet.jpg\n${COPYWRITING_RESPONSE_RULES}\n`;
 
     const responseRules = isSceneJob ? SCENE_RESPONSE_RULES : COPYWRITING_RESPONSE_RULES;

@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Universal Product Clipper</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <div class="sp-root">
+    <!-- Header -->
+    <header class="sp-header">
+      <div class="logo-group">
+        <div class="logo-mark">S</div>
+        <div>
+          <div class="logo-title">Universal Clipper</div>
+          <div class="logo-sub">Any site → Studio</div>
+        </div>
+      </div>
+      <a class="header-link" id="link-open-studio" target="_blank" href="http://localhost:3000/catalog">
+        Studio ↗
+      </a>
+    </header>
+
+    <!-- Account / Shop Bar -->
+    <div class="account-bar">
+      <div class="avatar-badge" id="user-initials">OP</div>
+      <div class="account-info">
+        <span class="account-name" id="workspace-name">My Workspace</span>
+        <span class="account-hint" id="account-hint">Open Studio tab to sync</span>
+      </div>
+      <select class="shop-select" id="shop-select" title="Active Shop Profile">
+        <option value="">Default Shop</option>
+      </select>
+    </div>
+
+    <!-- Top Action Row -->
+    <div class="action-bar">
+      <button type="button" class="btn-scan" id="btn-scan-tab">
+        🔍 Scan Current Tab
+      </button>
+      <button type="button" class="btn-clear" id="btn-clear-all" title="Clear all fields and images">
+        Clear
+      </button>
+    </div>
+
+    <!-- Status Banner -->
+    <div class="status-banner" id="clipper-status" hidden></div>
+
+    <!-- Scrollable Body -->
+    <main class="sp-body">
+      <section class="card-section">
+        <div class="field-group">
+          <label class="field-label" for="clip-title">Product Title</label>
+          <input type="text" class="field-input" id="clip-title" placeholder="Product name (auto-filled on scan)">
+        </div>
+
+        <div class="field-row-2">
+          <div class="field-group">
+            <label class="field-label" for="clip-price">Supplier Price</label>
+            <input type="text" class="field-input" id="clip-price" placeholder="$0.00">
+          </div>
+          <div class="field-group">
+            <label class="field-label" for="clip-url">Source URL</label>
+            <input type="url" class="field-input font-mono" id="clip-url" placeholder="https://...">
+          </div>
+        </div>
+
+        <div class="field-group">
+          <div class="label-row">
+            <label class="field-label" for="clip-notes">Specs &amp; Notes</label>
+            <span class="field-hint" id="specs-count">0 specs</span>
+          </div>
+          <textarea class="field-textarea" id="clip-notes" rows="5" placeholder="Paste specs, dimensions, or description here — or click Scan Current Tab"></textarea>
+        </div>
+      </section>
+
+      <!-- Image Tray -->
+      <section class="card-section">
+        <div class="tray-header">
+          <div class="tray-title-wrap">
+            <span class="field-label">Images</span>
+            <span class="count-pill" id="img-count">0 selected</span>
+          </div>
+          <div class="tray-actions">
+            <button type="button" class="btn-mini" id="btn-select-all">All</button>
+            <button type="button" class="btn-mini" id="btn-select-none">None</button>
+            <label class="btn-mini btn-mini-accent" for="file-input">+ File</label>
+            <input type="file" id="file-input" accept="image/*" multiple hidden>
+          </div>
+        </div>
+
+        <div class="drop-zone" id="drop-zone">
+          Paste screenshot (<strong>Ctrl+V</strong>) or drop images here
+        </div>
+
+        <div class="img-grid" id="img-grid"></div>
+      </section>
+    </main>
+
+    <!-- Sticky Footer -->
+    <footer class="sp-footer">
+      <div class="queue-panel" id="upload-queue-panel" hidden>
+        <div class="queue-header">
+          <button type="button" class="queue-toggle" id="btn-queue-toggle" aria-expanded="true">
+            <span id="queue-summary">Queue</span>
+            <span class="queue-chevron" id="queue-chevron">▾</span>
+          </button>
+          <button type="button" class="btn-mini" id="btn-clear-done" hidden>Clear done</button>
+        </div>
+        <div class="queue-list" id="upload-queue-list"></div>
+      </div>
+
+      <button type="button" class="btn-primary-send" id="btn-send-clip">
+        <span id="send-btn-prefix">⚡ Send to Studio as </span><span id="next-item-target">#001</span>
+      </button>
+    </footer>
+  </div>
+
+  <script src="sidepanel.js"></script>
+</body>
+</html>

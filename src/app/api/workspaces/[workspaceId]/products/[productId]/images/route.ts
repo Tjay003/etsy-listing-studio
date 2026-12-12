@@ -44,6 +44,7 @@ export async function POST(
       productId: params.productId,
       sortIndex,
       setAsReference: formData.get("setAsReference") === "true",
+      isSizing: formData.get("isSizing") === "true",
       file: { filename: file.name || "upload.jpg", ...photo },
     });
 

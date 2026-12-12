@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import JSZip from "jszip";
+import { buildTileZoomGuidance } from "@/lib/copywriting/prompts";
 import {
   buildBatchFlowAgentZip,
   buildPromptPackZip,
@@ -250,12 +251,17 @@ describe("buildPromptPackZip", () => {
     expect(names).toContain("00-reference-main.png");
     expect(names).toContain("01-reference-angle.jpg");
     expect(names).toContain("02-reference-angle.webp");
+    expect(names).toContain("00-all-in-one-prompt.txt");
     expect(names).toContain("01-agent-instructions.txt");
     expect(names).toContain("02-agent-batch-prompt.txt");
     expect(names).toContain("03-veo-video-prompt.txt");
     expect(names).toContain("README-FLOW-AGENT.txt");
 
+    const allInOne = await zip.file("00-all-in-one-prompt.txt")?.async("string");
+    const instructions = await zip.file("01-agent-instructions.txt")?.async("string");
     const batchPrompt = await zip.file("02-agent-batch-prompt.txt")?.async("string");
+    expect(allInOne).toContain(instructions ?? "");
+    expect(allInOne).toContain(batchPrompt ?? "");
     expect(batchPrompt).toContain("Floral Ceramic Mug");
     expect(batchPrompt).toContain("1. [Hero Marble Counter]");
     expect(batchPrompt).toContain("4. [Minimalist Flatlay]");
@@ -277,11 +283,17 @@ describe("buildFlowAgentBrief", () => {
     expect(brief.agentInstructions).toContain("Handcrafted ceramic mug");
     expect(brief.agentInstructions).toContain("12oz mug on tabletop");
     expect(brief.agentInstructions).toContain("NEVER combine shots into a grid, collage");
+    expect(brief.agentInstructions).toContain("Original Scene Only (Discard Reference Background)");
+    expect(brief.allInOnePrompt).toContain("Original Scene Only (Discard Reference Background)");
 
     expect(brief.batchPrompt).toContain("4 separate full-frame standalone Etsy listing photos");
     for (const p of validOutput.prompts) {
       expect(brief.batchPrompt).toContain(`[${p.label}] ${p.prompt}`);
     }
+
+    expect(brief.allInOnePrompt).toBe(
+      `${brief.agentInstructions}\n\n${brief.batchPrompt}`
+    );
 
     expect(brief.videoPrompt).toContain("5-second tabletop dolly-in");
     expect(brief.videoPrompt).toContain("Handcrafted ceramic mug");
@@ -427,6 +439,7 @@ describe("buildBatchFlowAgentZip", () => {
     const names = Object.keys(zip.files);
     expect(names).toContain("00-BATCH-CHECKLIST.txt");
     expect(names).toContain("007-bauhaus-tubular-sling-chair/007-ref-main.jpg");
+    expect(names).toContain("007-bauhaus-tubular-sling-chair/00-all-in-one-prompt.txt");
     expect(names).toContain("007-bauhaus-tubular-sling-chair/01-agent-instructions.txt");
     expect(names).toContain("007-bauhaus-tubular-sling-chair/02-agent-batch-prompt.txt");
     expect(names).toContain("007-bauhaus-tubular-sling-chair/03-veo-video-prompt.txt");
@@ -567,7 +580,8 @@ describe("buildBatchFlowAgentZip", () => {
     expect(instruction).toContain("DISQUALIFY bad tiles");
     expect(instruction).toContain("dimension charts");
     expect(instruction).toContain("watermarks");
-    expect(instruction).toContain("3 complementary clean angles");
+    expect(instruction).toContain("8 complementary clean angles");
+    expect(instruction).toContain("fresh, original, usage-appropriate interior");
   });
 
   it("bundles slot template images into single and batch Flow Agent ZIPs and mentions them in batch prompt", async () => {
@@ -628,5 +642,91 @@ describe("buildBatchFlowAgentZip", () => {
     expect(Object.keys(batchZip.files)).toContain("001-bauhaus-chair/001-template-scale-comparison.jpg");
     const batchPrompt = await batchZip.file("001-bauhaus-chair/02-agent-batch-prompt.txt")?.async("string");
     expect(batchPrompt).toContain("001-template-scale-comparison.jpg");
+  });
+
+  it("buildTileZoomGuidance includes pinned sizing tile paths and automatic zoom-in rules", () => {
+    const withPinned = buildTileZoomGuidance({
+      tileCount: 12,
+      pinnedSizingTiles: [2, 9],
+      tilesDir: "./tiles",
+    });
+    expect(withPinned).toContain("./tiles/tile-01.jpg .. ./tiles/tile-12.jpg");
+    expect(withPinned).toContain("./tiles/tile-02.jpg (#2), ./tiles/tile-09.jpg (#9)");
+    expect(withPinned).toContain("AUTOMATIC ZOOM-IN FOR DIMENSIONS");
+
+    const autoOnly = buildTileZoomGuidance({
+      tileCount: 5,
+      pinnedSizingTiles: [],
+      tilesDir: "./tiles",
+    });
+    expect(autoOnly).not.toContain("PINNED SIZING");
+    expect(autoOnly).toContain("AUTOMATIC ZOOM-IN FOR DIMENSIONS");
+  });
+
+  it("caps single and batch Flow Agent ZIPs at 8 reference images (1 main + 7 secondary angles)", async () => {
+    const orderedIds = Array.from({ length: 10 }, (_, idx) => `img-${idx + 1}`);
+    const imagesById = new Map(
+      orderedIds.map((id, idx) => [
+        id,
+        {
+          id,
+          storage_kind: "remote_cdn",
+          remote_url: `https://cdn.example.com/photo-${idx + 1}.jpg`,
+          r2_key: null,
+        },
+      ])
+    );
+    const pack = {
+      id: "pack-10",
+      workspace_id: "ws-1",
+      product_id: "prod-10",
+      job_id: "job-10",
+      flow_prompt: "Generate scenes",
+      flow_reference_image_id: "img-1",
+      prompts: [
+        { id: "hero", label: "Hero", prompt: "Hero shot", tileNumber: 1, referenceImageId: "img-1" },
+        { id: "side", label: "Side", prompt: "Side shot", tileNumber: 2, referenceImageId: "img-2" },
+      ],
+      created_at: "2026-12-12T00:00:00Z",
+      updated_at: "2026-12-12T00:00:00Z",
+    };
+    const fakeFetch = vi.fn(async ({ remoteUrl }: { remoteUrl?: string | null }) => ({
+      buffer: Buffer.from(remoteUrl || "img"),
+      contentType: "image/jpeg",
+    }));
+
+    const single = await buildPromptPackZip(pack, imagesById, "flow-agent", fakeFetch, {
+      productTitle: "Sculpted Chair",
+      orderedImageIds: orderedIds,
+    });
+    const singleZip = await JSZip.loadAsync(single.zipBuffer);
+    const singleNames = Object.keys(singleZip.files).filter((n) => !singleZip.files[n].dir);
+    expect(singleNames).toContain("00-reference-main.jpg");
+    for (let i = 1; i <= 7; i += 1) {
+      expect(singleNames).toContain(`0${i}-reference-angle.jpg`);
+    }
+    expect(singleNames).not.toContain("08-reference-angle.jpg");
+
+    const batch = await buildBatchFlowAgentZip(
+      [
+        {
+          productId: "prod-10",
+          itemNumber: "010",
+          title: "Sculpted Chair",
+          pack,
+          imagesById,
+          orderedImageIds: orderedIds,
+          workspaceId: "ws-1",
+        },
+      ],
+      fakeFetch
+    );
+    const batchZip = await JSZip.loadAsync(batch.zipBuffer);
+    const batchNames = Object.keys(batchZip.files).filter((n) => !batchZip.files[n].dir);
+    expect(batchNames).toContain("010-sculpted-chair/010-ref-main.jpg");
+    for (let i = 1; i <= 7; i += 1) {
+      expect(batchNames).toContain(`010-sculpted-chair/010-ref-angle-${i}.jpg`);
+    }
+    expect(batchNames).not.toContain("010-sculpted-chair/010-ref-angle-8.jpg");
   });
 });

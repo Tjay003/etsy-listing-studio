@@ -622,3 +622,37 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
   }
 });
+
+// ------------------------------------------
+// 5. UNIVERSAL CLIPPER CONTEXT MENU
+// ------------------------------------------
+chrome.runtime?.onInstalled?.addListener(() => {
+  chrome.contextMenus?.removeAll?.(() => {
+    chrome.contextMenus.create({
+      id: "open-universal-clipper",
+      title: "Clip to Listing Studio",
+      contexts: ["page", "selection", "image"],
+    });
+  });
+});
+
+chrome.contextMenus?.onClicked?.addListener(async (info, tab) => {
+  if (info.menuItemId !== "open-universal-clipper" || !tab?.windowId) return;
+  try {
+    await chrome.sidePanel.open({ windowId: tab.windowId });
+    const updates = {};
+    if (info.selectionText && info.selectionText.trim()) {
+      updates.pendingClipText = info.selectionText.trim();
+      updates.pendingClipAt = Date.now();
+    }
+    if (info.srcUrl) {
+      updates.pendingClipImage = info.srcUrl;
+      updates.pendingClipAt = Date.now();
+    }
+    if (Object.keys(updates).length > 0) {
+      await chrome.storage.session.set(updates);
+    }
+  } catch (err) {
+    console.warn("[Background] Context menu sidePanel.open failed:", err);
+  }
+});

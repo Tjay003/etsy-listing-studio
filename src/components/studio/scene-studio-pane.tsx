@@ -21,6 +21,8 @@ import {
   Film,
   Zap,
   Wallet,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import {
   buildCloudScenePrompt,
@@ -68,6 +70,7 @@ export interface StudioProduct {
   item_number_formatted?: string;
   title: string;
   reference_image_id: string | null;
+  sizing_image_ids?: string[];
   edited_photos_ready: boolean;
   images?: StudioProductImage[];
 }
@@ -211,6 +214,28 @@ export function SceneStudioPane({
 
   // Compare Modal
   const [compareVariant, setCompareVariant] = useState<SceneVariantRecord | null>(null);
+  const [compareRefId, setCompareRefId] = useState<string>("");
+  const [compareZoom, setCompareZoom] = useState<number>(1);
+
+  const openCompareModal = useCallback(
+    (variant: SceneVariantRecord) => {
+      setCompareVariant(variant);
+      setCompareZoom(1);
+      setCompareRefId(selectedReferenceId || images[0]?.id || "");
+    },
+    [selectedReferenceId, images]
+  );
+
+  useEffect(() => {
+    if (!compareVariant) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCompareVariant(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [compareVariant]);
 
   // Action loading states
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
@@ -1725,9 +1750,9 @@ export function SceneStudioPane({
 
                       <button
                         type="button"
-                        aria-label="Compare side by side with original reference"
-                        title="Compare with original reference"
-                        onClick={() => setCompareVariant(v)}
+                        aria-label="Compare side by side with supplier photos"
+                        title="Compare with supplier photos & sizing charts"
+                        onClick={() => openCompareModal(v)}
                         className="flex shrink-0 items-center justify-center px-2.5 py-2.5 text-ink hover:bg-bg-2 cursor-pointer"
                       >
                         <Columns size={14} />
@@ -1774,56 +1799,212 @@ export function SceneStudioPane({
       )}
 
       {/* Side-by-Side Compare Modal */}
-      {compareVariant && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="card flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden">
-            <div className="flex items-center justify-between border-b px-5 py-3">
-              <div className="flex items-center gap-2">
-                <Columns size={18} className="text-accent" />
-                <h3 className="text-base font-bold text-ink">
-                  Product Geometry Comparison
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCompareVariant(null)}
-                className="btn-secondary min-h-[32px] px-3 text-xs"
-              >
-                Close
-              </button>
-            </div>
+      {compareVariant && (() => {
+        const activeCompareIdx = images.findIndex((i) => i.id === compareRefId);
+        const resolvedIdx = activeCompareIdx >= 0 ? activeCompareIdx : 0;
+        const activeCompareImg = images[resolvedIdx] || images[0];
+        const sizingIds = (product.sizing_image_ids ?? []).filter((id) =>
+          images.some((img) => img.id === id)
+        );
+        const isCurrentSizing = activeCompareImg
+          ? sizingIds.includes(activeCompareImg.id)
+          : false;
+        const isCurrentPrimaryRef = activeCompareImg
+          ? activeCompareImg.id === selectedReferenceId
+          : false;
 
-            <div className="grid grid-cols-1 gap-4 overflow-y-auto p-5 sm:grid-cols-2">
-              <div className="flex flex-col gap-2">
-                <span className="font-mono text-xs font-bold text-muted uppercase">
-                  Original Reference Photo
-                </span>
-                <div className="aspect-square overflow-hidden rounded-control border-2 bg-bg-2">
-                  <SupplierImage
-                    src={getImageUrl(images.find((i) => i.id === selectedReferenceId) || images[0])}
-                    alt="Original reference"
-                    className="h-full w-full object-contain"
-                  />
+        function jumpToNextSizing() {
+          if (sizingIds.length === 0) return;
+          const curSizingIdx = activeCompareImg
+            ? sizingIds.indexOf(activeCompareImg.id)
+            : -1;
+          const nextSizingId = sizingIds[(curSizingIdx + 1) % sizingIds.length];
+          setCompareRefId(nextSizingId);
+        }
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-5"
+            onClick={() => setCompareVariant(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Product and sizing comparison"
+              className="card flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden border-2 border-line bg-card shadow-hard-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-line bg-bg-2 px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <Columns size={18} className="text-accent" />
+                  <h3 className="text-sm sm:text-base font-bold text-ink">
+                    Product &amp; Sizing Comparison
+                  </h3>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCompareZoom((z) => Math.max(1, Number((z - 0.5).toFixed(2))))
+                    }
+                    disabled={compareZoom <= 1}
+                    aria-label="Zoom out"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-control border border-line bg-card text-ink hover:bg-accent-soft disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomOut size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareZoom(1)}
+                    title="Reset zoom"
+                    className="min-w-[50px] rounded-control border border-line bg-card px-2 py-1 font-mono text-xs font-bold hover:bg-accent-soft cursor-pointer"
+                  >
+                    {Math.round(compareZoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCompareZoom((z) => Math.min(3, Number((z + 0.5).toFixed(2))))
+                    }
+                    disabled={compareZoom >= 3}
+                    aria-label="Zoom in"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-control border border-line bg-card text-ink hover:bg-accent-soft disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomIn size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareVariant(null)}
+                    className="btn-secondary ml-1 min-h-[32px] px-3 text-xs"
+                  >
+                    Close
+                  </button>
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2">
-                <span className="font-mono text-xs font-bold text-muted uppercase">
-                  Generated Scene (Strict Lock: {compareVariant.strict_product_lock ? "ON" : "OFF"})
-                </span>
-                <div className="aspect-square overflow-hidden rounded-control border-2 bg-bg-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={compareVariant.public_url}
-                    alt="Generated scene"
-                    className="h-full w-full object-contain"
-                  />
+              {/* Side-by-side Panes */}
+              <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 sm:grid-cols-2">
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-xs font-bold text-muted uppercase">
+                        Supplier Photo #{resolvedIdx + 1}
+                      </span>
+                      {isCurrentPrimaryRef && (
+                        <span className="rounded border border-line bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent-on">
+                          REF
+                        </span>
+                      )}
+                      {isCurrentSizing && (
+                        <span className="rounded border border-line bg-info-bg px-1.5 py-0.5 font-mono text-[10px] font-bold text-info-fg">
+                          📐 SIZING
+                        </span>
+                      )}
+                    </div>
+                    {sizingIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={jumpToNextSizing}
+                        className="rounded-control border border-line bg-info-bg px-2 py-0.5 font-mono text-[10px] font-bold text-info-fg hover:opacity-90 cursor-pointer"
+                      >
+                        📐 Jump to Sizing ({sizingIds.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="aspect-square overflow-auto rounded-control border-2 border-line bg-bg-2">
+                    <div
+                      style={{
+                        transform: `scale(${compareZoom})`,
+                        transformOrigin: "center center",
+                      }}
+                      className="flex h-full w-full items-center justify-center transition-transform duration-100"
+                    >
+                      <SupplierImage
+                        src={getImageUrl(activeCompareImg)}
+                        alt={`Supplier photo #${resolvedIdx + 1}`}
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <span className="font-mono text-xs font-bold text-muted uppercase">
+                    Generated Scene (Strict Lock: {compareVariant.strict_product_lock ? "ON" : "OFF"})
+                  </span>
+                  <div className="aspect-square overflow-auto rounded-control border-2 border-line bg-bg-2">
+                    <div
+                      style={{
+                        transform: `scale(${compareZoom})`,
+                        transformOrigin: "center center",
+                      }}
+                      className="flex h-full w-full items-center justify-center transition-transform duration-100"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={compareVariant.public_url}
+                        alt="Generated scene"
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
+
+              {/* Bottom Supplier Photo Picker Strip */}
+              {images.length > 1 && (
+                <div className="border-t-2 border-line bg-bg-2 px-4 py-2.5">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-muted">
+                    <span>
+                      Pick any supplier photo to compare (does not change locked REF)
+                    </span>
+                    <span className="font-mono">{images.length} photos</span>
+                  </div>
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {images.map((img, idx) => {
+                      const isActive = activeCompareImg?.id === img.id;
+                      const isRef = img.id === selectedReferenceId;
+                      const isSizing = sizingIds.includes(img.id);
+                      return (
+                        <button
+                          key={img.id}
+                          type="button"
+                          onClick={() => setCompareRefId(img.id)}
+                          title={`Compare with photo #${idx + 1}`}
+                          className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-control border-2 bg-card cursor-pointer transition ${
+                            isActive
+                              ? "border-accent ring-2 ring-accent"
+                              : "border-line opacity-80 hover:opacity-100"
+                          }`}
+                        >
+                          <SupplierImage
+                            src={getImageUrl(img)}
+                            alt={`Photo #${idx + 1}`}
+                            className="h-full w-full object-cover"
+                          />
+                          <span className="absolute bottom-0.5 left-0.5 rounded bg-ink/85 px-1 font-mono text-[9px] font-bold text-bg">
+                            #{idx + 1}
+                          </span>
+                          {isSizing ? (
+                            <span className="absolute top-0.5 right-0.5 rounded bg-info-bg px-1 font-mono text-[8px] font-bold text-info-fg">
+                              📐
+                            </span>
+                          ) : isRef ? (
+                            <span className="absolute top-0.5 right-0.5 rounded bg-accent px-1 font-mono text-[8px] font-bold text-accent-on">
+                              REF
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <CopywriterFlowModal
         isOpen={promptFlowModalOpen}

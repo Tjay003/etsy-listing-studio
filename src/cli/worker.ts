@@ -13,7 +13,11 @@ import {
   type JobRecord,
 } from "@/services/copywriting-service";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "@/services/evidence-sheet";
-import { buildCopywritingPrompt, COPYWRITING_SYSTEM_PROMPT } from "@/lib/copywriting/prompts";
+import {
+  buildCopywritingPrompt,
+  buildTileZoomGuidance,
+  COPYWRITING_SYSTEM_PROMPT,
+} from "@/lib/copywriting/prompts";
 import { formatProgressMessage, formatStreamJsonEvent } from "@/lib/copywriting/cli-logs";
 import {
   type CopywritingResultDraftV1,
@@ -396,6 +400,7 @@ interface ExecuteJobParams {
     context: Pick<JobContext, "product" | "shopProfile" | "parentDraft">;
     sheetBuffer: Buffer;
     sheetManifest: EvidenceSheetResult["manifest"];
+    tileBuffers?: Array<{ position: number; id: string; buffer: Buffer }>;
   }>;
   updateProgress: (stage: string, percent: number, message: string) => Promise<unknown>;
   completeScenePrompts: (
@@ -499,10 +504,29 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
     onLog(`Claimed job (providers: ${params.providers.join(" -> ")})`, true);
     await flushProgressNow();
 
-    const { context, sheetBuffer, sheetManifest } = await params.loadContextAndSheet();
+    const { context, sheetBuffer, sheetManifest, tileBuffers } = await params.loadContextAndSheet();
     const sheetPath = path.join(dir, "contact-sheet.jpg");
     fs.writeFileSync(sheetPath, sheetBuffer);
     fs.writeFileSync(path.join(dir, "contact-sheet.json"), JSON.stringify(sheetManifest, null, 2));
+    const tilesDir = path.join(dir, "tiles");
+    if (tileBuffers && tileBuffers.length > 0) {
+      fs.mkdirSync(tilesDir, { recursive: true });
+      for (const tile of tileBuffers) {
+        const name = `tile-${String(tile.position).padStart(2, "0")}.jpg`;
+        fs.writeFileSync(path.join(tilesDir, name), tile.buffer);
+      }
+    }
+    const pinnedSizingTiles = (sheetManifest.images ?? [])
+      .filter((img) => img.sizing)
+      .map((img) => img.position);
+    const tileZoomGuidance =
+      tileBuffers && tileBuffers.length > 0
+        ? buildTileZoomGuidance({
+            tileCount: sheetManifest.images?.length ?? tileBuffers.length,
+            pinnedSizingTiles,
+            tilesDir,
+          })
+        : "";
     onLog(`Contact sheet built (${path.basename(sheetPath)})`, true);
 
     if (job.kind === "scene.prompts") {
@@ -513,6 +537,7 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
         sceneDesignTheme: context.shopProfile?.scene_design_theme,
         sceneSlots: context.shopProfile?.scene_slots,
         sheetPath,
+        tileZoomGuidance,
       });
       const promptPath = path.join(dir, "prompt.md");
       fs.writeFileSync(promptPath, `${promptInstruction}\n`);
@@ -572,6 +597,7 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
       isTweak: job.kind === "copywriting.tweak",
       parentDraft: context.parentDraft,
       targetFields: job.target_fields || [],
+      tileZoomGuidance,
     });
     const promptPath = path.join(dir, "prompt.md");
     fs.writeFileSync(
@@ -643,11 +669,14 @@ export async function processJob(
         workspaceId: job.workspace_id,
         productId: job.product_id,
         referenceImageId: context.product.reference_image_id,
+        sizingImageIds: context.product.sizing_image_ids ?? [],
+        includeTileBuffers: true,
       });
       return {
         context,
         sheetBuffer: sheet.contactSheetBuffer,
         sheetManifest: sheet.manifest,
+        tileBuffers: sheet.tileBuffers,
       };
     },
     updateProgress: (stage, percent, message) =>
@@ -775,6 +804,38 @@ export async function runHttpWorker(
           if (!ctx?.evidenceSheet?.contactSheetBase64) {
             throw new Error("Job context did not include evidenceSheet.contactSheetBase64");
           }
+          const manifestImages = ctx.evidenceSheet.manifest?.images ?? [];
+          const tileBuffers: Array<{ position: number; id: string; buffer: Buffer }> = [];
+          let tileCursor = 0;
+          const tileWorkers = Array.from(
+            { length: Math.min(6, manifestImages.length) },
+            async () => {
+              while (tileCursor < manifestImages.length) {
+                const entry = manifestImages[tileCursor++];
+                try {
+                  const tileRes = await fetchImpl(
+                    `${apiUrl}/api/workspaces/${workspaceId}/jobs/${job.id}/images/${entry.id}`,
+                    {
+                      method: "GET",
+                      headers: { Authorization: `Bearer ${token}` },
+                    }
+                  );
+                  if (tileRes.ok) {
+                    const ab = await tileRes.arrayBuffer();
+                    tileBuffers.push({
+                      position: entry.position,
+                      id: entry.id,
+                      buffer: Buffer.from(ab),
+                    });
+                  }
+                } catch {
+                  // Best-effort tile download
+                }
+              }
+            }
+          );
+          await Promise.all(tileWorkers);
+
           return {
             context: {
               product: ctx.product,
@@ -783,6 +844,7 @@ export async function runHttpWorker(
             },
             sheetBuffer: Buffer.from(ctx.evidenceSheet.contactSheetBase64, "base64"),
             sheetManifest: ctx.evidenceSheet.manifest,
+            tileBuffers,
           };
         },
         updateProgress: (stage, percent, message) =>

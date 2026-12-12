@@ -174,7 +174,7 @@ export const BUYER_COPY_BANNED_PATTERNS: Array<{ code: string; pattern: RegExp }
   {
     code: "source_attribution_in_copy",
     pattern:
-      /\b(according to supplier specifications|supplier specifications|supplier metadata|source evidence says|source evidence|listed as|not provided|intentionally omitted)\b/i,
+      /\b(according to supplier specifications|supplier specifications|supplier metadata|source evidence says|source evidence|listed as|(?:details?|specs?|specifications?|dimensions?|measurements?|information|info|data|weight|materials?|color|size)\s+(?:are\s+|is\s+)?not provided|not provided by (?:the\s+)?(?:supplier|source|seller|manufacturer)|intentionally omitted)\b/i,
   },
   {
     code: "non_selling_supplier_field_in_copy",

@@ -5,6 +5,7 @@ export type PromptPackExportMode = "flow-agent" | "flow" | "separate";
 export interface FlowAgentBrief {
   agentInstructions: string;
   batchPrompt: string;
+  allInOnePrompt: string;
   videoPrompt: string;
 }
 
@@ -39,6 +40,7 @@ export function buildFlowAgentBrief(params: BuildFlowAgentBriefParams): FlowAgen
     "1. Strict Product Lock: Preserve the exact geometry, proportions, printed text, labels, logos, colors, and surface finish of the uploaded reference ingredient (@00-reference-main). Never invent, distort, or rebrand product details.",
     "2. Standalone Full-Frame Photos Only: Generate each requested shot as its own separate, full-bleed Etsy listing photograph. NEVER combine shots into a grid, collage, split-panel, or contact sheet.",
     "3. Clean Commercial Presentation: No added watermarks, promotional badges, text overlays, or borders. Use realistic natural lighting, authentic shadows, and true-to-life scale.",
+    "4. Original Scene Only (Discard Reference Background): Extract ONLY the physical product from the reference photos. Completely discard and replace the reference photo's room, walls, flooring, props, camera angle, and lighting with a brand-new original interior matching each shot prompt — never copy or closely mimic the supplier's room staging.",
   ].join("\n");
 
   const shotList = params.prompts.map(
@@ -65,9 +67,12 @@ export function buildFlowAgentBrief(params: BuildFlowAgentBriefParams): FlowAgen
     "Shallow depth of field, clean editorial Etsy listing video, ambient/silent, no text overlays or logos.",
   ].join(" ");
 
+  const allInOnePrompt = `${agentInstructions}\n\n${batchPrompt}`;
+
   return {
     agentInstructions,
     batchPrompt,
+    allInOnePrompt,
     videoPrompt,
   };
 }
@@ -105,7 +110,7 @@ export function buildCloudScenePrompt(params: BuildCloudScenePromptParams): stri
       : []),
     "1. Strict Product Lock: Preserve the exact geometry, proportions, printed text, labels, logos, colors, and surface finish of the reference product. Never invent, distort, or rebrand product details.",
     "2. Standalone Full-Frame Photo Only: Render one clean, full-bleed Etsy listing photograph — never a grid, collage, split-panel, watermark, or text overlay.",
-    "3. Scene Freedom: Follow the scene direction below for setting, camera angle, and lighting without forcing the same room across shots.",
+    "3. Original Scene Only (Discard Reference Background): Extract ONLY the physical product and completely replace the reference background, room, flooring, props, and lighting with a fresh, original setting following the scene direction below.",
   ];
 
   return `${headerLines.join("\n")}\n\nSCENE DIRECTION:\n${params.shotPrompt.trim()}`;

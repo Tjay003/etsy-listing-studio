@@ -29,6 +29,7 @@ import type {
 } from "@/lib/domain/contracts";
 import { validateCopywritingDraft } from "@/lib/domain/contracts";
 import { evaluateListingQuality } from "@/lib/copywriting/quality-eval";
+import { checklistItems } from "@/lib/copywriting/checklist";
 import type {
   AuditPolishResult,
   ListingDraftRecord,
@@ -285,6 +286,7 @@ export function CopywriterPane({
   );
 
   const hasBlockingIssues = liveIssues.some((i) => i.severity === "blocking");
+  const checklist = checklistItems(liveIssues);
 
   // Handler: Reset all built versions, jobs, and scenes for this product
   const handleResetVersions = async () => {
@@ -939,14 +941,16 @@ export function CopywriterPane({
             )}
             {tags.length}/13 unique tags ≤ 20
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Check size={14} className="stroke-[3]" />
-            0 banned phrases
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Check size={14} className="stroke-[3]" />
-            Category set
-          </span>
+          {[checklist.bannedPhrases, checklist.category].map((item) => (
+            <span key={item.label} className="inline-flex items-center gap-1.5">
+              {item.ok ? (
+                <Check size={14} className="stroke-[3]" />
+              ) : (
+                <AlertTriangle size={14} className="stroke-[3]" />
+              )}
+              {item.label}
+            </span>
+          ))}
         </div>
       )}
 

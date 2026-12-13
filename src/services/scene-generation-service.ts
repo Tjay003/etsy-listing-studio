@@ -45,6 +45,8 @@ export interface SceneVariantRecord {
   format: "jpeg" | "png" | "webp";
   scrub_audit: ScrubAudit;
   approved: boolean;
+  position: number | null;
+  alt_text: string | null;
   created_at: string;
 }
 

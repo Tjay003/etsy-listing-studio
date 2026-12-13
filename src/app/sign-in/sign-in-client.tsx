@@ -18,11 +18,20 @@ const PERKS = [
 interface SignInClientProps {
   initialError?: string;
   postSignInPath: string;
+  /** Validated same-origin path to return to after sign-in, if any. */
+  nextPath?: string | null;
+}
+
+/** Auth callback URL; carries `next` so magic-link and OAuth logins return there too. */
+function callbackUrl(nextPath: string | null | undefined): string {
+  const base = `${window.location.origin}/auth/callback`;
+  return nextPath ? `${base}?next=${encodeURIComponent(nextPath)}` : base;
 }
 
 export default function SignInClient({
   initialError,
   postSignInPath,
+  nextPath,
 }: SignInClientProps) {
   const router = useRouter();
   const [mode, setMode] = useState<Mode>("password");
@@ -48,7 +57,7 @@ export default function SignInClient({
       if (mode === "magic") {
         const { error: err } = await supabase.auth.signInWithOtp({
           email,
-          options: { emailRedirectTo: `${window.location.origin}/auth/callback` },
+          options: { emailRedirectTo: callbackUrl(nextPath) },
         });
         if (err) throw err;
         setNotice("Check your inbox for the sign-in link.");
@@ -84,7 +93,7 @@ export default function SignInClient({
       const { error: err } = await supabase.auth.signInWithOAuth({
         provider: "discord",
         options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
+          redirectTo: callbackUrl(nextPath),
           scopes: "identify email",
         },
       });

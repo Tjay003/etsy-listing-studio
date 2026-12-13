@@ -40,6 +40,6 @@ export function sheetResyncToast(result: { ok: boolean; message: string }): {
     ? { tone: "ok", title: "Sheet row updated" }
     : {
         tone: "error",
-        title: `Sheet row not updated: ${result.message}. It is pending on the Sheets page.`,
+        title: `Sheet row not updated: ${result.message.trim().replace(/[.!?]+$/, "")}. It is pending on the Sheets page.`,
       };
 }

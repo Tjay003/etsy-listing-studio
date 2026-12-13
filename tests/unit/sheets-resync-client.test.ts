@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { resyncSheetRow } from "@/lib/sheets-resync-client";
+import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
 
 describe("resyncSheetRow", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -51,5 +51,11 @@ describe("resyncSheetRow", () => {
     const res = await resyncSheetRow("ws-1", "prod-1");
 
     expect(res).toEqual({ ok: false, message: "Failed to fetch" });
+  });
+
+  it("does not double the full stop when the server message already ends with one", () => {
+    expect(sheetResyncToast({ ok: false, message: "Please add the Webhook URL in Shop Profile Settings." }).title).toBe(
+      "Sheet row not updated: Please add the Webhook URL in Shop Profile Settings. It is pending on the Sheets page."
+    );
   });
 });

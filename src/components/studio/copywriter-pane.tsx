@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useEffect, useMemo } from "react";
+import { useState, useTransition, useEffect, useMemo, useId } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -131,6 +131,9 @@ export function CopywriterPane({
 
   // Active draft selection
   const currentDraft = drafts[selectedVersionIndex] || null;
+
+  // Ids that tie each visible field heading to its input (label htmlFor)
+  const fieldId = useId();
 
   // Local editable draft state for instant live editing & validation
   const [title, setTitle] = useState(currentDraft?.title || "");
@@ -1107,7 +1110,10 @@ export function CopywriterPane({
         {/* Title Section */}
         <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+            <label
+              htmlFor={`${fieldId}-title`}
+              className="font-display text-xs font-bold uppercase tracking-wider text-muted"
+            >
               Etsy SEO Title
             </label>
             <div className="flex items-center gap-2">
@@ -1144,6 +1150,7 @@ export function CopywriterPane({
             </div>
           </div>
           <textarea
+            id={`${fieldId}-title`}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             rows={2}
@@ -1157,6 +1164,7 @@ export function CopywriterPane({
               <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
+                aria-label="Instruction for title rewrite"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Lead with MagSafe, drop the word Shockproof"
@@ -1177,7 +1185,10 @@ export function CopywriterPane({
         {/* Category Section */}
         <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+            <label
+              htmlFor={`${fieldId}-category`}
+              className="font-display text-xs font-bold uppercase tracking-wider text-muted"
+            >
               Category
             </label>
             <div className="flex items-center gap-1.5">
@@ -1208,6 +1219,7 @@ export function CopywriterPane({
             </div>
           </div>
           <input
+            id={`${fieldId}-category`}
             type="text"
             value={category}
             onChange={(e) => setCategory(e.target.value)}
@@ -1219,6 +1231,7 @@ export function CopywriterPane({
               <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
+                aria-label="Instruction for category rewrite"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Switch to Home & Living > Kitchen"
@@ -1239,7 +1252,10 @@ export function CopywriterPane({
         {/* Buyer-facing Description Section */}
         <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+            <label
+              htmlFor={`${fieldId}-description`}
+              className="font-display text-xs font-bold uppercase tracking-wider text-muted"
+            >
               Buyer-Facing Description
             </label>
             <div className="flex items-center gap-2">
@@ -1277,6 +1293,7 @@ export function CopywriterPane({
             </div>
           </div>
           <textarea
+            id={`${fieldId}-description`}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={6}
@@ -1289,6 +1306,7 @@ export function CopywriterPane({
               <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
+                aria-label="Instruction for description rewrite"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Emphasize gift packaging and care instructions"
@@ -1365,6 +1383,7 @@ export function CopywriterPane({
               <div className="inline-flex items-center gap-1">
                 <input
                   type="text"
+                  aria-label="Add tag"
                   value={newTagInput}
                   onChange={(e) => setNewTagInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
@@ -1380,6 +1399,7 @@ export function CopywriterPane({
               <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
+                aria-label="Instruction for tags rewrite"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Add long-tail keywords for holiday gifting"

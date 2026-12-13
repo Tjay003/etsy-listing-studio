@@ -1625,6 +1625,7 @@ export function CatalogClientView({
             />
             <input
               type="text"
+              aria-label="Search products"
               value={search}
               onChange={(e) => {
                 const next = e.target.value;

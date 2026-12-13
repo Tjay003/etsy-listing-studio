@@ -6,8 +6,12 @@ import path from "node:path";
 import dotenv from "dotenv";
 import WebSocket from "ws";
 
-dotenv.config({ path: ".env.local" });
-dotenv.config();
+// Load hosted credentials only when run as a CLI. Unit tests import this module,
+// and they must never see .env.local (it holds production keys).
+if (!process.env.VITEST) {
+  dotenv.config({ path: ".env.local" });
+  dotenv.config();
+}
 
 if (typeof globalThis.WebSocket === "undefined") {
   globalThis.WebSocket = WebSocket as unknown as typeof globalThis.WebSocket;

@@ -13,3 +13,7 @@ supabase/.branches
 .vercel
 .env*
 !.env.example
+
+# verify-etsy-studio skill: instance state/build cache and run evidence
+.verify/
+.verify-evidence/

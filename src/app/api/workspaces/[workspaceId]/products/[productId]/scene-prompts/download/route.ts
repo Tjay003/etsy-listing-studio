@@ -4,6 +4,7 @@ import type { PromptPackExportMode } from "@/lib/scene-flow-agent";
 import { sortImagesForEvidenceSheet } from "@/services/evidence-sheet";
 import {
   buildPromptPackZip,
+  extractSlotTemplates,
   getLatestScenePromptPack,
   type PromptPackImageSource,
 } from "@/services/scene-prompt-service";
@@ -45,7 +46,7 @@ export async function GET(
         .order("sort_index", { ascending: true }),
       authCtx.client
         .from("source_products")
-        .select("title, reference_image_id")
+        .select("title, reference_image_id, shop_profile_id")
         .eq("workspace_id", params.workspaceId)
         .eq("id", params.productId)
         .maybeSingle(),
@@ -70,11 +71,25 @@ export async function GET(
       fallbackRefId
     ).map((img) => img.id);
 
+    let slotTemplates: ReturnType<typeof extractSlotTemplates> = [];
+    if (prodRes.data?.shop_profile_id) {
+      const { data: shopRow } = await authCtx.client
+        .from("shop_profiles")
+        .select("scene_slots")
+        .eq("workspace_id", params.workspaceId)
+        .eq("id", prodRes.data.shop_profile_id)
+        .maybeSingle();
+      slotTemplates = extractSlotTemplates(
+        (shopRow?.scene_slots as Array<Record<string, unknown>> | null) ?? null
+      );
+    }
+
     const result = await buildPromptPackZip(pack, imagesById, mode, undefined, {
       productTitle: prodRes.data?.title ?? null,
       fallbackReferenceImageId: fallbackRefId,
       orderedImageIds,
       workspaceId: authCtx.workspaceId,
+      slotTemplates,
     });
 
     return new Response(new Uint8Array(result.zipBuffer), {

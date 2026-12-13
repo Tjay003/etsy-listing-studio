@@ -24,6 +24,7 @@ interface AdminDashboardClientProps {
 }
 
 const PRESET_GRANTS = [250, 500, 1000] as const;
+const PAGE_SIZE = 25;
 
 const dateTimeFormatter = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -48,6 +49,7 @@ export default function AdminDashboardClient({
   const [workspaces, setWorkspaces] =
     useState<AdminWorkspaceRow[]>(initialWorkspaces);
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(0);
 
   // Grant / Adjust Modal state
   const [adjustTarget, setAdjustTarget] = useState<AdminWorkspaceRow | null>(
@@ -77,6 +79,11 @@ export default function AdminDashboardClient({
         w.workspaceId.toLowerCase().includes(q)
     );
   }, [workspaces, search]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredWorkspaces.length / PAGE_SIZE));
+  const currentPage = Math.min(page, pageCount - 1);
+  const pageStart = currentPage * PAGE_SIZE;
+  const pageWorkspaces = filteredWorkspaces.slice(pageStart, pageStart + PAGE_SIZE);
 
   const budgetPct =
     summary.monthlyBudgetUsd > 0
@@ -254,7 +261,10 @@ export default function AdminDashboardClient({
             <input
               type="search"
               value={search}
-              onChange={(e) => setSearch(e.target.value)}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(0);
+              }}
               placeholder="Search email, Discord, or workspace..."
               aria-label="Search workspaces"
               className="w-full rounded-control border-2 border-line bg-bg py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted focus-ring"
@@ -283,7 +293,7 @@ export default function AdminDashboardClient({
                   </td>
                 </tr>
               ) : (
-                filteredWorkspaces.map((ws) => (
+                pageWorkspaces.map((ws) => (
                   <tr key={ws.workspaceId} className="border-t-chip border-hair">
                     <td className="px-5 py-3">
                       <div className="font-semibold text-ink">
@@ -330,6 +340,39 @@ export default function AdminDashboardClient({
             </tbody>
           </table>
         </div>
+
+        {filteredWorkspaces.length > PAGE_SIZE && (
+          <nav
+            aria-label="Workspaces pagination"
+            className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3 text-sm"
+          >
+            <span className="font-mono text-xs text-muted">
+              {pageStart + 1}–{pageStart + pageWorkspaces.length} of{" "}
+              {filteredWorkspaces.length.toLocaleString("en-US")}
+            </span>
+            <div className="inline-flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPage(currentPage - 1)}
+                disabled={currentPage === 0}
+                className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50"
+              >
+                Previous
+              </button>
+              <span className="font-mono text-xs">
+                Page {currentPage + 1} / {pageCount}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPage(currentPage + 1)}
+                disabled={currentPage >= pageCount - 1}
+                className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50"
+              >
+                Next
+              </button>
+            </div>
+          </nav>
+        )}
       </section>
 
       {/* Grant / Adjust Credits Modal */}

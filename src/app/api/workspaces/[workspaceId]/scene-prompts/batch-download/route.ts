@@ -5,6 +5,7 @@ import type { ScenePromptPackPayload } from "@/lib/domain/contracts";
 import { sortImagesForEvidenceSheet } from "@/services/evidence-sheet";
 import {
   buildBatchFlowAgentZip,
+  extractSlotTemplates,
   type BatchFlowAgentZipEntry,
   type PromptPackImageSource,
 } from "@/services/scene-prompt-service";
@@ -43,7 +44,7 @@ export async function POST(
     const [prodRes, imgRes, packRes] = await Promise.all([
       authCtx.client
         .from("source_products")
-        .select("id, item_number, title, reference_image_id")
+        .select("id, item_number, title, reference_image_id, shop_profile_id")
         .eq("workspace_id", params.workspaceId)
         .in("id", productIds)
         .order("item_number", { ascending: true }),
@@ -88,7 +89,31 @@ export async function POST(
     for (const row of packRes.data || []) {
       const pid = row.product_id as string;
       if (!latestPackByProduct.has(pid)) {
-        latestPackByProduct.set(pid, row as ScenePromptPackPayload);
+        latestPackByProduct.set(pid, row as unknown as ScenePromptPackPayload);
+      }
+    }
+
+    const shopIds = Array.from(
+      new Set(
+        (prodRes.data || [])
+          .map((p) => p.shop_profile_id as string | null)
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    const templatesByShopId = new Map<string, ReturnType<typeof extractSlotTemplates>>();
+    if (shopIds.length > 0) {
+      const { data: shops } = await authCtx.client
+        .from("shop_profiles")
+        .select("id, scene_slots")
+        .eq("workspace_id", params.workspaceId)
+        .in("id", shopIds);
+      for (const s of shops || []) {
+        templatesByShopId.set(
+          s.id as string,
+          extractSlotTemplates(
+            (s.scene_slots as Array<Record<string, unknown>> | null) ?? null
+          )
+        );
       }
     }
 
@@ -109,6 +134,9 @@ export async function POST(
         pack: latestPackByProduct.get(pid) ?? null,
         imagesById: imagesByProduct.get(pid) ?? new Map(),
         workspaceId: authCtx.workspaceId,
+        slotTemplates: p.shop_profile_id
+          ? templatesByShopId.get(p.shop_profile_id as string) ?? []
+          : [],
       };
     });
 

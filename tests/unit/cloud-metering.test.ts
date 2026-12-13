@@ -252,7 +252,7 @@ async function seedQueuedJob(db: Db): Promise<string> {
     .insert({ workspace_id: "ws-1", product_id: "prod-1", kind: "copywriting.create", status: "queued", target_fields: [] })
     .select()
     .single();
-  return data.id;
+  return data!.id;
 }
 
 describe("usage-based cloud metering", () => {
@@ -436,6 +436,31 @@ describe("usage-based cloud metering", () => {
     expect(jobs[0].error).toMatch(/validation failed/i);
     expect(ledger).toHaveLength(0);
     expect(wallet.topup_credits_balance).toBe(100);
+  });
+
+  it("retries once with a repair hint when the first draft is missing category or tags", async () => {
+    const { db, jobs, ledger } = createMockMeteringDb({
+      copywritingMode: "direct_api",
+      initialCredits: 100,
+    });
+
+    process.env.GEMINI_API_KEY = "test-key";
+    process.env.VITEST_MOCK_FETCH = "true";
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        geminiResponse({ ...validListing(), category: "", tags: [] })
+      )
+      .mockResolvedValueOnce(geminiResponse(validListing()));
+
+    const job = await enqueueCopywritingJob(db, "ws-1", { productId: "prod-1" });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    const secondBody = JSON.parse(String(fetchSpy.mock.calls[1]?.[1]?.body));
+    expect(secondBody.contents[0].parts[0].text).toContain("VALIDATION REPAIR REQUIRED");
+    expect(job.status).toBe("completed");
+    expect(jobs[0].status).toBe("completed");
+    expect(ledger).toHaveLength(1);
   });
 
   it("releases the reservation and charges nothing when saving the draft fails", async () => {

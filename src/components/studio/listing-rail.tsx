@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
-import { CheckSquare, Download, Loader2, Sparkles, Square, X } from "lucide-react";
+import { Check, CheckSquare, Download, Loader2, Sparkles, Square, X } from "lucide-react";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 import { SupplierImage } from "@/components/supplier-image";
 
@@ -86,12 +87,14 @@ export function ListingRailContent({
   activeProductId,
   onNavigate,
   onClose,
+  onProductsApproved,
 }: {
   workspaceId?: string;
   products: StudioRailProduct[];
   activeProductId: string;
   onNavigate?: () => void;
   onClose?: () => void;
+  onProductsApproved?: (productIds: string[]) => void;
 }) {
   const [filter, setFilter] = useState<RailFilter>("all");
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -99,7 +102,23 @@ export function ListingRailContent({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isBatchQueueing, setIsBatchQueueing] = useState(false);
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
+  const [isBatchApproving, setIsBatchApproving] = useState(false);
   const [batchNotice, setBatchNotice] = useState<string | null>(null);
+  const [approvalSummary, setApprovalSummary] = useState<{
+    approvedItems: StudioRailProduct[];
+    skippedCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!approvalSummary) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setApprovalSummary(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [approvalSummary]);
 
   useEffect(() => {
     setPendingId(null);
@@ -111,6 +130,59 @@ export function ListingRailContent({
     () => products.filter((item) => matchesFilter(item, filter)),
     [products, filter]
   );
+
+  const approvableSelectedIds = useMemo(
+    () =>
+      selectedIds.filter((id) => {
+        const p = products.find((item) => item.id === id);
+        return Boolean(p?.latestDraft && p.latestDraft.review_status !== "approved");
+      }),
+    [selectedIds, products]
+  );
+
+  async function handleRailBatchApprove() {
+    if (!workspaceId || approvableSelectedIds.length === 0) return;
+    setIsBatchApproving(true);
+    setBatchNotice(null);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/batch-approve`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ productIds: approvableSelectedIds }),
+        }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error || `Batch approve failed (${res.status})`);
+      }
+      const approvedIds: string[] = Array.isArray(data.approvedProductIds)
+        ? data.approvedProductIds
+        : [];
+      const approvedSet = new Set(approvedIds);
+      if (approvedIds.length > 0) {
+        onProductsApproved?.(approvedIds);
+        setSelectedIds((prev) => prev.filter((id) => !approvedSet.has(id)));
+      }
+      const skipped = Number(data.skippedCount ?? 0);
+      setApprovalSummary({
+        approvedItems: products.filter((p) => approvedSet.has(p.id)),
+        skippedCount: skipped,
+      });
+      setBatchNotice(
+        skipped > 0
+          ? `Approved ${approvedIds.length} listing(s) · ${skipped} skipped.`
+          : `Approved ${approvedIds.length} listing(s).`
+      );
+    } catch (err) {
+      setBatchNotice(
+        err instanceof Error ? err.message : "Failed to approve listings."
+      );
+    } finally {
+      setIsBatchApproving(false);
+    }
+  }
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -270,7 +342,7 @@ export function ListingRailContent({
       <div
         role="group"
         aria-label="Filter studio listings"
-        className="flex flex-wrap gap-1 border-b border-hair px-3 py-2 bg-bg-2/50"
+        className="flex flex-wrap items-center gap-1 border-b border-hair px-3 py-2 bg-bg-2/50"
       >
         {FILTER_OPTIONS.map((opt) => {
           const isActive = filter === opt.id;
@@ -290,6 +362,22 @@ export function ListingRailContent({
             </button>
           );
         })}
+        {workspaceId &&
+          !selectMode &&
+          filter === "needs_review" &&
+          filteredProducts.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectMode(true);
+                setSelectedIds(filteredProducts.map((p) => p.id));
+                setBatchNotice(null);
+              }}
+              className="ml-auto font-mono text-[10px] font-bold text-ink underline hover:opacity-80 cursor-pointer"
+            >
+              Select all ({filteredProducts.length})
+            </button>
+          )}
       </div>
 
       {/* Compact listing rows */}
@@ -323,7 +411,7 @@ export function ListingRailContent({
                 <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="font-mono text-[11px] font-bold text-ink shrink-0">
-                      #{formatItemNumber(item.item_number)}
+                      {formatItemNumber(item.item_number)}
                     </span>
                     <CopyStatusChip item={item} />
                   </div>
@@ -391,6 +479,24 @@ export function ListingRailContent({
               </button>
             </div>
           )}
+          <button
+            type="button"
+            onClick={handleRailBatchApprove}
+            disabled={approvableSelectedIds.length === 0 || isBatchApproving}
+            className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-control border-2 border-line bg-ok-bg px-2 font-display text-[11px] font-bold text-ok-fg shadow-hard-xs hover:opacity-90 disabled:opacity-50 cursor-pointer"
+            title="Approve latest copy draft for selected listings"
+          >
+            {isBatchApproving ? (
+              <Loader2 size={12} className="animate-spin" />
+            ) : (
+              <Check size={12} strokeWidth={2.75} />
+            )}
+            <span>
+              {approvableSelectedIds.length > 0
+                ? `Approve Selected (${approvableSelectedIds.length})`
+                : "Approve Selected"}
+            </span>
+          </button>
           <div className="grid grid-cols-2 gap-1.5">
             <button
               type="button"
@@ -423,6 +529,97 @@ export function ListingRailContent({
           </div>
         </div>
       )}
+
+      {approvalSummary &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4"
+            onClick={() => setApprovalSummary(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="batch-approval-summary-title"
+              className="w-full max-w-md overflow-hidden rounded-card border-2 border-line bg-card text-ink shadow-hard-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-3 border-b-2 border-line bg-bg-2 px-4 py-3">
+                <div className="flex items-center gap-2.5">
+                  <span className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-line bg-ok-bg text-ok-fg">
+                    <Check size={15} strokeWidth={2.75} aria-hidden="true" />
+                  </span>
+                  <h3
+                    id="batch-approval-summary-title"
+                    className="font-display text-sm font-bold text-ink"
+                  >
+                    Approved {approvalSummary.approvedItems.length} listing
+                    {approvalSummary.approvedItems.length === 1 ? "" : "s"}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setApprovalSummary(null)}
+                  aria-label="Close approval summary"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-control border border-line bg-card text-ink hover:bg-accent-soft cursor-pointer"
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+
+              <div className="max-h-[55vh] space-y-2 overflow-y-auto p-4">
+                {approvalSummary.approvedItems.length === 0 ? (
+                  <p className="text-xs text-muted">
+                    No listings had an unapproved copy draft.
+                  </p>
+                ) : (
+                  approvalSummary.approvedItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center gap-2.5 rounded-control border-2 border-line bg-bg p-2"
+                    >
+                      <SupplierImage
+                        src={item.thumbnailUrl}
+                        alt=""
+                        width={36}
+                        height={36}
+                        className="h-9 w-9 shrink-0 rounded-sm border border-line object-cover"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="font-mono text-[11px] font-bold text-ink">
+                          {formatItemNumber(item.item_number)}
+                        </div>
+                        <div className="truncate text-xs font-semibold text-ink">
+                          {item.title}
+                        </div>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-line bg-ok-bg px-2 py-0.5 font-mono text-[10px] font-bold text-ok-fg">
+                        <Check size={10} strokeWidth={2.75} aria-hidden="true" />
+                        Approved
+                      </span>
+                    </div>
+                  ))
+                )}
+                {approvalSummary.skippedCount > 0 && (
+                  <p className="pt-1 text-[11px] font-medium text-muted">
+                    {approvalSummary.skippedCount} item(s) skipped (no copy draft yet).
+                  </p>
+                )}
+              </div>
+
+              <div className="flex justify-end border-t-2 border-line bg-bg-2 px-4 py-2.5">
+                <button
+                  type="button"
+                  onClick={() => setApprovalSummary(null)}
+                  className="btn-primary min-h-[34px] px-4 text-xs"
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

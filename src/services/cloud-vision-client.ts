@@ -16,6 +16,10 @@ export type VisionTextRequest = {
   prompt: string;
   images: VisionImage[];
   temperature: number;
+  /** Optional Gemini responseSchema for structured JSON output. */
+  responseSchema?: Record<string, unknown>;
+  /** Optional OpenAI Structured Outputs json_schema (strict: true). */
+  openAiJsonSchema?: { name: string; schema: Record<string, unknown> };
   /** Share one deadline across fallbacks (see providerDeadline). */
   signal: AbortSignal;
 };
@@ -42,7 +46,11 @@ export async function callGeminiVisionText(
           ? { systemInstruction: { parts: [{ text: req.systemPrompt }] } }
           : {}),
         contents: [{ parts }],
-        generationConfig: { responseMimeType: "application/json", temperature: req.temperature },
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: req.temperature,
+          ...(req.responseSchema ? { responseSchema: req.responseSchema } : {}),
+        },
       }),
       signal: req.signal,
     }
@@ -75,7 +83,16 @@ export async function callOpenAiVisionText(
     body: JSON.stringify({
       model,
       temperature: req.temperature,
-      response_format: { type: "json_object" },
+      response_format: req.openAiJsonSchema
+        ? {
+            type: "json_schema",
+            json_schema: {
+              name: req.openAiJsonSchema.name,
+              strict: true,
+              schema: req.openAiJsonSchema.schema,
+            },
+          }
+        : { type: "json_object" },
       messages: [
         ...(req.systemPrompt ? [{ role: "system", content: req.systemPrompt }] : []),
         {

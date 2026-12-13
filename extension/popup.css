@@ -81,6 +81,28 @@ body {
   letter-spacing: -0.01em;
 }
 
+.btn-header-clipper {
+  height: 28px;
+  padding: 0 10px;
+  border: 2px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 11px;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--shadow);
+}
+
+.btn-header-clipper:hover {
+  background: var(--accent-soft);
+}
+
+.btn-header-clipper:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--shadow);
+}
+
 .synced-badge {
   display: inline-flex;
   align-items: center;

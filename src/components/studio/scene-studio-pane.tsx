@@ -21,6 +21,8 @@ import {
   Film,
   Zap,
   Wallet,
+  ZoomIn,
+  ZoomOut,
 } from "lucide-react";
 import {
   buildCloudScenePrompt,
@@ -68,6 +70,7 @@ export interface StudioProduct {
   item_number_formatted?: string;
   title: string;
   reference_image_id: string | null;
+  sizing_image_ids?: string[];
   edited_photos_ready: boolean;
   images?: StudioProductImage[];
 }
@@ -172,6 +175,36 @@ export function SceneStudioPane({
   const [isAutoBuilding, setIsAutoBuilding] = useState<boolean>(false);
   const [autoBuildProgress, setAutoBuildProgress] =
     useState<CloudAutoBuildProgress | null>(null);
+  const [actionMenuOpen, setActionMenuOpen] = useState(false);
+  const [cloudHeaderAction, setCloudHeaderAction] = useState<"auto-build" | "copy-i2i-only">(
+    "auto-build"
+  );
+  const [flowHeaderAction, setFlowHeaderAction] = useState<
+    "suggest-cloud" | "copy-i2i-cloud" | "suggest-cli"
+  >(() =>
+    cloudCopyEnabled && copywritingMode === "direct_api"
+      ? "suggest-cloud"
+      : "suggest-cli"
+  );
+  const actionMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!actionMenuOpen) return;
+    const handleMouseDown = (e: MouseEvent) => {
+      if (actionMenuRef.current && !actionMenuRef.current.contains(e.target as Node)) {
+        setActionMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setActionMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleMouseDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleMouseDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [actionMenuOpen]);
 
   // Scene Variants State
   const [variants, setVariants] = useState<SceneVariantRecord[]>(initialVariants);
@@ -181,6 +214,28 @@ export function SceneStudioPane({
 
   // Compare Modal
   const [compareVariant, setCompareVariant] = useState<SceneVariantRecord | null>(null);
+  const [compareRefId, setCompareRefId] = useState<string>("");
+  const [compareZoom, setCompareZoom] = useState<number>(1);
+
+  const openCompareModal = useCallback(
+    (variant: SceneVariantRecord) => {
+      setCompareVariant(variant);
+      setCompareZoom(1);
+      setCompareRefId(selectedReferenceId || images[0]?.id || "");
+    },
+    [selectedReferenceId, images]
+  );
+
+  useEffect(() => {
+    if (!compareVariant) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCompareVariant(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [compareVariant]);
 
   // Action loading states
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
@@ -742,7 +797,10 @@ export function SceneStudioPane({
                   type="button"
                   role="tab"
                   aria-selected={promptMode === "separate"}
-                  onClick={() => setPromptMode("separate")}
+                  onClick={() => {
+                    setActionMenuOpen(false);
+                    setPromptMode("separate");
+                  }}
                   className={`inline-flex items-center gap-1.5 h-8 px-2.5 font-display text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     promptMode === "separate"
                       ? "bg-ink text-bg"
@@ -756,7 +814,10 @@ export function SceneStudioPane({
                   type="button"
                   role="tab"
                   aria-selected={promptMode === "flow-agent"}
-                  onClick={() => setPromptMode("flow-agent")}
+                  onClick={() => {
+                    setActionMenuOpen(false);
+                    setPromptMode("flow-agent");
+                  }}
                   className={`inline-flex items-center gap-1.5 h-8 px-2.5 font-display text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
                     promptMode === "flow-agent"
                       ? "bg-ink text-bg"
@@ -770,162 +831,185 @@ export function SceneStudioPane({
             )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {promptJob && (
-              <button
-                type="button"
-                onClick={() => setPromptFlowModalOpen(true)}
-                className="btn-secondary min-h-[38px] px-3 text-xs"
-                title="Inspect AI Flow & Live CLI activity for prompt suggestions"
-              >
-                <Terminal size={14} />
-                <span>AI Flow</span>
-              </button>
-            )}
-            {promptMode === "separate" && scenesEnabled ? (
-              <>
-                {cloudCopyEnabled && (
+          {(() => {
+            const isCloudTab = promptMode === "separate" && scenesEnabled;
+            const isHeaderBusy = isAutoBuilding || isSuggestingPrompts || isPromptJobActive;
+            const headerActions = isCloudTab
+              ? [
+                  {
+                    id: "auto-build",
+                    label: "Auto-Build",
+                    badge: "Full",
+                    title: "1-Click Cloud Auto-Build: Copy + Scene Prompts + Render & Auto-Clean Images",
+                    Icon: Zap,
+                    run: () => void handleCloudAutoBuild({ skipImages: false }),
+                  },
+                  ...(cloudCopyEnabled
+                    ? [
+                        {
+                          id: "copy-i2i-only",
+                          label: "Copy + I2I Only",
+                          badge: "No img",
+                          title: "Cloud Copy + I2I Scene Prompts only (~6 credits, skips AI image rendering)",
+                          Icon: Wand2,
+                          run: () => void handleCloudAutoBuild({ skipImages: true }),
+                        },
+                      ]
+                    : []),
+                ]
+              : cloudCopyEnabled
+                ? [
+                    {
+                      id: "suggest-cloud",
+                      label: "Suggest I2I (Cloud)",
+                      badge: "Cloud",
+                      title: "Plan 4 I2I Scene Prompts in Cloud (~2 cr, no local CLI worker needed)",
+                      Icon: Sparkles,
+                      run: () => void handleSuggestPrompts("cloud"),
+                    },
+                    {
+                      id: "copy-i2i-cloud",
+                      label: "Copy + I2I (Cloud)",
+                      badge: "Full text",
+                      title: "Run Cloud SEO Copy + 4 I2I Scene Prompts without AI image rendering (~6 cr)",
+                      Icon: Wand2,
+                      run: () => void handleCloudAutoBuild({ skipImages: true }),
+                    },
+                    {
+                      id: "suggest-cli",
+                      label: "Suggest I2I ($0 CLI)",
+                      badge: "$0",
+                      title: "Queue I2I prompts to your local CLI worker ($0)",
+                      Icon: Terminal,
+                      run: () => void handleSuggestPrompts("cli"),
+                    },
+                  ]
+                : [
+                    {
+                      id: "suggest-cli",
+                      label: "Suggest I2I ($0)",
+                      badge: "$0",
+                      title: "Queue I2I prompts to your local CLI worker ($0)",
+                      Icon: Sparkles,
+                      run: () => void handleSuggestPrompts("cli"),
+                    },
+                  ];
+
+            const selectedId = isCloudTab ? cloudHeaderAction : flowHeaderAction;
+            const activeAction =
+              headerActions.find((a) => a.id === selectedId) ?? headerActions[0];
+            const ActiveIcon = activeAction.Icon;
+            const busyText = isAutoBuilding
+              ? "Auto-Building..."
+              : isPromptJobActive && promptJob?.progress_percent
+                ? `Scanning ${promptJob.progress_percent}%`
+                : isCloudTab
+                  ? "Planning..."
+                  : "Scanning...";
+
+            return (
+              <div className="flex items-center gap-2">
+                {promptJob && (
                   <button
                     type="button"
-                    onClick={() => void handleCloudAutoBuild({ skipImages: true })}
-                    disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
-                    title="Cloud Copy + I2I Scene Prompts only (~6 credits, skips 164-cr AI image rendering)"
-                    className="btn-secondary min-h-[38px] px-3 text-xs"
+                    onClick={() => setPromptFlowModalOpen(true)}
+                    className="btn-secondary min-h-[38px] w-[38px] px-0 text-xs"
+                    title="AI Flow Logs"
+                    aria-label="Inspect AI Flow & Live CLI activity"
                   >
-                    <Wand2 size={14} aria-hidden="true" />
-                    <span>Copy + I2I Only</span>
+                    <Terminal size={15} aria-hidden="true" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => void handleCloudAutoBuild({ skipImages: false })}
-                  disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
-                  title="1-Click Cloud Auto-Build: Copy + Scene Prompts + Render & Auto-Clean Images"
-                  className="btn-primary min-h-[38px] px-3.5 text-xs"
-                >
-                  {isAutoBuilding ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      <span>Auto-Building...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Zap size={14} />
-                      <span>Auto-Build (Cloud)</span>
-                    </>
+
+                <div ref={actionMenuRef} className="relative">
+                  <div className="inline-flex items-stretch overflow-hidden rounded-control border-2 border-line bg-accent text-accent-on shadow-hard-sm">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActionMenuOpen(false);
+                        activeAction.run();
+                      }}
+                      disabled={isHeaderBusy || images.length === 0}
+                      title={activeAction.title}
+                      className="inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 px-3 text-xs font-bold whitespace-nowrap hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {isHeaderBusy ? (
+                        <>
+                          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                          <span>{busyText}</span>
+                        </>
+                      ) : (
+                        <>
+                          <ActiveIcon size={14} aria-hidden="true" />
+                          <span>{activeAction.label}</span>
+                        </>
+                      )}
+                    </button>
+
+                    {headerActions.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setActionMenuOpen((prev) => !prev)}
+                        disabled={isHeaderBusy || images.length === 0}
+                        aria-label="Choose build action"
+                        aria-haspopup="menu"
+                        aria-expanded={actionMenuOpen}
+                        className="inline-flex min-h-[34px] cursor-pointer items-center justify-center border-l-2 border-line px-2 hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        <ChevronDown size={14} aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+
+                  {actionMenuOpen && headerActions.length > 1 && (
+                    <div
+                      role="menu"
+                      className="absolute right-0 top-full z-30 mt-2 w-56 rounded-card border-2 border-line bg-card p-1.5 text-ink shadow-hard-md"
+                    >
+                      {headerActions.map((action) => {
+                        const ItemIcon = action.Icon;
+                        const isSelected = action.id === activeAction.id;
+                        return (
+                          <button
+                            key={action.id}
+                            type="button"
+                            role="menuitem"
+                            onClick={() => {
+                              if (isCloudTab) {
+                                setCloudHeaderAction(
+                                  action.id as "auto-build" | "copy-i2i-only"
+                                );
+                              } else {
+                                setFlowHeaderAction(
+                                  action.id as
+                                    | "suggest-cloud"
+                                    | "copy-i2i-cloud"
+                                    | "suggest-cli"
+                                );
+                              }
+                              setActionMenuOpen(false);
+                              action.run();
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-control px-2.5 py-2 text-left text-xs font-semibold hover:bg-bg-2 ${
+                              isSelected ? "bg-bg-2" : ""
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <ItemIcon size={13} aria-hidden="true" />
+                              <span>{action.label}</span>
+                            </span>
+                            <span className="font-mono text-[10px] text-muted">
+                              {action.badge}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   )}
-                </button>
-              </>
-            ) : cloudCopyEnabled && copywritingMode === "direct_api" ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleCloudAutoBuild({ skipImages: true })}
-                  disabled={isAutoBuilding || isSuggestingPrompts || isPromptJobActive || images.length === 0}
-                  title="Run Cloud SEO Copy + 4 I2I Scene Prompts without AI image rendering (~6 cr)"
-                  className="btn-secondary min-h-[38px] px-3 text-xs"
-                >
-                  {isAutoBuilding ? (
-                    <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                  ) : (
-                    <Wand2 size={14} aria-hidden="true" />
-                  )}
-                  <span>Copy + I2I (Cloud)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSuggestPrompts("cloud")}
-                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                  title="Plan 4 I2I Scene Prompts in Cloud (~2 cr, no local CLI worker needed)"
-                  className="btn-primary min-h-[38px] px-3.5 text-xs"
-                >
-                  {isSuggestingPrompts || isPromptJobActive ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      <span>
-                        {isPromptJobActive && promptJob?.progress_percent
-                          ? `Scanning ${promptJob.progress_percent}%`
-                          : "Planning..."}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={14} />
-                      <span>Suggest I2I (Cloud)</span>
-                    </>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSuggestPrompts("cli")}
-                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                  title="Queue I2I prompts to your local CLI worker ($0)"
-                  className="btn-secondary min-h-[38px] px-2.5 text-xs"
-                >
-                  <Terminal size={14} aria-hidden="true" />
-                  <span>$0 CLI</span>
-                </button>
-              </>
-            ) : cloudCopyEnabled ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => void handleSuggestPrompts("cloud")}
-                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                  title="Plan 4 I2I Scene Prompts in Cloud (~2 cr, no local CLI worker needed)"
-                  className="btn-secondary min-h-[38px] px-3 text-xs"
-                >
-                  <Wand2 size={14} aria-hidden="true" />
-                  <span>Suggest I2I (Cloud)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleSuggestPrompts("cli")}
-                  disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                  className="btn-primary min-h-[38px] px-3.5 text-xs"
-                >
-                  {isSuggestingPrompts || isPromptJobActive ? (
-                    <>
-                      <Loader2 size={14} className="animate-spin" />
-                      <span>
-                        {isPromptJobActive && promptJob?.progress_percent
-                          ? `Scanning ${promptJob.progress_percent}%`
-                          : "Scanning..."}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles size={14} />
-                      <span>Suggest I2I ($0)</span>
-                    </>
-                  )}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={() => void handleSuggestPrompts("cli")}
-                disabled={isSuggestingPrompts || isPromptJobActive || isAutoBuilding || images.length === 0}
-                className="btn-primary min-h-[38px] px-3.5 text-xs"
-              >
-                {isSuggestingPrompts || isPromptJobActive ? (
-                  <>
-                    <Loader2 size={14} className="animate-spin" />
-                    <span>
-                      {isPromptJobActive && promptJob?.progress_percent
-                        ? `Scanning ${promptJob.progress_percent}%`
-                        : "Scanning..."}
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <Sparkles size={14} />
-                    <span>Suggest I2I ($0)</span>
-                  </>
-                )}
-              </button>
-            )}
-          </div>
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {autoBuildProgress && (
@@ -1666,9 +1750,9 @@ export function SceneStudioPane({
 
                       <button
                         type="button"
-                        aria-label="Compare side by side with original reference"
-                        title="Compare with original reference"
-                        onClick={() => setCompareVariant(v)}
+                        aria-label="Compare side by side with supplier photos"
+                        title="Compare with supplier photos & sizing charts"
+                        onClick={() => openCompareModal(v)}
                         className="flex shrink-0 items-center justify-center px-2.5 py-2.5 text-ink hover:bg-bg-2 cursor-pointer"
                       >
                         <Columns size={14} />
@@ -1715,56 +1799,212 @@ export function SceneStudioPane({
       )}
 
       {/* Side-by-Side Compare Modal */}
-      {compareVariant && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
-          <div className="card flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden">
-            <div className="flex items-center justify-between border-b px-5 py-3">
-              <div className="flex items-center gap-2">
-                <Columns size={18} className="text-accent" />
-                <h3 className="text-base font-bold text-ink">
-                  Product Geometry Comparison
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setCompareVariant(null)}
-                className="btn-secondary min-h-[32px] px-3 text-xs"
-              >
-                Close
-              </button>
-            </div>
+      {compareVariant && (() => {
+        const activeCompareIdx = images.findIndex((i) => i.id === compareRefId);
+        const resolvedIdx = activeCompareIdx >= 0 ? activeCompareIdx : 0;
+        const activeCompareImg = images[resolvedIdx] || images[0];
+        const sizingIds = (product.sizing_image_ids ?? []).filter((id) =>
+          images.some((img) => img.id === id)
+        );
+        const isCurrentSizing = activeCompareImg
+          ? sizingIds.includes(activeCompareImg.id)
+          : false;
+        const isCurrentPrimaryRef = activeCompareImg
+          ? activeCompareImg.id === selectedReferenceId
+          : false;
 
-            <div className="grid grid-cols-1 gap-4 overflow-y-auto p-5 sm:grid-cols-2">
-              <div className="flex flex-col gap-2">
-                <span className="font-mono text-xs font-bold text-muted uppercase">
-                  Original Reference Photo
-                </span>
-                <div className="aspect-square overflow-hidden rounded-control border-2 bg-bg-2">
-                  <SupplierImage
-                    src={getImageUrl(images.find((i) => i.id === selectedReferenceId) || images[0])}
-                    alt="Original reference"
-                    className="h-full w-full object-contain"
-                  />
+        function jumpToNextSizing() {
+          if (sizingIds.length === 0) return;
+          const curSizingIdx = activeCompareImg
+            ? sizingIds.indexOf(activeCompareImg.id)
+            : -1;
+          const nextSizingId = sizingIds[(curSizingIdx + 1) % sizingIds.length];
+          setCompareRefId(nextSizingId);
+        }
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-3 sm:p-5"
+            onClick={() => setCompareVariant(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Product and sizing comparison"
+              className="card flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden border-2 border-line bg-card shadow-hard-lg"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* Header */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-line bg-bg-2 px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <Columns size={18} className="text-accent" />
+                  <h3 className="text-sm sm:text-base font-bold text-ink">
+                    Product &amp; Sizing Comparison
+                  </h3>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCompareZoom((z) => Math.max(1, Number((z - 0.5).toFixed(2))))
+                    }
+                    disabled={compareZoom <= 1}
+                    aria-label="Zoom out"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-control border border-line bg-card text-ink hover:bg-accent-soft disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomOut size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareZoom(1)}
+                    title="Reset zoom"
+                    className="min-w-[50px] rounded-control border border-line bg-card px-2 py-1 font-mono text-xs font-bold hover:bg-accent-soft cursor-pointer"
+                  >
+                    {Math.round(compareZoom * 100)}%
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCompareZoom((z) => Math.min(3, Number((z + 0.5).toFixed(2))))
+                    }
+                    disabled={compareZoom >= 3}
+                    aria-label="Zoom in"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-control border border-line bg-card text-ink hover:bg-accent-soft disabled:opacity-40 cursor-pointer"
+                  >
+                    <ZoomIn size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareVariant(null)}
+                    className="btn-secondary ml-1 min-h-[32px] px-3 text-xs"
+                  >
+                    Close
+                  </button>
                 </div>
               </div>
 
-              <div className="flex flex-col gap-2">
-                <span className="font-mono text-xs font-bold text-muted uppercase">
-                  Generated Scene (Strict Lock: {compareVariant.strict_product_lock ? "ON" : "OFF"})
-                </span>
-                <div className="aspect-square overflow-hidden rounded-control border-2 bg-bg-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={compareVariant.public_url}
-                    alt="Generated scene"
-                    className="h-full w-full object-contain"
-                  />
+              {/* Side-by-side Panes */}
+              <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-4 sm:grid-cols-2">
+                <div className="flex flex-col gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono text-xs font-bold text-muted uppercase">
+                        Supplier Photo #{resolvedIdx + 1}
+                      </span>
+                      {isCurrentPrimaryRef && (
+                        <span className="rounded border border-line bg-accent px-1.5 py-0.5 font-mono text-[10px] font-bold text-accent-on">
+                          REF
+                        </span>
+                      )}
+                      {isCurrentSizing && (
+                        <span className="rounded border border-line bg-info-bg px-1.5 py-0.5 font-mono text-[10px] font-bold text-info-fg">
+                          📐 SIZING
+                        </span>
+                      )}
+                    </div>
+                    {sizingIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={jumpToNextSizing}
+                        className="rounded-control border border-line bg-info-bg px-2 py-0.5 font-mono text-[10px] font-bold text-info-fg hover:opacity-90 cursor-pointer"
+                      >
+                        📐 Jump to Sizing ({sizingIds.length})
+                      </button>
+                    )}
+                  </div>
+                  <div className="aspect-square overflow-auto rounded-control border-2 border-line bg-bg-2">
+                    <div
+                      style={{
+                        transform: `scale(${compareZoom})`,
+                        transformOrigin: "center center",
+                      }}
+                      className="flex h-full w-full items-center justify-center transition-transform duration-100"
+                    >
+                      <SupplierImage
+                        src={getImageUrl(activeCompareImg)}
+                        alt={`Supplier photo #${resolvedIdx + 1}`}
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2">
+                  <span className="font-mono text-xs font-bold text-muted uppercase">
+                    Generated Scene (Strict Lock: {compareVariant.strict_product_lock ? "ON" : "OFF"})
+                  </span>
+                  <div className="aspect-square overflow-auto rounded-control border-2 border-line bg-bg-2">
+                    <div
+                      style={{
+                        transform: `scale(${compareZoom})`,
+                        transformOrigin: "center center",
+                      }}
+                      className="flex h-full w-full items-center justify-center transition-transform duration-100"
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={compareVariant.public_url}
+                        alt="Generated scene"
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  </div>
                 </div>
               </div>
+
+              {/* Bottom Supplier Photo Picker Strip */}
+              {images.length > 1 && (
+                <div className="border-t-2 border-line bg-bg-2 px-4 py-2.5">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-muted">
+                    <span>
+                      Pick any supplier photo to compare (does not change locked REF)
+                    </span>
+                    <span className="font-mono">{images.length} photos</span>
+                  </div>
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {images.map((img, idx) => {
+                      const isActive = activeCompareImg?.id === img.id;
+                      const isRef = img.id === selectedReferenceId;
+                      const isSizing = sizingIds.includes(img.id);
+                      return (
+                        <button
+                          key={img.id}
+                          type="button"
+                          onClick={() => setCompareRefId(img.id)}
+                          title={`Compare with photo #${idx + 1}`}
+                          className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-control border-2 bg-card cursor-pointer transition ${
+                            isActive
+                              ? "border-accent ring-2 ring-accent"
+                              : "border-line opacity-80 hover:opacity-100"
+                          }`}
+                        >
+                          <SupplierImage
+                            src={getImageUrl(img)}
+                            alt={`Photo #${idx + 1}`}
+                            className="h-full w-full object-cover"
+                          />
+                          <span className="absolute bottom-0.5 left-0.5 rounded bg-ink/85 px-1 font-mono text-[9px] font-bold text-bg">
+                            #{idx + 1}
+                          </span>
+                          {isSizing ? (
+                            <span className="absolute top-0.5 right-0.5 rounded bg-info-bg px-1 font-mono text-[8px] font-bold text-info-fg">
+                              📐
+                            </span>
+                          ) : isRef ? (
+                            <span className="absolute top-0.5 right-0.5 rounded bg-accent px-1 font-mono text-[8px] font-bold text-accent-on">
+                              REF
+                            </span>
+                          ) : null}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <CopywriterFlowModal
         isOpen={promptFlowModalOpen}

@@ -1,6 +1,7 @@
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
+import type { Database } from "@/lib/database.types";
 import { ForbiddenError, UnauthorizedError } from "@/services/errors";
 import { ACTIVE_SHOP_COOKIE } from "@/lib/app-session";
 import { getActiveContext } from "@/services/workspace-service";
@@ -12,7 +13,7 @@ import {
 export const SHOP_PROFILE_HEADER = "x-shop-profile-id";
 
 export interface ApiAuthContext {
-  client: SupabaseClient;
+  client: SupabaseClient<Database>;
   user: { id: string; email: string };
   workspaceId: string;
   activeShopId: string;
@@ -25,7 +26,7 @@ export interface ApiAuthContext {
  * workspace or shops. Returns a client acting as the user, so RLS and
  * `auth.uid()`-based RPCs (is_workspace_member) apply. Worker tokens are refused.
  */
-export async function getVerifiedSessionClient(request: Request): Promise<SupabaseClient> {
+export async function getVerifiedSessionClient(request: Request): Promise<SupabaseClient<Database>> {
   const authHeader = request.headers.get("authorization");
   if (authHeader && authHeader.toLowerCase().startsWith("bearer ")) {
     const token = authHeader.slice(7).trim();
@@ -35,7 +36,7 @@ export async function getVerifiedSessionClient(request: Request): Promise<Supaba
     const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || process.env.SUPABASE_URL;
     const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY;
     if (!supabaseUrl || !anonKey) throw new Error("Supabase configuration missing");
-    const client = createClient(supabaseUrl, anonKey, {
+    const client = createClient<Database>(supabaseUrl, anonKey, {
       global: { headers: { Authorization: `Bearer ${token}` } },
       auth: { persistSession: false },
     });
@@ -74,7 +75,7 @@ export async function getApiAuthContext(
         throw new Error("Supabase configuration missing");
       }
 
-      const serviceClient = createClient(supabaseUrl, serviceKey, {
+      const serviceClient = createClient<Database>(supabaseUrl, serviceKey, {
         auth: { persistSession: false, autoRefreshToken: false },
       });
 
@@ -100,7 +101,7 @@ export async function getApiAuthContext(
       throw new Error("Supabase configuration missing");
     }
 
-    const client = createClient(supabaseUrl, anonKey, {
+    const client = createClient<Database>(supabaseUrl, anonKey, {
       global: { headers: { Authorization: `Bearer ${token}` } },
       auth: { persistSession: false },
     });

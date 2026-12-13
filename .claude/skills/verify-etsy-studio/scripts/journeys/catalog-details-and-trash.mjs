@@ -1,0 +1,55 @@
+// /catalog: inspect a product's scraped details, move it to Trash (confirm dialog), find it under the
+// Trash filter, restore it. Leaves the product live again. Needs a product (drive harvest-photo-drop first).
+import { OPERATOR_EMAIL, newestProduct, workspaceIdFor } from "../lib.mjs";
+
+export default async function ({ page, admin, shot, fact, assert }) {
+  const workspaceId = await workspaceIdFor(admin, OPERATOR_EMAIL);
+  const product = await newestProduct(admin, workspaceId);
+  fact("product", product);
+
+  await page.goto("/catalog");
+  await page.getByRole("heading", { name: "Catalog & Ingest" }).waitFor();
+  // lg+ viewport: the desktop <table> is the visible list.
+  const row = page.getByRole("row").filter({ hasText: product.title });
+  await row.waitFor();
+  await shot("catalog-row");
+
+  await row.getByRole("button", { name: "Details" }).click();
+  const details = page.getByRole("dialog", { name: "Scraped details inspector" });
+  await details.waitFor();
+  await details.getByText(product.title).first().waitFor();
+  await shot("details-modal");
+  await details.getByRole("button", { name: "Close" }).first().click();
+  await details.waitFor({ state: "hidden" });
+
+  await row.getByRole("button", { name: "Move to Trash" }).click();
+  const confirm = page.getByRole("dialog", { name: "Move listing to Trash?" });
+  await confirm.waitFor();
+  await shot("trash-confirm");
+  await confirm.getByRole("button", { name: "Move to Trash" }).click();
+  await confirm.waitFor({ state: "hidden" });
+  await row.waitFor({ state: "detached" }).catch(() => {}); // optimistic UI may keep it dimmed under "All"
+
+  await expectTrashed(admin, product.id, true, assert);
+  fact("trashed_at set", true);
+
+  await page.getByRole("button", { name: /^Trash \(\d+\)$/ }).click();
+  const trashedRow = page.getByRole("row").filter({ hasText: product.title });
+  await trashedRow.waitFor();
+  await shot("trash-filter-shows-product");
+
+  await trashedRow.getByRole("button", { name: "Restore" }).click();
+  await page.waitForTimeout(1500);
+  await expectTrashed(admin, product.id, false, assert);
+  fact("restored (trashed_at null)", true);
+  await shot("restored");
+}
+
+async function expectTrashed(admin, productId, trashed, assert) {
+  for (let i = 0; i < 20; i++) {
+    const { data } = await admin.from("source_products").select("trashed_at").eq("id", productId).single();
+    if (Boolean(data?.trashed_at) === trashed) return;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  assert.fail(`source_products.trashed_at never became ${trashed ? "set" : "null"}`);
+}

@@ -21,7 +21,28 @@ document.addEventListener("DOMContentLoaded", async () => {
   const thisVarCnt = document.getElementById("this-var-cnt");
   const thisDescCnt = document.getElementById("this-desc-cnt");
   const btnSendActive = document.getElementById("btn-send-active");
+  const btnOpenSidepanel = document.getElementById("btn-open-sidepanel");
+  const btnOpenSidepanelAlt = document.getElementById("btn-open-sidepanel-alt");
   const nextItemTarget = document.getElementById("next-item-target");
+
+  async function openUniversalClipper() {
+    try {
+      const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tab?.windowId) {
+        await chrome.sidePanel.open({ windowId: tab.windowId });
+        window.close();
+      }
+    } catch (err) {
+      console.warn("Failed to open side panel:", err);
+    }
+  }
+
+  if (btnOpenSidepanel) {
+    btnOpenSidepanel.addEventListener("click", openUniversalClipper);
+  }
+  if (btnOpenSidepanelAlt) {
+    btnOpenSidepanelAlt.addEventListener("click", openUniversalClipper);
+  }
 
   const bulkPasteInput = document.getElementById("bulk-paste-input");
   const btnAddBulkPaste = document.getElementById("btn-add-bulk-paste");
@@ -121,11 +142,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         activeTab.url.includes("aliexpress.us/item");
 
       if (!isAli) {
-        tabTitle.textContent = "Not an AliExpress product";
-        tabUrl.textContent = "Navigate to an AliExpress /item/ page";
+        tabTitle.textContent = "Non-AliExpress site";
+        tabUrl.textContent = "Use Universal Clipper (Side Panel) for any site";
         btnSendActive.disabled = true;
+        if (btnOpenSidepanelAlt) btnOpenSidepanelAlt.style.display = "block";
         return;
       }
+      if (btnOpenSidepanelAlt) btnOpenSidepanelAlt.style.display = "none";
 
       tabTitle.textContent = "Supplier product detected";
       tabUrl.textContent = activeTab.url.replace(/^https?:\/\//, "").split("?")[0];

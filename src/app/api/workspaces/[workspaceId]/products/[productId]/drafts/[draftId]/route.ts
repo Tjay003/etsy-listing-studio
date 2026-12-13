@@ -1,3 +1,4 @@
+import type { Json } from "@/lib/database.types";
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import { toHttpError } from "@/lib/http-errors";
@@ -59,7 +60,7 @@ export async function PATCH(
       .from("listing_drafts")
       .update({
         ...patch,
-        validation_issues: issues,
+        validation_issues: issues as unknown as NonNullable<Json>,
         ...(reapprovalRequired ? { review_status: "needs_review" } : {}),
       })
       .eq("id", params.draftId)

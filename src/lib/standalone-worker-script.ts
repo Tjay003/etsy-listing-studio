@@ -206,8 +206,10 @@ function parseCliOutput(stdout, isMatch, label) {
 
 function resolveTileToImageId(manifest, tileNumber) {
   if (!manifest || !Array.isArray(manifest.images) || !Number.isFinite(tileNumber)) return null;
-  const hit = manifest.images.find((img) => Number(img.tile_number) === Number(tileNumber));
-  return hit?.image_id || null;
+  const hit = manifest.images.find(
+    (img) => Number(img.position ?? img.tile_number) === Number(tileNumber)
+  );
+  return hit?.id || hit?.image_id || null;
 }
 
 async function runWorker() {
@@ -297,6 +299,35 @@ async function runWorker() {
       const promptPath = path.join(jobDir, "prompt.md");
       fs.writeFileSync(sheetPath, Buffer.from(ctx.evidenceSheet.contactSheetBase64, "base64"));
       fs.writeFileSync(promptPath, ctx.serverPrompt, "utf8");
+
+      const manifestImages = ctx.evidenceSheet.manifest?.images || [];
+      if (manifestImages.length > 0) {
+        const tilesDir = path.join(jobDir, "tiles");
+        fs.mkdirSync(tilesDir, { recursive: true });
+        let tileCursor = 0;
+        const workers = Array.from({ length: Math.min(6, manifestImages.length) }, async () => {
+          while (tileCursor < manifestImages.length) {
+            const entry = manifestImages[tileCursor++];
+            const pos = Number(entry.position ?? entry.tile_number);
+            const imgId = entry.id || entry.image_id;
+            if (!Number.isFinite(pos) || !imgId) continue;
+            try {
+              const tileRes = await fetch(
+                \`\${opts.apiUrl}/api/workspaces/\${opts.workspaceId}/jobs/\${job.id}/images/\${imgId}\`,
+                { method: "GET", headers: { Authorization: \`Bearer \${opts.token}\` } }
+              );
+              if (tileRes.ok) {
+                const ab = await tileRes.arrayBuffer();
+                const name = \`tile-\${String(pos).padStart(2, "0")}.jpg\`;
+                fs.writeFileSync(path.join(tilesDir, name), Buffer.from(ab));
+              }
+            } catch {
+              // Best-effort full-res tile fetch
+            }
+          }
+        });
+        await Promise.all(workers);
+      }
 
       heartbeatStage = "synthesis";
       heartbeatPercent = 50;

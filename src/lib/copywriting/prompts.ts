@@ -58,6 +58,39 @@ You MUST respond with valid JSON matching the following schema:
 }
 `;
 
+export function buildTileZoomGuidance(params: {
+  tileCount: number;
+  pinnedSizingTiles?: number[];
+  tilesDir?: string;
+}): string {
+  const count = Math.max(0, Math.floor(params.tileCount));
+  if (count === 0) return "";
+  const dir = (params.tilesDir ?? "./tiles").replace(/[\\/]+$/, "");
+  const lastTile = `tile-${String(count).padStart(2, "0")}.jpg`;
+  const pinned = (params.pinnedSizingTiles ?? []).filter(
+    (n) => Number.isInteger(n) && n >= 1 && n <= count
+  );
+
+  const lines = [
+    `FULL-RESOLUTION TILE ZOOM-IN (${dir}/tile-01.jpg .. ${dir}/${lastTile}, matching #1..#${count} on contact-sheet.jpg):`,
+  ];
+
+  if (pinned.length > 0) {
+    const pinnedPaths = pinned
+      .map((n) => `${dir}/tile-${String(n).padStart(2, "0")}.jpg (#${n})`)
+      .join(", ");
+    lines.push(
+      `- PINNED SIZING / DIMENSION CHARTS: ${pinnedPaths} — You MUST open and inspect these full-resolution file(s) with your file-reading tool to read exact dimensions, measurements, and printed specs.`
+    );
+  }
+
+  lines.push(
+    `- AUTOMATIC ZOOM-IN FOR DIMENSIONS & TEXT: Contact-sheet tiles are 208px thumbnails and small numbers blur. Whenever dimensions/measurements are missing or incomplete in Specifications, scan contact-sheet.jpg for any tile showing measurement arrows, dimension diagrams, or spec tables, and open those 1–3 specific ${dir}/tile-XX.jpg file(s) with your file-reading tool before writing.`
+  );
+
+  return lines.join("\n");
+}
+
 export function buildCopywritingPrompt(params: {
   productTitle: string;
   specs?: Record<string, unknown>;
@@ -76,6 +109,7 @@ export function buildCopywritingPrompt(params: {
   isTweak?: boolean;
   parentDraft?: any;
   targetFields?: string[];
+  tileZoomGuidance?: string;
 }): string {
   const parts: string[] = [];
 
@@ -109,6 +143,10 @@ export function buildCopywritingPrompt(params: {
     parts.push(`Preserve evidence ledger from parent draft and only update the requested fields.`);
   } else if (params.instruction) {
     parts.push(`\nADDITIONAL OPERATOR INSTRUCTION: ${params.instruction}`);
+  }
+
+  if (params.tileZoomGuidance) {
+    parts.push(`\n${params.tileZoomGuidance}`);
   }
 
   parts.push(`\nPlease analyze the provided evidence and output the complete JSON listing draft.`);

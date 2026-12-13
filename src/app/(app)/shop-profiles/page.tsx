@@ -88,7 +88,7 @@ export default async function ShopProfilesPage() {
           </section>
         </div>
 
-        <ShopProfileForm shop={activeShop} />
+        <ShopProfileForm key={activeShop.id} shop={activeShop} />
       </div>
     </div>
   );

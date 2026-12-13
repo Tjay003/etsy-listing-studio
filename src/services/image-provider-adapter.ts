@@ -88,11 +88,17 @@ export const SCENE_PRESETS: Record<string, ScenePreset> = {
 
 export const CREDITS_PER_SCENE = 4;
 
+export interface AdditionalReferenceImage {
+  buffer: Buffer;
+  mimeType?: string;
+}
+
 export interface GenerateSceneInput {
   provider: ImageProviderId;
   prompt: string;
   referenceImage: Buffer;
   referenceMimeType?: string;
+  additionalReferenceImages?: AdditionalReferenceImage[];
   presetKey?: string | null;
   modelId?: string;
   strictProductLock?: boolean;
@@ -365,9 +371,14 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
     const results: GeneratedVariantResult[] = [];
     const size = input.size || "1024x1024";
 
-    // Transcode reference image to PNG so JPEGs from suppliers (e.g. AliExpress)
+    // Transcode reference image(s) to PNG so JPEGs from suppliers (e.g. AliExpress)
     // don't cause OpenAI /v1/images/edits HTTP 400 errors
-    const pngReference = await sharp(input.referenceImage).png().toBuffer();
+    const extraInputs = (input.additionalReferenceImages ?? []).slice(0, 2);
+    const pngReferences = await Promise.all(
+      [input.referenceImage, ...extraInputs.map((item) => item.buffer)].map((buf) =>
+        sharp(buf).png().toBuffer()
+      )
+    );
 
     // OpenAI /v1/images/edits endpoint
     const url = "https://api.openai.com/v1/images/edits";
@@ -375,11 +386,21 @@ export class OpenAiImageProvider implements ImageProviderAdapter {
 
     for (let i = 0; i < count; i++) {
       const formData = new FormData();
-      formData.append(
-        "image",
-        new Blob([pngReference], { type: "image/png" }),
-        "reference.png"
-      );
+      if (this.modelId.startsWith("gpt-image") && pngReferences.length > 1) {
+        for (let idx = 0; idx < pngReferences.length; idx += 1) {
+          formData.append(
+            "image[]",
+            new Blob([pngReferences[idx]], { type: "image/png" }),
+            `reference-${idx}.png`
+          );
+        }
+      } else {
+        formData.append(
+          "image",
+          new Blob([pngReferences[0]], { type: "image/png" }),
+          "reference.png"
+        );
+      }
       formData.append("prompt", input.prompt);
       formData.append("model", this.modelId);
       formData.append("size", size);
@@ -481,8 +502,21 @@ export class GoogleNanoBananaProvider implements ImageProviderAdapter {
     const results: GeneratedVariantResult[] = [];
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${this.modelId}:generateContent?key=${this.apiKey}`;
 
-    const base64Image = input.referenceImage.toString("base64");
-    const mimeType = input.referenceMimeType || "image/png";
+    const extraInputs = (input.additionalReferenceImages ?? []).slice(0, 2);
+    const imageParts = [
+      {
+        inlineData: {
+          mimeType: input.referenceMimeType || "image/png",
+          data: input.referenceImage.toString("base64"),
+        },
+      },
+      ...extraInputs.map((item) => ({
+        inlineData: {
+          mimeType: item.mimeType || "image/png",
+          data: item.buffer.toString("base64"),
+        },
+      })),
+    ];
     const signal = providerDeadline();
 
     for (let i = 0; i < count; i++) {
@@ -490,12 +524,7 @@ export class GoogleNanoBananaProvider implements ImageProviderAdapter {
         contents: [
           {
             parts: [
-              {
-                inlineData: {
-                  mimeType,
-                  data: base64Image,
-                },
-              },
+              ...imageParts,
               {
                 text: input.prompt,
               },

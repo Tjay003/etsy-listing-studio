@@ -8,6 +8,8 @@ export interface SceneSlotConfig {
   mode: SceneSlotMode;
   prompt: string;
   enabled: boolean;
+  templateImageKey?: string | null;
+  templateImageName?: string | null;
 }
 
 export const SceneSlotConfigSchema = z.object({
@@ -16,6 +18,8 @@ export const SceneSlotConfigSchema = z.object({
   mode: z.enum(["auto", "custom"]),
   prompt: z.string().max(1500),
   enabled: z.boolean(),
+  templateImageKey: z.string().max(500).nullable().optional(),
+  templateImageName: z.string().max(120).nullable().optional(),
 });
 
 export const SceneSlotsSchema = z.array(SceneSlotConfigSchema).max(10);

@@ -104,4 +104,25 @@ describe("contracts domain & validateCopywritingDraft", () => {
     expect(wordy).toBeDefined();
     expect(wordy?.severity).toBe("warning");
   });
+
+  it("allows buyer assembly notes like 'tools not provided' while still blocking meta 'not provided' attribution", () => {
+    const allowedDraft = validDraft();
+    allowedDraft.listing.description =
+      "Solid cherry veneer dining table. Adult assembly required; tools not provided.";
+    const allowedCodes = validateCopywritingDraft(allowedDraft).map((i) => i.code);
+    expect(allowedCodes).not.toContain("source_attribution_in_copy");
+
+    const blockedDims = validDraft();
+    blockedDims.listing.description = "Dining table. Dimensions are not provided.";
+    expect(validateCopywritingDraft(blockedDims).map((i) => i.code)).toContain(
+      "source_attribution_in_copy"
+    );
+
+    const blockedSupplier = validDraft();
+    blockedSupplier.listing.description =
+      "Dining table. Weight is not provided by the supplier.";
+    expect(
+      validateCopywritingDraft(blockedSupplier).map((i) => i.code)
+    ).toContain("source_attribution_in_copy");
+  });
 });

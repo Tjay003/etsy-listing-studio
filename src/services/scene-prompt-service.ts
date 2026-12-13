@@ -1,16 +1,19 @@
 import crypto from "node:crypto";
 import JSZip from "jszip";
 import type { Db } from "./errors";
+import type { Json } from "@/lib/database.types";
 import { ConflictError, NotFoundError, ValidationError } from "./errors";
-import { reserveCloudTextCallCredits, type JobRecord } from "./copywriting-service";
+import type { JobRecord } from "./copywriting-service";
 import {
   getCreditSettlementDb,
   releaseReservation,
+  reserveCredits,
   settleReservation,
 } from "./credit-wallet-service";
 import {
   calculateTokenUsdCost,
-  getGeminiCopyModel,
+  estimateCloudScenePromptCallCredits,
+  getGeminiScenePromptModel,
   usdToCredits,
 } from "@/lib/ai-usage-pricing";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
@@ -133,7 +136,7 @@ export async function saveScenePromptPack(
       analysis: params.analysis ?? null,
       flow_prompt: params.flowPrompt,
       flow_reference_image_id: params.flowReferenceImageId,
-      prompts: params.prompts,
+      prompts: params.prompts as unknown as NonNullable<Json>,
       created_at: now,
       updated_at: now,
     })
@@ -144,7 +147,7 @@ export async function saveScenePromptPack(
     throw new Error(`Failed to save scene prompt pack: ${error?.message}`);
   }
 
-  return data as ScenePromptPackPayload;
+  return data as unknown as ScenePromptPackPayload;
 }
 
 export interface ScenePromptJobResult {
@@ -173,7 +176,7 @@ export async function completeScenePromptJob(
       flow_prompt: result.flowPrompt,
       flow_reference_image_id: result.flowReferenceImageId,
       prompts: result.prompts,
-    },
+    } as unknown as Json,
     p_progress_message: progressMessage,
   });
 
@@ -224,7 +227,7 @@ export async function updateScenePromptPackSelections(
     throw new NotFoundError("Scene prompt pack");
   }
 
-  const currentPack = existing as ScenePromptPackPayload;
+  const currentPack = existing as unknown as ScenePromptPackPayload;
   const nextFlowRefId =
     updates.flowReferenceImageId !== undefined
       ? updates.flowReferenceImageId
@@ -256,7 +259,7 @@ export async function updateScenePromptPackSelections(
     .from("scene_prompt_packs")
     .update({
       flow_reference_image_id: nextFlowRefId,
-      prompts: nextPrompts,
+      prompts: nextPrompts as unknown as NonNullable<Json>,
       updated_at: new Date().toISOString(),
     })
     .eq("id", packId)
@@ -269,7 +272,7 @@ export async function updateScenePromptPackSelections(
     throw new Error(`Failed to update scene prompt pack: ${updateErr?.message}`);
   }
 
-  return updated as ScenePromptPackPayload;
+  return updated as unknown as ScenePromptPackPayload;
 }
 
 export function resolveTileToImageId(
@@ -289,6 +292,7 @@ export function buildScenePromptPackInstruction(params: {
   sceneDesignTheme?: string | null;
   sceneSlots?: SceneSlotConfig[] | null;
   sheetPath: string;
+  tileZoomGuidance?: string;
 }): string {
   const specsText =
     params.specs && Object.keys(params.specs).length > 0
@@ -322,14 +326,18 @@ export function buildScenePromptPackInstruction(params: {
     trimmedTheme
       ? `Shop Scene Design Theme / Inspo Baseline:\n${trimmedTheme}\nFollow this aesthetic, lighting, surface, and mood across all generated scene prompts.`
       : "",
+    params.tileZoomGuidance ? `\n${params.tileZoomGuidance}` : "",
     "",
     "Requirements:",
     "1. First visually inspect the product across the contact sheet tiles and record `analysis`:",
     "   - `productType`: what the product actually is (materials, finish, key functional details).",
     "   - `scaleAndSetting`: real-world size/scale and where a buyer naturally uses, wears, mounts, or places it.",
     "   - `rationale`: 1-2 sentence conclusion explaining why the chosen scenes and reference tile(s) are the best fit for THIS specific product (e.g. a floor-standing table belongs beside a sofa or reading chair, NOT a flatlay; a ring belongs on a hand or vanity tray, NOT a living room floor).",
-    "2. Base ALL prompts on that `analysis` conclusion (and the shop theme baseline if provided above).",
-    "3. Select the single cleanest, unobstructed product tile number for `flowTileNumber`.",
+    "2. Base ALL prompts on that `analysis` conclusion (and the shop theme baseline if provided above). Even without a fixed shop theme, invent a fresh, original, usage-appropriate interior for this product (distinct room architecture, wall/floor materials, lighting, props, and camera angle) that is clearly different from any styled room background visible on the supplier contact sheet — never replicate supplier staging.",
+    "3. SMART REFERENCE PICKER — Audit every contact-sheet tile BEFORE selecting `flowTileNumber` or slot `tileNumber`s:",
+    "   - DISQUALIFY bad tiles: NEVER pick tiles with dimension charts, measurement arrows, spec tables, Chinese/English text overlays, promotional badges, watermarks, split-screen collages, or heavily obstructed/cropped views when clean product photos exist.",
+    "   - Pick `flowTileNumber`: the single cleanest, sharpest, unobstructed full-product hero tile (front or 3/4 view showing exact silhouette, proportions, color, and finish).",
+    "   - Pick complementary clean angles across \`prompts[].tileNumber\`: whenever multiple clean angles exist on the contact sheet, assign distinct clean \`tileNumber\`s across slots (e.g. front hero for Hero, 3/4 or side/full-body angle for Lifestyle/Scale, clean close-up for Detail) so downstream Flow ZIP and Cloud Multi-Ref receive up to 8 complementary clean angles.",
     "4. Write `flowPrompt`: 1-2 crisp sentences for batch I2I generation (where the tool outputs 4 separate single-image variations from one prompt). It MUST describe ONE full-frame standalone Etsy lifestyle scene tailored to `analysis` (never a numbered list of multiple scenes, never a grid, collage, or split-panel image) and explicitly instruct the model to preserve the exact product geometry, text, labels, colors, and proportions in a single full-bleed photo.",
     `5. Write \`prompts\`: an array of exactly ${effectiveSlots.length} objects (\`id\`, \`label\`, \`prompt\`, \`tileNumber\`) matching these configured Shop Scene Slots in order:`,
     ...slotLines,
@@ -468,7 +476,7 @@ export async function uploadScrubbedScenesBatch(
       width: sanitized.audit.width || 1024,
       height: sanitized.audit.height || 1024,
       format: "jpeg" as const,
-      scrub_audit: sanitized.audit,
+      scrub_audit: sanitized.audit as unknown as NonNullable<Json>,
       approved: true,
     };
 
@@ -482,12 +490,12 @@ export async function uploadScrubbedScenesBatch(
       throw new Error(`Failed to persist uploaded scene variant: ${insertErr?.message}`);
     }
 
-    savedVariants.push(inserted as SceneVariantRecord);
+    savedVariants.push(inserted as unknown as SceneVariantRecord);
   }
 
   const { error: prodUpdateErr } = await db
     .from("source_products")
-    .update({ edited_photos_ready: true, updated_at: new Date().toISOString() })
+    .update({ edited_photos_ready: true })
     .eq("workspace_id", workspaceId)
     .eq("id", productId);
 
@@ -575,6 +583,8 @@ function resolvePrimaryRefId(
   return null;
 }
 
+export const FLOW_ZIP_MAX_SECONDARY_REFS = 7;
+
 function collectSecondaryRefIds(
   pack: ScenePromptPackPayload,
   imagesById: Map<string, PromptPackImageSource>,
@@ -608,6 +618,34 @@ function collectSecondaryRefIds(
   return secondaryIds;
 }
 
+export interface SlotTemplateRef {
+  slotId: string;
+  label: string;
+  r2Key: string;
+}
+
+export function extractSlotTemplates(
+  slots?: Array<{
+    id?: string;
+    label?: string;
+    enabled?: boolean;
+    templateImageKey?: string | null;
+  }> | null
+): SlotTemplateRef[] {
+  const out: SlotTemplateRef[] = [];
+  for (const s of slots ?? []) {
+    if (s.enabled === false) continue;
+    const key = typeof s.templateImageKey === "string" ? s.templateImageKey.trim() : "";
+    if (!key) continue;
+    out.push({
+      slotId: String(s.id || "slot"),
+      label: String(s.label || "Template"),
+      r2Key: key,
+    });
+  }
+  return out;
+}
+
 export async function buildPromptPackZip(
   pack: ScenePromptPackPayload,
   imagesById: Map<string, PromptPackImageSource>,
@@ -619,6 +657,7 @@ export async function buildPromptPackZip(
     orderedImageIds?: string[];
     /** Workspace that owns the images; `r2` keys outside it are refused. */
     workspaceId?: string | null;
+    slotTemplates?: SlotTemplateRef[];
   }
 ): Promise<{ zipBuffer: Buffer; filename: string }> {
   const zip = new JSZip();
@@ -645,10 +684,26 @@ export async function buildPromptPackZip(
   }
 
   if (mode === "flow-agent") {
+    const bundledTemplates: Array<{ slotLabel: string; filename: string }> = [];
+    for (const tpl of options?.slotTemplates ?? []) {
+      const fetched = await tryFetchImage(`template-${tpl.slotId}`, {
+        id: tpl.slotId,
+        storage_kind: "r2",
+        r2_key: tpl.r2Key,
+      });
+      if (fetched) {
+        const ext = extFromContentType(fetched.contentType);
+        const filename = `template-${slugifyLabel(tpl.label).slice(0, 32)}.${ext}`;
+        zip.file(filename, fetched.buffer);
+        bundledTemplates.push({ slotLabel: tpl.label, filename });
+      }
+    }
+
     const brief = buildFlowAgentBrief({
       productTitle: options?.productTitle,
       analysis: pack.analysis,
       prompts: pack.prompts,
+      slotTemplates: bundledTemplates,
     });
 
     const primaryRefId = resolvePrimaryRefId(
@@ -666,12 +721,12 @@ export async function buildPromptPackZip(
       }
     }
 
-    // Include up to 2 distinct secondary reference angles
+    // Include up to FLOW_ZIP_MAX_SECONDARY_REFS distinct secondary reference angles (8 refs total with primary)
     const secondaryIds = collectSecondaryRefIds(
       pack,
       imagesById,
       primaryRefId,
-      2,
+      FLOW_ZIP_MAX_SECONDARY_REFS,
       options?.orderedImageIds
     );
 
@@ -682,10 +737,11 @@ export async function buildPromptPackZip(
       const fetched = await tryFetchImage(refId, refSource);
       if (fetched) {
         const ext = extFromContentType(fetched.contentType);
-        zip.file(`0${i + 1}-reference-angle.${ext}`, fetched.buffer);
+        zip.file(`${String(i + 1).padStart(2, "0")}-reference-angle.${ext}`, fetched.buffer);
       }
     }
 
+    zip.file("00-all-in-one-prompt.txt", brief.allInOnePrompt);
     zip.file("01-agent-instructions.txt", brief.agentInstructions);
     zip.file("02-agent-batch-prompt.txt", brief.batchPrompt);
     zip.file("03-veo-video-prompt.txt", brief.videoPrompt);
@@ -696,10 +752,10 @@ export async function buildPromptPackZip(
         "============================================",
         "",
         "1. Open Google Flow: https://labs.google/fx/tools/flow and create/open a project.",
-        "2. Upload 00-reference-main (and any 01/02-reference-angle images) into your project library as Ingredients.",
-        "3. Toggle 'Agent' mode in the prompt box. Paste 01-agent-instructions.txt into Agent Instructions (once per project).",
-        "4. Paste 02-agent-batch-prompt.txt into the Agent chat (with your reference image attached/@mentioned) to generate all 4 standalone Etsy scenes in one go.",
-        "5. (Optional) Use your best generated Hero image as the First Frame in 'Frames to Video' with 03-veo-video-prompt.txt to render a 5s Etsy listing video.",
+        "2. Upload 00-reference-main (and all 01..07-reference-angle images) into your project library as Ingredients.",
+        "3. Fast 1-paste option: Copy & paste 00-all-in-one-prompt.txt (combines 01-agent-instructions.txt + 02-agent-batch-prompt.txt) directly into the Agent chat with your reference image(s) attached.",
+        "   Or split them: paste 01-agent-instructions.txt into Agent Instructions (once per project) and 02-agent-batch-prompt.txt into the Agent chat.",
+        "4. (Optional) Use your best generated Hero image as the First Frame in 'Frames to Video' with 03-veo-video-prompt.txt to render a 5s Etsy listing video.",
         "",
       ].join("\n")
     );
@@ -814,7 +870,7 @@ export async function buildCleanScenesZip(
 
   const zip = new JSZip();
   for (let i = 0; i < variants.length; i += 1) {
-    const variant = variants[i] as SceneVariantRecord;
+    const variant = variants[i] as unknown as SceneVariantRecord;
     const fetched = await fetchImage({
       storageKind: variant.r2_key ? "r2" : "remote_cdn",
       r2Key: variant.r2_key,
@@ -843,6 +899,7 @@ export interface BatchFlowAgentZipEntry {
   imagesById: Map<string, PromptPackImageSource>;
   /** Workspace that owns the images; `r2` keys outside it are refused. */
   workspaceId?: string | null;
+  slotTemplates?: SlotTemplateRef[];
 }
 
 export async function buildBatchFlowAgentZip(
@@ -868,11 +925,6 @@ export async function buildBatchFlowAgentZip(
     const pack = entry.pack;
     const folder = `${entry.itemNumber}-${slugifyLabel(entry.title).slice(0, 36)}`;
     const warnings: string[] = [];
-    const brief = buildFlowAgentBrief({
-      productTitle: entry.title,
-      analysis: pack.analysis,
-      prompts: pack.prompts,
-    });
 
     async function tryFetchBatchImage(
       refId: string,
@@ -894,6 +946,28 @@ export async function buildBatchFlowAgentZip(
       }
     }
 
+    const bundledTemplates: Array<{ slotLabel: string; filename: string }> = [];
+    for (const tpl of entry.slotTemplates ?? []) {
+      const fetched = await tryFetchBatchImage(`template-${tpl.slotId}`, {
+        id: tpl.slotId,
+        storage_kind: "r2",
+        r2_key: tpl.r2Key,
+      });
+      if (fetched) {
+        const ext = extFromContentType(fetched.contentType);
+        const filename = `${entry.itemNumber}-template-${slugifyLabel(tpl.label).slice(0, 32)}.${ext}`;
+        zip.file(`${folder}/${filename}`, fetched.buffer);
+        bundledTemplates.push({ slotLabel: tpl.label, filename });
+      }
+    }
+
+    const brief = buildFlowAgentBrief({
+      productTitle: entry.title,
+      analysis: pack.analysis,
+      prompts: pack.prompts,
+      slotTemplates: bundledTemplates,
+    });
+
     const primaryRefId = resolvePrimaryRefId(
       pack,
       entry.imagesById,
@@ -913,7 +987,7 @@ export async function buildBatchFlowAgentZip(
       pack,
       entry.imagesById,
       primaryRefId,
-      2,
+      FLOW_ZIP_MAX_SECONDARY_REFS,
       entry.orderedImageIds
     );
 
@@ -928,6 +1002,7 @@ export async function buildBatchFlowAgentZip(
       }
     }
 
+    zip.file(`${folder}/00-all-in-one-prompt.txt`, brief.allInOnePrompt);
     zip.file(`${folder}/01-agent-instructions.txt`, brief.agentInstructions);
     zip.file(`${folder}/02-agent-batch-prompt.txt`, brief.batchPrompt);
     zip.file(`${folder}/03-veo-video-prompt.txt`, brief.videoPrompt);
@@ -1003,7 +1078,10 @@ export async function planScenePromptsViaCloudApi(
   }
 
   // Reserve the per-model ceiling before any paid work; released at 0 on failure.
-  const reservationId = await reserveCloudTextCallCredits(db, workspaceId);
+  const reservationId = await reserveCredits(db, workspaceId, {
+    credits: estimateCloudScenePromptCallCredits(),
+    actionType: "vision_copywriting",
+  });
 
   let planned: Awaited<ReturnType<typeof runCloudScenePlanning>>;
   try {
@@ -1057,10 +1135,10 @@ async function runCloudScenePlanning(
     const { data: shop } = await db
       .from("shop_profiles")
       .select("scene_design_theme, scene_slots")
-      .eq("id", product.shop_profile_id)
+      .eq("id", String(product.shop_profile_id))
       .maybeSingle();
     sceneDesignTheme = (shop?.scene_design_theme as string | null) ?? null;
-    sceneSlots = (shop?.scene_slots as SceneSlotConfig[] | null) ?? null;
+    sceneSlots = (shop?.scene_slots as unknown as SceneSlotConfig[] | null) ?? null;
   }
 
   const evidenceSheet = await prepareEvidenceSheet({
@@ -1139,7 +1217,7 @@ async function runCloudScenePlanning(
       thinkingTokens: 0,
     };
   } else if (geminiKey) {
-    const geminiModel = getGeminiCopyModel();
+    const geminiModel = getGeminiScenePromptModel();
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent`,
       {

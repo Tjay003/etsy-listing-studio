@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import type { Database } from "@/lib/database.types";
 import { execSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -80,7 +81,7 @@ export function getCliDb() {
     );
   }
 
-  return createClient(url, serviceKey, {
+  return createClient<Database>(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 }

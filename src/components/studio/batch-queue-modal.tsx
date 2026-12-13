@@ -11,6 +11,7 @@ import {
   ArrowRight,
   Layers,
   RotateCcw,
+  Trash2,
 } from "lucide-react";
 import type { JobRecord } from "@/services/copywriting-service";
 import type { ProductWithDetails } from "@/services/ingest-service";
@@ -39,6 +40,8 @@ export interface BatchQueueModalProps {
   onInspectProduct: (productId: string) => void;
   onCancelJob?: (jobId: string) => void | Promise<void>;
   onRetryJob?: (job: JobRecord) => void | Promise<void>;
+  onClearHistory?: () => void | Promise<void>;
+  clearingHistory?: boolean;
 }
 
 type BatchFilter = "all" | "active" | "completed" | "failed";
@@ -117,6 +120,8 @@ export function BatchQueueModal({
   onInspectProduct,
   onCancelJob,
   onRetryJob,
+  onClearHistory,
+  clearingHistory = false,
 }: BatchQueueModalProps) {
   const [filter, setFilter] = useState<BatchFilter>("all");
   const [kindFilter, setKindFilter] = useState<KindFilter>("all");
@@ -367,14 +372,33 @@ export function BatchQueueModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close batch queue modal"
-            className="inline-flex items-center justify-center h-8 w-8 rounded-control border-2 border-line bg-card text-ink hover:bg-bg-2 shadow-hard-xs cursor-pointer"
-          >
-            <X size={15} />
-          </button>
+          <div className="flex items-center gap-2">
+            {onClearHistory &&
+              counts.completed + counts.failed + counts.cancelled > 0 && (
+                <button
+                  type="button"
+                  disabled={clearingHistory}
+                  onClick={() => void onClearHistory()}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border-2 border-line bg-card px-2.5 text-xs font-semibold text-ink shadow-hard-xs hover:bg-danger-bg hover:text-danger-fg disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {clearingHistory ? (
+                    <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Trash2 size={13} aria-hidden="true" />
+                  )}
+                  <span>{clearingHistory ? "Clearing..." : "Clear history"}</span>
+                </button>
+              )}
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close batch queue modal"
+              className="inline-flex items-center justify-center h-8 w-8 rounded-control border-2 border-line bg-card text-ink hover:bg-bg-2 shadow-hard-xs cursor-pointer"
+            >
+              <X size={15} />
+            </button>
+          </div>
         </div>
 
         {/* Summary Bar & Filters */}

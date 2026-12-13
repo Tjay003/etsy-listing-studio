@@ -47,7 +47,7 @@ export async function getActiveContext(db: Db): Promise<ActiveContext> {
     const workspace = wsRes.data as Workspace;
     const shopProfiles = (shopsRes.data || []).filter(
       (s) => s.workspace_id === workspace.id
-    ) as ShopProfile[];
+    ) as unknown as ShopProfile[];
     if (shopProfiles.length > 0) {
       return { workspace, shopProfiles };
     }

@@ -35,6 +35,10 @@ export function getGeminiCopyModel(): string {
   return process.env.GEMINI_COPY_MODEL?.trim() || DEFAULT_GEMINI_COPY_MODEL;
 }
 
+export function getGeminiScenePromptModel(): string {
+  return process.env.GEMINI_SCENE_PROMPT_MODEL?.trim() || getGeminiCopyModel();
+}
+
 export function getCreditsPerUsd(): number {
   const raw = Number(process.env.CREDITS_PER_USD);
   return Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_CREDITS_PER_USD;
@@ -106,6 +110,14 @@ export function estimateCloudTextCallCredits(): number {
   );
 }
 
+/** Ceiling for a Cloud scene-prompt planning call (uses GEMINI_SCENE_PROMPT_MODEL when set). */
+export function estimateCloudScenePromptCallCredits(): number {
+  return Math.max(
+    estimateCloudTextCallCeilingCredits(getGeminiScenePromptModel()),
+    estimateCloudTextCallCeilingCredits(process.env.OPENAI_COPY_MODEL || "gpt-4.1-mini")
+  );
+}
+
 /**
  * Credits one product needs on hand for a Cloud batch run: the copy ceiling,
  * plus (when scenes run) the planning ceiling and one render per scene slot.
@@ -117,7 +129,7 @@ export function estimateCloudBatchCreditsPerProduct(
 ): number {
   const copy = estimateCloudTextCallCredits();
   if (sceneCount <= 0) return copy;
-  return copy + estimateCloudTextCallCredits() + sceneCount * estimateSceneCredits(1, provider);
+  return copy + estimateCloudScenePromptCallCredits() + sceneCount * estimateSceneCredits(1, provider);
 }
 
 /**
@@ -125,7 +137,7 @@ export function estimateCloudBatchCreditsPerProduct(
  * without AI image rendering (copy ceiling + prompt-planning ceiling).
  */
 export function estimateCloudPromptsBatchCreditsPerProduct(): number {
-  return estimateCloudTextCallCredits() * 2;
+  return estimateCloudTextCallCredits() + estimateCloudScenePromptCallCredits();
 }
 
 /**

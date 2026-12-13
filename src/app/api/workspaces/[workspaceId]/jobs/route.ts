@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getApiAuthContext } from "@/lib/api-auth";
 import {
+  clearFinishedJobs,
   CloudCopyJobFailedError,
   enqueueCopywritingJob,
   listJobs,
@@ -89,6 +90,22 @@ export async function GET(
     });
 
     return NextResponse.json({ ok: true, jobs });
+  } catch (err: unknown) {
+    return toHttpError(err);
+  }
+}
+
+export async function DELETE(
+  request: Request,
+  { params }: { params: { workspaceId: string } }
+) {
+  try {
+    const authCtx = await getApiAuthContext(request, params.workspaceId);
+    const { deletedCount } = await clearFinishedJobs(
+      authCtx.client,
+      params.workspaceId
+    );
+    return NextResponse.json({ ok: true, deletedCount });
   } catch (err: unknown) {
     return toHttpError(err);
   }

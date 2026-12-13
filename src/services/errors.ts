@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/lib/database.types";
 
 export class NotFoundError extends Error {
   constructor(what: string) {
@@ -87,4 +88,4 @@ export class ImageProviderError extends Error {
   }
 }
 
-export type Db = SupabaseClient;
+export type Db = SupabaseClient<Database>;

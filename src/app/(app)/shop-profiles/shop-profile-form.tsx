@@ -39,10 +39,13 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
   );
   const [analyzingTheme, setAnalyzingTheme] = useState(false);
   const [analyzingSlotId, setAnalyzingSlotId] = useState<string | null>(null);
+  const [uploadingTemplateSlotId, setUploadingTemplateSlotId] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const slotFileInputRef = useRef<HTMLInputElement>(null);
+  const templateFileInputRef = useRef<HTMLInputElement>(null);
   const pendingSlotIdRef = useRef<string | null>(null);
+  const pendingTemplateSlotIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     setSceneTheme(shop.scene_design_theme ?? "");
@@ -116,6 +119,55 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
     } finally {
       setAnalyzingSlotId(null);
       pendingSlotIdRef.current = null;
+      event.target.value = "";
+    }
+  }
+
+  async function handleSlotTemplateUpload(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    const slotId = pendingTemplateSlotIdRef.current;
+    if (!file || !slotId) return;
+
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setAnalyzeError(OVERSIZE_UPLOAD_MESSAGE);
+      event.target.value = "";
+      return;
+    }
+
+    setUploadingTemplateSlotId(slotId);
+    setAnalyzeError(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("slotId", slotId);
+
+      const res = await fetch(
+        `/api/workspaces/${shop.workspace_id}/shop-profiles/${shop.id}/slot-template`,
+        { method: "POST", body: formData }
+      );
+      const data = await readJsonOrThrow<{ key?: string; fileName?: string }>(
+        res,
+        "Failed to upload slot template"
+      );
+      if (!data.key) throw new Error("Failed to upload slot template.");
+      setSceneSlots((prev) =>
+        prev.map((s) =>
+          s.id === slotId
+            ? {
+                ...s,
+                templateImageKey: data.key,
+                templateImageName: data.fileName || file.name,
+              }
+            : s
+        )
+      );
+    } catch (err) {
+      setAnalyzeError(
+        err instanceof Error ? err.message : "Failed to upload slot template."
+      );
+    } finally {
+      setUploadingTemplateSlotId(null);
+      pendingTemplateSlotIdRef.current = null;
       event.target.value = "";
     }
   }
@@ -243,6 +295,14 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
             className="hidden"
             onChange={handleSlotInspoUpload}
             disabled={analyzingSlotId !== null}
+          />
+          <input
+            ref={templateFileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={handleSlotTemplateUpload}
+            disabled={uploadingTemplateSlotId !== null}
           />
           <div className="mt-4 rounded-control border bg-bg-2 p-3.5 shadow-hard-sm">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -392,6 +452,49 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
                       />
                     </div>
                   )}
+
+                  {/* Optional Reusable Template Reference Image (auto-bundled in Flow ZIP) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 pl-6 pt-0.5">
+                    {slot.templateImageKey ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={`/api/storage/${slot.templateImageKey}`}
+                          alt={`${slot.label} template`}
+                          className="h-7 w-7 rounded border bg-bg-2 object-cover"
+                        />
+                        <span className="max-w-[220px] truncate font-mono text-[11px] font-semibold text-ink">
+                          {slot.templateImageName || "Template attached"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateSlot(slot.id, {
+                              templateImageKey: null,
+                              templateImageName: null,
+                            })
+                          }
+                          className="rounded border bg-bg-2 px-2 py-0.5 text-[11px] font-bold text-danger-fg hover:bg-danger-bg cursor-pointer"
+                        >
+                          Remove template
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={uploadingTemplateSlotId !== null}
+                        onClick={() => {
+                          pendingTemplateSlotIdRef.current = slot.id;
+                          templateFileInputRef.current?.click();
+                        }}
+                        className="rounded-control border border-dashed bg-bg-2 px-2.5 py-1 text-[11px] font-bold text-ink hover:bg-accent-soft disabled:opacity-50 cursor-pointer"
+                      >
+                        {uploadingTemplateSlotId === slot.id
+                          ? "Uploading template…"
+                          : "+ Template Ref (Flow ZIP)"}
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -484,9 +587,9 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-bg-2 px-6 py-4">
         <p className="text-sm text-muted">
-          {state.error ? (
+          {state?.error ? (
             <span role="alert" className="font-semibold text-danger-fg">{state.error}</span>
-          ) : state.saved ? (
+          ) : state?.saved ? (
             <span role="status" className="font-semibold text-ok-fg">Profile saved.</span>
           ) : (
             "Changes apply to new drafts. Existing versions stay as they are."

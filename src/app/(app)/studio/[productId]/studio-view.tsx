@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ChevronLeft,
   ChevronRight,
@@ -9,9 +10,11 @@ import {
   Image as ImageIcon,
   FileText,
   PanelLeft,
+  ZoomIn,
 } from "lucide-react";
 import { CopywriterPane } from "@/components/studio/copywriter-pane";
 import { SceneStudioPane } from "@/components/studio/scene-studio-pane";
+import { ImageZoomLightbox } from "@/components/studio/image-zoom-lightbox";
 import {
   ListingRailContent,
   type StudioRailProduct,
@@ -79,9 +82,41 @@ export function StudioView({
   const [selectedRefImageId, setSelectedRefImageId] = useState<string | null>(
     product.reference_image_id || images[0]?.id || null
   );
+  const [sizingImageIds, setSizingImageIds] = useState<string[]>(
+    Array.isArray(product.sizing_image_ids) ? product.sizing_image_ids : []
+  );
   const [scrapedModalOpen, setScrapedModalOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [desktopRailOpen, setDesktopRailOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const [railItems, setRailItems] = useState<StudioRailProduct[]>(railProducts);
+  const router = useRouter();
+
+  useEffect(() => {
+    setRailItems(railProducts);
+  }, [railProducts]);
+
+  function handleRailProductsApproved(approvedIds: string[]) {
+    if (approvedIds.length === 0) return;
+    const approvedSet = new Set(approvedIds);
+    setRailItems((prev) =>
+      prev.map((item) =>
+        approvedSet.has(item.id)
+          ? {
+              ...item,
+              status: "approved",
+              latestDraft: {
+                version: item.latestDraft?.version ?? 1,
+                review_status: "approved",
+              },
+            }
+          : item
+      )
+    );
+    if (approvedSet.has(product.id)) {
+      router.refresh();
+    }
+  }
 
   useEffect(() => {
     if (typeof window !== "undefined" && window.location.pathname === "/studio") {
@@ -124,6 +159,26 @@ export function StudioView({
     }
   };
 
+  const handleToggleSizingImage = async (imageId: string) => {
+    const exists = sizingImageIds.includes(imageId);
+    const nextIds = exists
+      ? sizingImageIds.filter((id) => id !== imageId)
+      : [...sizingImageIds, imageId].slice(0, 5);
+    setSizingImageIds(nextIds);
+    try {
+      await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sizing_image_ids: nextIds }),
+        }
+      );
+    } catch {
+      // ignore
+    }
+  };
+
   return (
     <div className="flex flex-col min-h-[calc(100vh-130px)] bg-bg">
       {/* Top Studio Header */}
@@ -137,7 +192,7 @@ export function StudioView({
             <ChevronLeft size={16} /> Catalog
           </Link>
           <span className="font-mono text-xl font-bold tracking-tight">
-            #{formattedItemNum}
+            {formattedItemNum}
           </span>
           <h1 className="font-display text-lg font-bold text-ink max-w-full sm:max-w-md truncate">
             {product.title}
@@ -166,7 +221,7 @@ export function StudioView({
             }`}
           >
             <PanelLeft size={14} />
-            <span>Listings ({railProducts.length})</span>
+            <span>Listings ({railItems.length})</span>
           </button>
 
           {/* Previous / Next Product Navigation */}
@@ -214,8 +269,9 @@ export function StudioView({
           >
             <ListingRailContent
               workspaceId={workspaceId}
-              products={railProducts}
+              products={railItems}
               activeProductId={product.id}
+              onProductsApproved={handleRailProductsApproved}
             />
           </aside>
         )}
@@ -235,10 +291,11 @@ export function StudioView({
             >
               <ListingRailContent
                 workspaceId={workspaceId}
-                products={railProducts}
+                products={railItems}
                 activeProductId={product.id}
                 onNavigate={() => setMobileDrawerOpen(false)}
                 onClose={() => setMobileDrawerOpen(false)}
+                onProductsApproved={handleRailProductsApproved}
               />
             </aside>
           </div>
@@ -297,6 +354,7 @@ export function StudioView({
                 item_number_formatted: formattedItemNum,
                 title: product.title,
                 reference_image_id: selectedRefImageId,
+                sizing_image_ids: sizingImageIds,
                 edited_photos_ready: Boolean(product.edited_photos_ready),
                 images: images.map((img) => ({
                   id: img.id,
@@ -322,31 +380,65 @@ export function StudioView({
                     key={img.id}
                     className="rounded-control border-2 border-line overflow-hidden bg-bg shadow-hard-xs flex flex-col"
                   >
-                    <div className="aspect-square relative bg-bg-2">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setLightboxIndex(idx)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          setLightboxIndex(idx);
+                        }
+                      }}
+                      title="Click to zoom in"
+                      className="aspect-square relative bg-bg-2 cursor-zoom-in group"
+                    >
                       <SupplierImage
                         src={resolveStudioImageUrl(img)}
                         alt={img.role}
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-cover transition-transform duration-150 group-hover:scale-[1.02]"
                       />
                       <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-card border border-line font-mono text-[9px] font-bold">
                         {img.role.toUpperCase()}
                       </span>
+                      {sizingImageIds.includes(img.id) && (
+                        <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-info-bg text-info-fg border border-line font-mono text-[9px] font-bold">
+                          📐 SIZING
+                        </span>
+                      )}
+                      <span className="absolute bottom-1 right-1 inline-flex h-6 w-6 items-center justify-center rounded border border-line bg-card/90 text-ink opacity-0 group-hover:opacity-100 transition-opacity">
+                        <ZoomIn size={12} aria-hidden="true" />
+                      </span>
                     </div>
-                    <div className="p-2 border-t-2 border-line text-[11px] font-display flex items-center justify-between gap-2">
+                    <div className="p-2 border-t-2 border-line text-[11px] font-display flex items-center justify-between gap-1.5">
                       <span className="truncate text-muted">
                         {img.variation_name || `Image #${idx + 1}`}
                       </span>
-                      <button
-                        type="button"
-                        onClick={() => handleSetReferenceImage(img.id)}
-                        className={`shrink-0 px-2 py-0.5 rounded border border-line font-bold cursor-pointer ${
-                          img.id === selectedRefImageId
-                            ? "bg-accent text-accent-on"
-                            : "bg-card text-ink hover:bg-bg-2"
-                        }`}
-                      >
-                        {img.id === selectedRefImageId ? "REF" : "Use as ref"}
-                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSizingImage(img.id)}
+                          title="Pin as sizing/dimension chart for full-res AI zoom-in"
+                          className={`px-1.5 py-0.5 rounded border border-line font-bold cursor-pointer ${
+                            sizingImageIds.includes(img.id)
+                              ? "bg-info-bg text-info-fg"
+                              : "bg-card text-ink hover:bg-bg-2"
+                          }`}
+                        >
+                          📐
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSetReferenceImage(img.id)}
+                          className={`px-2 py-0.5 rounded border border-line font-bold cursor-pointer ${
+                            img.id === selectedRefImageId
+                              ? "bg-accent text-accent-on"
+                              : "bg-card text-ink hover:bg-bg-2"
+                          }`}
+                        >
+                          {img.id === selectedRefImageId ? "REF" : "Use as ref"}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -367,6 +459,25 @@ export function StudioView({
               initialActiveJob={activeJob}
               shopProfile={shopProfile}
               product={product}
+              onDraftApproved={(approvedDraft) => {
+                setRailItems((prev) =>
+                  prev.map((item) =>
+                    item.id === product.id
+                      ? {
+                          ...item,
+                          status: "approved",
+                          latestDraft: {
+                            version:
+                              approvedDraft?.version ??
+                              item.latestDraft?.version ??
+                              1,
+                            review_status: "approved",
+                          },
+                        }
+                      : item
+                  )
+                );
+              }}
             />
           </section>
         </div>
@@ -378,6 +489,23 @@ export function StudioView({
         workspaceId={workspaceId}
         productId={product.id}
         initialTitle={product.title}
+      />
+
+      <ImageZoomLightbox
+        open={lightboxIndex !== null}
+        images={images.map((img, idx) => ({
+          id: img.id,
+          url: resolveStudioImageUrl(img),
+          label: img.variation_name || `Image #${idx + 1}`,
+          role: img.role,
+          isSizing: sizingImageIds.includes(img.id),
+          isRef: img.id === selectedRefImageId,
+        }))}
+        currentIndex={lightboxIndex ?? 0}
+        onIndexChange={setLightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+        onToggleSizing={handleToggleSizingImage}
+        onSetRef={handleSetReferenceImage}
       />
     </div>
   );

@@ -259,4 +259,50 @@ describe("CatalogActivityToast bottom-right feedback", () => {
     expect(progHtml).toContain('role="progressbar"');
     expect(progHtml).toContain('aria-valuenow="68"');
   });
+
+  it("renders Clear history button in BatchQueueModal only when finished jobs exist and onClearHistory is provided", () => {
+    const withFinishedHtml = renderToStaticMarkup(
+      React.createElement(BatchQueueModal, {
+        open: true,
+        onClose: () => {},
+        jobs: [],
+        products: [productOne],
+        onInspectProduct: () => {},
+        onClearHistory: () => {},
+        cloudAutoBuildByProduct: {
+          "prod-1": {
+            productId: "prod-1",
+            status: "completed",
+            step: "done",
+            progressPercent: 100,
+            message: "Completed",
+            updatedAt: 2000,
+          },
+        },
+      } as never),
+    );
+    expect(withFinishedHtml).toContain("Clear history");
+
+    const activeOnlyHtml = renderToStaticMarkup(
+      React.createElement(BatchQueueModal, {
+        open: true,
+        onClose: () => {},
+        jobs: [],
+        products: [productOne],
+        onInspectProduct: () => {},
+        onClearHistory: () => {},
+        cloudAutoBuildByProduct: {
+          "prod-1": {
+            productId: "prod-1",
+            status: "processing",
+            step: "copy",
+            progressPercent: 30,
+            message: "Running",
+            updatedAt: 2000,
+          },
+        },
+      } as never),
+    );
+    expect(activeOnlyHtml).not.toContain("Clear history");
+  });
 });

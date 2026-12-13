@@ -47,3 +47,7 @@ The Drive flow (ticket 10) needs Google's servers to download Scene Variant phot
 
 ## Verification
 Local only: unit tests with a test secret set inside the test. Never read `.env.local`. Local disk storage (`.scratch/local-storage/`) is enough for the route test. Run `corepack pnpm check`.
+
+## Comments
+- **Built** on `feat/le09-signed-storage-links`: `src/lib/storage-links.ts`, signed branch in the storage route, `STORAGE_LINK_SECRET` in `.env.example`, tests in `tests/unit/storage-links.test.ts` and `tests/unit/storage-route.test.ts`.
+- **Owner action:** before ticket 10 ships, set `STORAGE_LINK_SECRET` (generate with `openssl rand -hex 32`) in Vercel **production and preview**. Never commit it. Until it is set, signing is off and the route behaves as before.

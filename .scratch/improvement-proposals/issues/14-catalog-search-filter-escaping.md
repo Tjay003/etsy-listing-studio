@@ -2,7 +2,7 @@
 
 **Parent Spec:** ../proposals.md (found during the P-series review; not a numbered proposal)
 **Blocked by:** none
-**Status:** ready-for-agent
+**Status:** resolved
 **Labels:** bug
 **Estimated Effort:** S
 
@@ -28,3 +28,25 @@ The `.eq("workspace_id")` and `.eq("shop_profile_id")` filters are ANDed outside
 - Red first: a unit test showing that the current string building breaks on `,` / `)`.
 - Searching for a full supplier URL finds that product. This can be an integration test, if local Supabase runs.
 - No change to results for plain-word searches.
+
+## Comments
+
+**Resolved.**
+
+What changed:
+- New helper `ilikeContainsFilter(columns, search)` in `src/lib/postgrest-search.ts`. It escapes LIKE wildcards (`\` `%` `_` get a backslash, Postgres's default LIKE escape), then wraps the pattern in double quotes and escapes `"` and `\` inside them. This follows the PostgREST URL grammar docs: reserved characters (`,` `.` `:` `*` `(` `)`) need double quotes, and `\"` / `\\` escape a quote / backslash inside them.
+- `listSourceProducts` in `src/services/ingest-service.ts` now builds its `or()` filter with the helper. It was the only `.or(` call in `src/`.
+- Plain-word searches give the same pattern as before (`%word%`), only quoted, so results do not change.
+
+Known limit: PostgREST turns `*` in a like pattern into `%`, even inside quotes, and has no escape for it. A `*` in a search still acts as a wildcard. It no longer breaks the filter.
+
+Files:
+- `src/lib/postgrest-search.ts` (new)
+- `src/services/ingest-service.ts`
+- `tests/unit/postgrest-search.test.ts` (new)
+
+Verification:
+- Red first: the `listSourceProducts search` tests failed on the old string building for `a,b` (split into extra conditions), `(x)` and a full supplier URL (reserved characters outside quotes).
+- Green: 13/13 in `tests/unit/postgrest-search.test.ts`. They cover plain text, `a,b`, `(x)`, a URL, `50%`, `a_b`, `say "hi"` and a backslash, plus a check that parses the result the way PostgREST does.
+- `tsc --noEmit` and eslint are clean. The pre-commit hook passed.
+- No integration test against PostgREST: local Supabase was not running.

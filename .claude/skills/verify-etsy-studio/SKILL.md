@@ -78,7 +78,7 @@ Each feature file in `features/` describes the journey step by step.
 
 ## Evidence
 
-Every drive writes `.verify-evidence/<ISO-timestamp>-<feature>/` (gitignored):
+Every drive writes `.verify-evidence/<ISO-timestamp>-<feature>/` (gitignored) in the **main checkout**, even when run from a worktree, so the proof survives worktree deletion:
 - `NN-<step>.png`: a screenshot of each key step and its end state. On failure there is also `NN-FAILURE.png`.
 - `video.webm`: the whole drive.
 - `inputs/`: fixtures uploaded. `downloads/`: files the app gave back.

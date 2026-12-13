@@ -192,7 +192,7 @@ export function StudioView({
             <ChevronLeft size={16} /> Catalog
           </Link>
           <span className="font-mono text-xl font-bold tracking-tight">
-            #{formattedItemNum}
+            {formattedItemNum}
           </span>
           <h1 className="font-display text-lg font-bold text-ink max-w-full sm:max-w-md truncate">
             {product.title}

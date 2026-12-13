@@ -411,7 +411,7 @@ export function ListingRailContent({
                 <div className="min-w-0 flex-1 flex flex-col gap-0.5">
                   <div className="flex items-center justify-between gap-1.5">
                     <span className="font-mono text-[11px] font-bold text-ink shrink-0">
-                      #{formatItemNumber(item.item_number)}
+                      {formatItemNumber(item.item_number)}
                     </span>
                     <CopyStatusChip item={item} />
                   </div>
@@ -587,7 +587,7 @@ export function ListingRailContent({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="font-mono text-[11px] font-bold text-ink">
-                          #{formatItemNumber(item.item_number)}
+                          {formatItemNumber(item.item_number)}
                         </div>
                         <div className="truncate text-xs font-semibold text-ink">
                           {item.title}

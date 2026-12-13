@@ -183,6 +183,27 @@ export const BUYER_COPY_BANNED_PATTERNS: Array<{ code: string; pattern: RegExp }
   },
 ];
 
+/**
+ * Etsy's listing character rules (Open API v3 `createDraftListing`, Etsy help
+ * center checked 2026-12-14). Tags: letters, numbers, spaces, `-`, `'`, ™ © ®,
+ * and a tag may not start with `-` or `'`. Titles: letters, numbers,
+ * punctuation, math symbols, spaces, ™ © ®, with `%`, `:`, `&`, `+` at most once.
+ */
+export const ETSY_TAG_INVALID_CHARS = /[^\p{L}\p{Nd}\p{Zs}\-'™©®]/gu;
+export const ETSY_TITLE_INVALID_CHARS = /[^\p{L}\p{Nd}\p{P}\p{Sm}\p{Zs}™©®]/gu;
+export const ETSY_TITLE_SINGLE_USE_SYMBOLS = ["%", ":", "&", "+"] as const;
+
+/** Returns the distinct disallowed characters, quoted and comma-joined, or "" when there are none. */
+function findInvalidChars(value: string, pattern: RegExp): string {
+  const found = new Set(value.match(pattern) ?? []);
+  return [...found].map((c) => `"${c}"`).join(", ");
+}
+
+/** True when a tag uses only Etsy-allowed characters and does not start with ' or -. */
+export function hasValidEtsyTagCharacters(tag: string): boolean {
+  return !findInvalidChars(tag, ETSY_TAG_INVALID_CHARS) && !/^['-]/.test(tag);
+}
+
 export interface ValidationOptions {
   bannedLanguage?: string | string[] | null;
 }
@@ -227,6 +248,28 @@ export function validateCopywritingDraft(
       severity: "blocking",
       message: "The listing title exceeds 140 characters.",
     });
+  }
+
+  if (title) {
+    const badTitleChars = findInvalidChars(title, ETSY_TITLE_INVALID_CHARS);
+    if (badTitleChars) {
+      issues.push({
+        code: "invalid_title_characters",
+        field: "title",
+        severity: "blocking",
+        message: `The title contains characters Etsy does not allow: ${badTitleChars}.`,
+      });
+    }
+    for (const symbol of ETSY_TITLE_SINGLE_USE_SYMBOLS) {
+      if (title.split(symbol).length - 1 > 1) {
+        issues.push({
+          code: "title_symbol_repeated",
+          field: "title",
+          severity: "blocking",
+          message: `Etsy allows "${symbol}" only once in a title.`,
+        });
+      }
+    }
   }
 
   const titleWords = title.match(/[A-Za-z0-9]+/g)?.length ?? 0;
@@ -318,6 +361,24 @@ export function validateCopywritingDraft(
         field: "tags",
         severity: "blocking",
         message: `Tag "${tag}" exceeds 20 characters.`,
+      });
+    }
+    const badTagChars = findInvalidChars(tag, ETSY_TAG_INVALID_CHARS);
+    if (badTagChars) {
+      issues.push({
+        code: "invalid_tag_characters",
+        field: "tags",
+        severity: "blocking",
+        message: `Tag "${tag}" contains characters Etsy does not allow: ${badTagChars}.`,
+      });
+    }
+    if (/^['-]/.test(tag)) {
+      // Etsy allows ' and - inside a tag but not as its first character.
+      issues.push({
+        code: "tag_invalid_start",
+        field: "tags",
+        severity: "blocking",
+        message: `Tag "${tag}" cannot start with ' or -.`,
       });
     }
     if (seen.has(normalized)) {

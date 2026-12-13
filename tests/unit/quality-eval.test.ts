@@ -62,6 +62,18 @@ describe("evaluateListingQuality (Layer 1)", () => {
     expect(failedIds).toContain("zero_ai_cliches");
     expect(failedIds).toContain("buyer_clarity_footer");
   });
+
+  it("does not count tags Etsy would reject in the 13 tag slots", () => {
+    const goodTags = Array.from({ length: 12 }, (_, i) => `brass lamp ${i + 1}`);
+    const check = (tags: string[]) =>
+      evaluateListingQuality({ title: "Brass Lamp", description: "A lamp.", tags, category: "Lamps" }).checks.find(
+        (c) => c.id === "tag_slots",
+      );
+
+    expect(check([...goodTags, "mom's desk lamp"])?.passed).toBe(true);
+    expect(check([...goodTags, "lamp & shade"])?.passed).toBe(false);
+    expect(check([...goodTags, "-desk lamp"])?.passed).toBe(false);
+  });
 });
 
 describe("auditAndPolishListingDraft (Layer 2)", () => {

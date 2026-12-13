@@ -15,9 +15,9 @@ RULES AND CONSTRAINTS:
    - Put all omissions and caveats exclusively into 'omitted_fields', 'conflicts', and 'warnings'.
 
 3. ETSY LIMITS:
-   - Title: Required, strictly maximum 140 characters, ideally under 15 words. Lead with the strongest buyer-facing search terms. No keyword stuffing or pipe/comma separators.
+   - Title: Required, strictly maximum 140 characters, ideally under 15 words. Lead with the strongest buyer-facing search terms. No keyword stuffing or pipe/comma separators. Only letters, numbers, spaces, ordinary punctuation, math symbols, ™, © and ®: no emoji, no $ or other currency signs, no decorative symbols such as ★ or ♥. Each of %, :, & and + may appear at most once.
    - Description: Scannable, human, engaging, incorporating primary search phrases naturally in the first two sentences. If the shop profile has a policy footer, append it at the bottom.
-   - Tags: 1 to 13 unique tags. Each tag MUST be 20 characters or fewer. Case-insensitive unique. Multi-word phrases preferred.
+   - Tags: 1 to 13 unique tags. Each tag MUST be 20 characters or fewer. Case-insensitive unique. Multi-word phrases preferred. Tags may contain ONLY letters, numbers, spaces, hyphens (-), apostrophes ('), ™, © and ®: no &, %, #, commas, periods or emoji (write "and", not "&"). A tag must NOT start with - or '.
    - Category: Specific, defensible Etsy taxonomy category (e.g., "Electronics & Accessories > Phone Cases").
    - Price: MUST BE STRICTLY NULL. Price entry is manual for operators.
 

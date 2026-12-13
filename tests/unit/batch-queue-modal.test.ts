@@ -14,10 +14,8 @@ vi.mock("next/navigation", () => ({
 }));
 
 import { BatchQueueModal } from "@/components/studio/batch-queue-modal";
-import {
-  CatalogActivityToast,
-  CatalogClientView,
-} from "@/app/(app)/catalog/catalog-client";
+import { CatalogClientView } from "@/app/(app)/catalog/catalog-client";
+import { CatalogActivityToast } from "@/components/activity-toast";
 
 const productOne = {
   id: "prod-1",

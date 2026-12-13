@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { setCopywritingModeAction } from "@/app/(app)/actions";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { OneShotGuide } from "@/components/one-shot-guide";
 import { buildStandaloneWorkerScript } from "@/lib/standalone-worker-script";
 import type { UserProfile } from "@/services/user-profile-service";
@@ -72,6 +73,7 @@ export default function SettingsClient({
   const [label, setLabel] = useState("Local CLI Worker");
   const [isGenerating, setIsGenerating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokeTargetId, setRevokeTargetId] = useState<string | null>(null);
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<"token" | "cmd" | "prereq" | null>(null);
   const [commandMode, setCommandMode] = useState<"standalone" | "repo">("standalone");
@@ -168,9 +170,6 @@ export default function SettingsClient({
   }
 
   async function handleRevokeToken(tokenId: string) {
-    if (!window.confirm("Revoke this worker token? Any running CLI worker using it will stop.")) {
-      return;
-    }
     setError(null);
     setRevokingId(tokenId);
     try {
@@ -562,7 +561,7 @@ export default function SettingsClient({
                   <button
                     type="button"
                     disabled={revokingId === tok.id}
-                    onClick={() => handleRevokeToken(tok.id)}
+                    onClick={() => setRevokeTargetId(tok.id)}
                     className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
                   >
                     <Trash2 size={14} />
@@ -947,6 +946,21 @@ export default function SettingsClient({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={revokeTargetId !== null}
+        title="Revoke worker token?"
+        description="Revoke this worker token? Any running CLI worker using it will stop."
+        confirmLabel="Revoke"
+        tone="danger"
+        onCancel={() => setRevokeTargetId(null)}
+        onConfirm={() => {
+          if (!revokeTargetId) return;
+          const tokenId = revokeTargetId;
+          setRevokeTargetId(null);
+          void handleRevokeToken(tokenId);
+        }}
+      />
     </div>
   );
 }

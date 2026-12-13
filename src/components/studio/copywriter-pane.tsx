@@ -38,6 +38,7 @@ import type {
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import { buildRetryRequest } from "@/lib/job-retry";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 
 export interface CopywriterPaneProps {
   workspaceId: string;
@@ -79,6 +80,7 @@ export function CopywriterPane({
   );
   const [isFlowModalOpen, setIsFlowModalOpen] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   // Active tweak form state
@@ -289,12 +291,8 @@ export function CopywriterPane({
   const checklist = checklistItems(liveIssues);
 
   // Handler: Reset all built versions, jobs, and scenes for this product
+  // Runs only from the ConfirmDialog's Confirm button.
   const handleResetVersions = async () => {
-    const confirmed = window.confirm(
-      "Reset all generated draft versions, jobs, and scenes for this product? Scraped product details and supplier photos will be preserved."
-    );
-    if (!confirmed) return;
-
     setIsResetting(true);
     try {
       const res = await fetch(
@@ -799,7 +797,7 @@ export function CopywriterPane({
           {(drafts.length > 0 || Boolean(activeJob)) && (
             <button
               type="button"
-              onClick={handleResetVersions}
+              onClick={() => setConfirmResetOpen(true)}
               disabled={isPending || isResetting}
               className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 h-9 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg disabled:opacity-50 transition-all cursor-pointer"
               title="Reset draft versions, jobs, and scenes for this product"
@@ -1534,6 +1532,20 @@ export function CopywriterPane({
           if (updatedJob.status === "cancelled") {
             showToast("Copywriting job cancelled.");
           }
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmResetOpen}
+        title="Reset versions?"
+        description="Reset all generated draft versions, jobs, and scenes for this product? Scraped product details and supplier photos will be preserved."
+        confirmLabel="Reset versions"
+        tone="danger"
+        pending={isResetting}
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={async () => {
+          await handleResetVersions();
+          setConfirmResetOpen(false);
         }}
       />
     </section>

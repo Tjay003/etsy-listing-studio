@@ -31,5 +31,6 @@ Each feature file starts with an H1 title and one paragraph of user-visible beha
 - [Harvest photo drop](./harvest-photo-drop.md) covers creating a product from raw supplier photos and seeing it in Catalog and Studio.
 - [Catalog details and trash](./catalog-details-and-trash.md) covers the scraped-details inspector, Move to Trash with confirmation, the Trash filter, and Restore.
 - [Studio copywriter queue](./studio-copywriter.md) covers queueing vision copy for a product in the $0 CLI-worker mode.
+- [Studio approve and price](./studio-approve-price.md) covers approving a draft without inventing a price, then seeing it in Catalog and Sheets.
 - [Cleaner (metadata scrubber)](./scrubber.md) covers uploading an image, reading its forensics audit, and downloading the clean copy.
 - [Admin credit grant](./admin-credit-grant.md) covers a platform admin granting credits to a workspace and the resulting wallet and ledger.

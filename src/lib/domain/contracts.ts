@@ -183,6 +183,15 @@ export const BUYER_COPY_BANNED_PATTERNS: Array<{ code: string; pattern: RegExp }
   },
 ];
 
+export const SHOP_BANNED_PHRASE_CODE = "shop_banned_phrase_in_copy";
+export const MISSING_CATEGORY_CODE = "missing_category";
+
+/** Every issue code that means the description contains a banned phrase. */
+export const BANNED_PHRASE_CODES: readonly string[] = [
+  ...BUYER_COPY_BANNED_PATTERNS.map((rule) => rule.code),
+  SHOP_BANNED_PHRASE_CODE,
+];
+
 export interface ValidationOptions {
   bannedLanguage?: string | string[] | null;
 }
@@ -273,7 +282,7 @@ export function validateCopywritingDraft(
         const phraseRegex = new RegExp(`\\b${escaped}\\b`, "i");
         if (phraseRegex.test(description)) {
           issues.push({
-            code: "shop_banned_phrase_in_copy",
+            code: SHOP_BANNED_PHRASE_CODE,
             field: "description",
             severity: "blocking",
             message: `Description contains banned phrase configured for shop: "${phrase}".`,
@@ -285,7 +294,7 @@ export function validateCopywritingDraft(
 
   if (!category) {
     issues.push({
-      code: "missing_category",
+      code: MISSING_CATEGORY_CODE,
       field: "category",
       severity: "blocking",
       message: "A defensible listing category is required.",

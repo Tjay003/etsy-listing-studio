@@ -7,7 +7,6 @@ import {
   ImageProviderError,
   InsufficientCreditsError,
   NotFoundError,
-  TrialQuotaExceededError,
   UnauthorizedError,
   ValidationError,
 } from "@/services/errors";
@@ -38,19 +37,6 @@ export function toHttpError(err: unknown): NextResponse {
       {
         error: "Insufficient credits",
         code: "INSUFFICIENT_CREDITS",
-        settingsUrl: "/settings",
-      },
-      402
-    );
-  }
-  if (is(err, TrialQuotaExceededError, "TrialQuotaExceededError")) {
-    const trial = err as Error & Partial<TrialQuotaExceededError>;
-    return json(
-      {
-        error: trial.message,
-        code: "TRIAL_QUOTA_EXCEEDED",
-        used: trial.used ?? 10,
-        limit: trial.limit ?? 10,
         settingsUrl: "/settings",
       },
       402

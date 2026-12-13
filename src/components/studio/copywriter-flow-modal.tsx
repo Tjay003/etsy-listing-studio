@@ -25,6 +25,9 @@ import {
 import type { JobRecord } from "@/services/copywriting-service";
 import { JOB_PROGRESS_MILESTONES } from "@/lib/domain/contracts";
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
+import { useWorkerPresence } from "@/hooks/use-worker-presence";
+import { isQueuedWithoutWorker } from "@/lib/worker-presence";
+import { WorkerNudge, WorkerPresenceBadge } from "./worker-presence-badge";
 
 export interface CopywriterFlowTelemetry {
   imageCount?: number;
@@ -445,7 +448,16 @@ export function CopywriterFlowModal({
     consoleScrollRef.current.scrollTop = consoleScrollRef.current.scrollHeight;
   }, [progressLogs, consoleOpen]);
 
+  // Refreshes when the parent's job poll hands in a new job while it is queued.
+  const workerPresence = useWorkerPresence(
+    workspaceId,
+    isOpen && copywritingMode === "cli_queue",
+    job?.status === "queued" ? job : "idle"
+  );
+
   if (!isOpen) return null;
+
+  const showWorkerNudge = job ? isQueuedWithoutWorker(job, workerPresence) : false;
 
   const isWaitingForCli =
     copywritingMode === "cli_queue" &&
@@ -549,6 +561,7 @@ export function CopywriterFlowModal({
                 </>
               )}
             </span>
+            <WorkerPresenceBadge presence={workerPresence} />
           </div>
 
           <button
@@ -563,6 +576,8 @@ export function CopywriterFlowModal({
 
         {/* Body */}
         <div className="p-5 space-y-5">
+          {showWorkerNudge && <WorkerNudge />}
+
           {/* Progress Summary */}
           <div className="rounded-control border-2 border-line bg-bg-2 p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">

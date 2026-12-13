@@ -5,6 +5,10 @@ import {
   UnauthorizedError,
   type Db,
 } from "./errors";
+import {
+  resolveWorkerPresence,
+  type WorkerPresence,
+} from "@/lib/worker-presence";
 
 export const WORKER_TOKEN_PREFIX = "els_wk_";
 
@@ -74,6 +78,24 @@ export async function listWorkerTokens(
   }
 
   return (data || []) as WorkerTokenRecord[];
+}
+
+export async function getWorkerPresence(
+  db: Db,
+  workspaceId: string,
+  now: number = Date.now()
+): Promise<WorkerPresence> {
+  const { data, error } = await db
+    .from("workspace_worker_tokens")
+    .select("last_used_at, revoked_at")
+    .eq("workspace_id", workspaceId)
+    .is("revoked_at", null);
+
+  if (error) {
+    throw new Error(`Failed to read worker presence: ${error.message}`);
+  }
+
+  return resolveWorkerPresence(data || [], now);
 }
 
 export async function revokeWorkerToken(

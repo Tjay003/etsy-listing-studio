@@ -691,6 +691,40 @@ export async function processJob(
   });
 }
 
+export const MAX_POLL_BACKOFF_MS = 60_000;
+
+/** Wait after the nth poll error in a row: pollMs, doubling, capped at 60 seconds. */
+export function pollBackoffMs(pollMs: number, failures: number): number {
+  return Math.min(pollMs * 2 ** Math.max(0, failures - 1), MAX_POLL_BACKOFF_MS);
+}
+
+/**
+ * Claims the next job, surviving network blips. A failed claim is logged and
+ * retried with backoff (returns undefined), so one Wi-Fi drop or 5xx no longer
+ * ends the worker. Rethrows in --once mode and when the server rejects the
+ * token (401/403), since retrying cannot fix those.
+ */
+async function claimOrBackoff<T>(
+  claim: () => Promise<T>,
+  opts: Pick<WorkerOptions, "once" | "pollMs">,
+  state: { failures: number },
+  log: (msg: string) => void
+): Promise<T | undefined> {
+  try {
+    const result = await claim();
+    state.failures = 0;
+    return result;
+  } catch (err) {
+    const status = (err as { status?: number }).status;
+    if (opts.once || status === 401 || status === 403) throw err;
+    state.failures++;
+    const waitMs = pollBackoffMs(opts.pollMs, state.failures);
+    log(`[poll error] ${(err as Error).message}. Retrying in ${Math.ceil(waitMs / 1000)}s.`);
+    await new Promise((r) => setTimeout(r, waitMs));
+    return undefined;
+  }
+}
+
 export async function runWorker(
   db: Db,
   opts: WorkerOptions,
@@ -699,8 +733,11 @@ export async function runWorker(
 ): Promise<number> {
   const providers = selectProviders(opts.provider);
   let processed = 0;
+  const pollState = { failures: 0 };
   for (;;) {
-    const job = await claimNextJob(db, opts.workspaceId);
+    const claimed = await claimOrBackoff(() => claimNextJob(db, opts.workspaceId), opts, pollState, log);
+    if (claimed === undefined) continue;
+    const job = claimed;
     if (!job) {
       if (opts.once) return processed;
       await new Promise((r) => setTimeout(r, opts.pollMs));
@@ -767,19 +804,29 @@ export async function runHttpWorker(
 
     const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
     if (!res.ok) {
-      throw new Error(data.error || `HTTP ${res.status} ${res.statusText}`);
+      throw Object.assign(new Error(data.error || `HTTP ${res.status} ${res.statusText}`), {
+        status: res.status,
+      });
     }
     return data;
   };
 
   const providers = selectProviders(opts.provider);
   let processed = 0;
+  const pollState = { failures: 0 };
 
   for (;;) {
-    const claimed = await apiRequest<{ ok: boolean; job: JobRecord | null }>(
-      `/api/workspaces/${workspaceId}/jobs/claim-next`,
-      { method: "POST" }
+    const claimed = await claimOrBackoff(
+      () =>
+        apiRequest<{ ok: boolean; job: JobRecord | null }>(
+          `/api/workspaces/${workspaceId}/jobs/claim-next`,
+          { method: "POST" }
+        ),
+      opts,
+      pollState,
+      log
     );
+    if (claimed === undefined) continue;
 
     const job = claimed.job;
     if (!job) {

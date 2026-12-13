@@ -298,7 +298,7 @@ describe("CopywritingService (Seam 1)", () => {
     expect(walletAfter.topup_credits_balance).toBe(0);
   });
 
-  it("resets built records (drafts, jobs, scenes) while preserving source_products and photos", async () => {
+  it("resets built records (drafts, jobs, scenes, prompt packs) while preserving source_products and photos", async () => {
     const op = await createOperator();
     const { workspaceId } = await ensureWorkspace(op.client);
     const [shop] = await listShopProfiles(op.client, workspaceId);
@@ -344,6 +344,11 @@ describe("CopywritingService (Seam 1)", () => {
       r2_key: "test/scene.png",
       public_url: "https://example.com/scene.png",
     });
+    await adminClient().from("scene_prompt_packs").insert({
+      product_id: product.id,
+      workspace_id: workspaceId,
+      flow_prompt: "Brass candle holder on a walnut dining table",
+    });
     await adminClient()
       .from("source_products")
       .update({
@@ -362,7 +367,14 @@ describe("CopywritingService (Seam 1)", () => {
       deletedDrafts: 1,
       deletedJobs: 1,
       deletedScenes: 1,
+      deletedPromptPacks: 1,
     });
+
+    const { data: packsAfter } = await adminClient()
+      .from("scene_prompt_packs")
+      .select("id")
+      .eq("product_id", product.id);
+    expect(packsAfter).toHaveLength(0);
 
     // Verify drafts, jobs, and scenes are removed
     const draftsAfter = await getListingDrafts(op.client, workspaceId, product.id);

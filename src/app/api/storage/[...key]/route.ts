@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import path from "node:path";
 import { getVerifiedSessionClient } from "@/lib/api-auth";
 import { toHttpError } from "@/lib/http-errors";
+import { verifyStorageSignature } from "@/lib/storage-links";
 import {
   getStorageService,
   LocalDiskStorageService,
@@ -27,6 +28,9 @@ const INLINE_TYPES = new Set(Object.values(EXTENSION_TYPES).concat("image/heic")
  * (`workspaces/<workspaceId>/...`), so a member of several workspaces can read
  * each one's files. Keys outside a workspace the caller belongs to return 404
  * (not 403) so key existence is never revealed.
+ *
+ * A request with both `exp` and `sig` query params is served without a session
+ * when the signature is valid (see `@/lib/storage-links`); otherwise 404.
  */
 export async function GET(
   request: Request,
@@ -49,23 +53,38 @@ export async function GET(
     return NextResponse.json({ error: "Invalid storage key" }, { status: 400 });
   }
 
-  let client: Awaited<ReturnType<typeof getVerifiedSessionClient>>;
-  try {
-    client = await getVerifiedSessionClient(request);
-  } catch (err) {
-    return toHttpError(err);
-  }
-
   const key = segments.join("/");
   const [root, workspaceId] = segments;
-  if (root !== "workspaces" || !workspaceId || segments.length < 3) {
-    return notFound();
-  }
-  const { data: isMember, error: memberError } = await client.rpc("is_workspace_member", {
-    ws: workspaceId,
-  });
-  if (memberError || isMember !== true) {
-    return notFound();
+  const inWorkspace = root === "workspaces" && !!workspaceId && segments.length >= 3;
+
+  const query = new URL(request.url).searchParams;
+  const exp = query.get("exp");
+  const sig = query.get("sig");
+  const signed = exp !== null && sig !== null;
+
+  if (signed) {
+    // A signed link (e.g. for the Operator's Apps Script) stands in for the
+    // session. A bad, expired or disabled signature looks like a non-member.
+    if (!inWorkspace || !verifyStorageSignature(key, exp, sig)) {
+      return notFound();
+    }
+  } else {
+    let client: Awaited<ReturnType<typeof getVerifiedSessionClient>>;
+    try {
+      client = await getVerifiedSessionClient(request);
+    } catch (err) {
+      return toHttpError(err);
+    }
+
+    if (!inWorkspace) {
+      return notFound();
+    }
+    const { data: isMember, error: memberError } = await client.rpc("is_workspace_member", {
+      ws: workspaceId,
+    });
+    if (memberError || isMember !== true) {
+      return notFound();
+    }
   }
 
   const localDisk = new LocalDiskStorageService();
@@ -103,7 +122,8 @@ export async function GET(
         ...(inline ? {} : { "Content-Disposition": "attachment" }),
         "X-Content-Type-Options": "nosniff",
         "Content-Length": String(body.length),
-        "Cache-Control": "private, max-age=86400",
+        // Signed links are short-lived; never let a cache outlive them.
+        "Cache-Control": signed ? "private, no-store" : "private, max-age=86400",
         Vary: "Cookie, Authorization",
       },
     });

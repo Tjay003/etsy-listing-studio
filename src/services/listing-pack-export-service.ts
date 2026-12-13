@@ -43,6 +43,8 @@ export interface ListingExportVariant {
   r2_key?: string | null;
   public_url?: string | null;
   scrub_audit?: unknown | null;
+  position?: number | null;
+  alt_text?: string | null;
 }
 
 export interface CreateListingPackOptions {

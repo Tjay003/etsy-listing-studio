@@ -441,12 +441,14 @@ export type Database = {
       }
       scene_variants: {
         Row: {
+          alt_text: string | null
           approved: boolean
           created_at: string
           format: string | null
           height: number | null
           id: string
           model_id: string
+          position: number | null
           preset_key: string | null
           product_id: string
           prompt: string
@@ -461,12 +463,14 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          alt_text?: string | null
           approved?: boolean
           created_at?: string
           format?: string | null
           height?: number | null
           id?: string
           model_id: string
+          position?: number | null
           preset_key?: string | null
           product_id: string
           prompt?: string
@@ -480,12 +484,14 @@ export type Database = {
           workspace_id: string
         }
         Update: {
+          alt_text?: string | null
           approved?: boolean
           created_at?: string
           format?: string | null
           height?: number | null
           id?: string
           model_id?: string
+          position?: number | null
           preset_key?: string | null
           product_id?: string
           prompt?: string
@@ -727,6 +733,39 @@ export type Database = {
           },
         ]
       }
+      workspace_storage_usage: {
+        Row: {
+          bytes_used: number
+          object_count: number
+          reconciled_at: string | null
+          updated_at: string
+          workspace_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          bytes_used?: number
+          object_count?: number
+          reconciled_at?: string | null
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          bytes_used?: number
+          object_count?: number
+          reconciled_at?: string | null
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "workspace_storage_usage_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: true
+            referencedRelation: "workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       workspace_worker_tokens: {
         Row: {
           created_at: string
@@ -897,11 +936,32 @@ export type Database = {
           topup_credits_balance: number
         }[]
       }
+      subtract_workspace_storage: {
+        Args: { p_bytes: number; p_objects: number; p_workspace_id: string }
+        Returns: undefined
+      }
       topup_credits: {
         Args: { p_credits: number; p_workspace_id: string }
         Returns: {
           monthly_credits_remaining: number
           topup_credits_balance: number
+        }[]
+      }
+      try_add_workspace_storage: {
+        Args: {
+          p_bucket_max_bytes: number
+          p_bucket_max_objects: number
+          p_bytes: number
+          p_objects: number
+          p_quota_bytes: number
+          p_workspace_id: string
+        }
+        Returns: {
+          allowed: boolean
+          bucket_bytes: number
+          bucket_objects: number
+          reason: string
+          workspace_bytes: number
         }[]
       }
     }

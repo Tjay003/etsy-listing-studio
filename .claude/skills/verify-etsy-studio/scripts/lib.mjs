@@ -17,7 +17,16 @@ export const VERIFY_DIR = path.join(ROOT, ".verify");
 export const DIST_DIR = ".verify/next"; // relative: Next requires distDir inside the project
 export const STATE_FILE = path.join(VERIFY_DIR, "instance.json");
 export const LOG_FILE = path.join(VERIFY_DIR, "next.log");
-export const EVIDENCE_ROOT = path.join(ROOT, ".verify-evidence");
+// Evidence goes to the MAIN checkout, even when run from a git worktree, so deleting a worktree keeps the proof.
+function mainCheckoutRoot() {
+  try {
+    const commonDir = execSync("git rev-parse --path-format=absolute --git-common-dir", { cwd: ROOT, encoding: "utf8" }).trim();
+    return path.dirname(commonDir);
+  } catch {
+    return ROOT;
+  }
+}
+export const EVIDENCE_ROOT = path.join(mainCheckoutRoot(), ".verify-evidence");
 export const LOCAL_STORAGE_ROOT = path.join(ROOT, ".scratch", "local-storage");
 export const OPERATOR_EMAIL = "verify-operator@studio.local";
 export const ADMIN_EMAIL = "verify-admin@studio.local";

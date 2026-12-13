@@ -15,7 +15,7 @@ export function isBillingEnabled(): boolean {
 
 /**
  * Inspects environment variables to determine which AI capabilities are enabled.
- * GEMINI_API_KEY / GOOGLE_API_KEY alone enables Cloud Trial copywriting.
+ * GEMINI_API_KEY / GOOGLE_API_KEY alone enables cloud (`direct_api`) copywriting.
  * Scene image generation requires OPENAI_API_KEY, GEMINI_IMAGE_API_KEY,
  * AI_SCENES_ENABLED="true" (with a Gemini key), or ENABLE_MOCK_SCENES="true".
  */

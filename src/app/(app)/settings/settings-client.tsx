@@ -205,7 +205,7 @@ export default function SettingsClient({
       <div>
         <h1 className="text-[32px] leading-tight">Workspace Settings</h1>
         <p className="mt-1 text-muted">
-          Manage your Discord profile, cloud trial quota, AI execution mode, and local CLI worker tokens.
+          Manage your Discord profile, Credit Wallet, AI execution mode, and local CLI worker tokens.
         </p>
       </div>
 
@@ -752,7 +752,7 @@ export default function SettingsClient({
                     </h3>
                   </div>
                   <p className="text-xs text-muted">
-                    In <strong>AI Execution Mode</strong> above, select <strong>Local Subscription Worker</strong> so new jobs wait in your workspace queue instead of using cloud trial credits.
+                    In <strong>AI Execution Mode</strong> above, select <strong>Local Subscription Worker</strong> so new jobs wait in your workspace queue instead of using cloud credits from your Credit Wallet.
                   </p>
                 </div>
                 <button

@@ -5,7 +5,6 @@ import {
   DraftValidationError,
   InsufficientCreditsError,
   NotFoundError,
-  TrialQuotaExceededError,
 } from "./errors";
 import {
   type CopywritingResultDraftV1,
@@ -97,62 +96,6 @@ export interface JobContext {
   images: any[];
   parentDraft?: ListingDraftRecord | null;
   evidenceSheet?: EvidenceSheetResult;
-}
-
-export async function consumeWorkspaceTrialQuota(
-  db: Db,
-  workspaceId: string
-): Promise<{ allowed: boolean; used: number; limit: number }> {
-  if (typeof (db as { rpc?: unknown }).rpc === "function") {
-    const { data, error } = await db.rpc("consume_workspace_trial_listing", {
-      p_workspace_id: workspaceId,
-    });
-
-    if (error) {
-      throw new Error(error.message);
-    }
-
-    const row = Array.isArray(data) ? data[0] : data;
-    if (!row || typeof row.allowed !== "boolean") {
-      throw new Error("Invalid response from consume_workspace_trial_listing RPC");
-    }
-
-    const used = Number(row.used ?? 0);
-    const limit = Number(row.trial_limit ?? 10);
-    if (!row.allowed) {
-      throw new TrialQuotaExceededError(used, limit);
-    }
-    return { allowed: true, used, limit };
-  }
-
-  // Fallback for unit-test mocks without consume_workspace_trial_listing RPC
-  const { data: ws } = await db
-    .from("workspaces")
-    .select("trial_listings_used, trial_listings_limit")
-    .eq("id", workspaceId)
-    .maybeSingle();
-
-  if (
-    !ws ||
-    ws.trial_listings_used === undefined ||
-    ws.trial_listings_used === null
-  ) {
-    return { allowed: true, used: 0, limit: 10 };
-  }
-
-  const used = Number(ws.trial_listings_used);
-  const limit = Number(ws.trial_listings_limit ?? 10);
-
-  if (used >= limit) {
-    throw new TrialQuotaExceededError(used, limit);
-  }
-
-  await db
-    .from("workspaces")
-    .update({ trial_listings_used: used + 1 })
-    .eq("id", workspaceId);
-
-  return { allowed: true, used: used + 1, limit };
 }
 
 /**

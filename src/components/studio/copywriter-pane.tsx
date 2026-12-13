@@ -120,7 +120,7 @@ export function CopywriterPane({
     () => new Set()
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [trialExceededBanner, setTrialExceededBanner] = useState<string | null>(
+  const [creditsExhaustedBanner, setCreditsExhaustedBanner] = useState<string | null>(
     null
   );
   const [scorecardOpen, setScorecardOpen] = useState(false);
@@ -332,12 +332,8 @@ export function CopywriterPane({
   // Helper: handle enqueue/tweak error responses uniformly
   const handleJobEnqueueError = async (res: Response, fallbackMsg: string) => {
     const err = await res.json().catch(() => ({}));
-    if (
-      res.status === 402 ||
-      err.code === "INSUFFICIENT_CREDITS" ||
-      err.code === "TRIAL_QUOTA_EXCEEDED"
-    ) {
-      setTrialExceededBanner(
+    if (res.status === 402 || err.code === "INSUFFICIENT_CREDITS") {
+      setCreditsExhaustedBanner(
         "0 credits remaining in your Credit Wallet. Request a Credit Grant or connect your Local Subscription Worker in Settings to continue at $0."
       );
       return;
@@ -347,7 +343,7 @@ export function CopywriterPane({
 
   // Handler: Enqueue initial or regenerate copywriting job
   const handleRegenerate = async () => {
-    setTrialExceededBanner(null);
+    setCreditsExhaustedBanner(null);
     startTransition(async () => {
       try {
         const res = await fetch(`/api/workspaces/${workspaceId}/jobs`, {
@@ -392,7 +388,7 @@ export function CopywriterPane({
 
   // Handler: Retry a failed job by enqueueing a fresh copy of it
   const handleRetryJob = async (failed: JobRecord) => {
-    setTrialExceededBanner(null);
+    setCreditsExhaustedBanner(null);
     startTransition(async () => {
       try {
         // Keeps the failed job's mode: a Cloud job retries in Cloud, not on the worker queue.
@@ -431,7 +427,7 @@ export function CopywriterPane({
       return;
     }
 
-    setTrialExceededBanner(null);
+    setCreditsExhaustedBanner(null);
     startTransition(async () => {
       try {
         const res = await fetch(`/api/workspaces/${workspaceId}/jobs`, {
@@ -849,11 +845,11 @@ export function CopywriterPane({
           </Link>
         </div>
       )}
-      {trialExceededBanner && (
+      {creditsExhaustedBanner && (
         <div className="bg-danger-bg text-danger-fg border-b-2 border-line px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold">
           <span className="inline-flex items-center gap-2">
             <AlertTriangle size={14} className="shrink-0" />
-            {trialExceededBanner}
+            {creditsExhaustedBanner}
           </span>
           <div className="flex items-center gap-2">
             <Link
@@ -864,8 +860,8 @@ export function CopywriterPane({
             </Link>
             <button
               type="button"
-              onClick={() => setTrialExceededBanner(null)}
-              aria-label="Dismiss trial quota notice"
+              onClick={() => setCreditsExhaustedBanner(null)}
+              aria-label="Dismiss credits notice"
               className="inline-flex items-center justify-center h-7 w-7 rounded-control border-2 border-line bg-card text-ink hover:bg-bg cursor-pointer"
             >
               <X size={14} />

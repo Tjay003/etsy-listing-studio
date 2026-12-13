@@ -42,3 +42,6 @@ Whatever text the AI reads (supplier titles, descriptions, banned-phrase lists, 
 - No `spawn(..., { shell: true })` in `src/cli` or the standalone worker.
 - A timed-out job leaves no agy/claude process running (check Task Manager).
 - Copy and scene-prompt jobs still complete end-to-end with the local worker on Windows.
+
+## Comments
+- 2026-12-13: Implementation exists but is **not on `main`**. Branch `feat/ticket-23-sandbox-worker`, commit `9a4c0cf` (Dec 1): 10 files, about +566 lines, tests included. It now **conflicts with `main`**, because `src/cli/worker.ts` and `src/lib/copywriting/prompts.ts` changed after it was written. Next step: rebase onto `main`, resolve the conflicts, rerun `tests/cli-worker.test.ts` and do the manual Windows end-to-end check. Do not rewrite from scratch. Ticket 22 is resolved, so this ticket is unblocked.

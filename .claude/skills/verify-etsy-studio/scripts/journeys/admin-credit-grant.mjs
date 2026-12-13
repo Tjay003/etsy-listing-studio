@@ -13,20 +13,37 @@ export default async function ({ page, admin, shot, fact, assert, stamp }) {
 
   await page.goto("/admin");
   await page.getByRole("heading", { name: "Platform Admin" }).waitFor();
+
+  // Pagination: 25 workspace rows per page (+1 header row) once there are more than 25.
+  const table = page.getByRole("region", { name: "Workspace credit balances" });
+  const pager = page.getByRole("navigation", { name: "Workspaces pagination" });
+  const bodyRows = () => table.locator("tbody tr").count();
+  if (await pager.isVisible()) {
+    assert.equal(await bodyRows(), 25, "first page shows 25 workspaces");
+    await pager.getByText("Page 1 /").waitFor();
+    await shot("admin-page-1");
+    await pager.getByRole("button", { name: "Next" }).click();
+    await pager.getByText("Page 2 /").waitFor();
+    fact("pager", await pager.innerText());
+  } else {
+    fact("pager", "hidden (25 or fewer workspaces)");
+  }
+
   await page.getByRole("searchbox", { name: "Search workspaces" }).fill(OPERATOR_EMAIL);
   const row = page.getByRole("row").filter({ hasText: OPERATOR_EMAIL });
   await row.first().waitFor();
-  await shot("admin-row", { fullPage: false }); // unpaginated table can be 70k px tall
+  assert.equal(await bodyRows(), 1, "search resets to page 1 with only the match");
+  await shot("admin-row");
 
   await row.first().getByRole("button", { name: "Grant / Adjust" }).click();
   const modal = page.locator('[aria-label="Grant or adjust credits"]');
   await modal.waitFor();
   await modal.getByRole("spinbutton").fill(String(GRANT));
   await modal.getByPlaceholder("e.g. Beta tester starter grant").fill(reason);
-  await shot("grant-form", { fullPage: false });
+  await shot("grant-form");
   await modal.getByRole("button", { name: "Apply Adjustment" }).click();
   await modal.waitFor({ state: "hidden", timeout: 30_000 });
-  await shot("after-grant", { fullPage: false });
+  await shot("after-grant");
 
   const after = await wallet(admin, workspaceId);
   fact("wallet after", after);

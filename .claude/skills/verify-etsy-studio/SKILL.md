@@ -106,7 +106,7 @@ Run cleanup after every failed launch before retrying.
 ## Gotchas
 
 - **The server can vanish mid-session.** On 2026-12-13 it exited cleanly between drives with no error in `.verify/next.log`, probably stopped from outside (another agent session was active). If `drive.mjs` says no instance is running, run cleanup, then launch.
-- **The local DB fills up with integration-test workspaces.** `/admin` renders them all with no pagination, making the page about 70k px tall. Admin screenshots use `{ fullPage: false }`.
+- **The local DB fills up with integration-test workspaces** (thousands). `/admin` pages them 25 at a time, but any admin data check must expect lots of unrelated rows.
 - **Most app pages (Harvest, Catalog, Studio, Cleaner; not /admin) log one React hydration warning:** `Extra attributes from the server: style`. It is recorded in `problems` but does not fail a drive. It is a real product warning, not a harness bug.
 - Raw supplier photos keep their EXIF in storage (`hasExif: true` in harvest facts). Only scenes and the Cleaner strip metadata, so do not assert otherwise for uploads.
 - `supabase-js` prints a Node ≤20 deprecation warning on every call. The repo wants Node ≥22.

@@ -10,6 +10,11 @@ const ROOT = join(__dirname, "..", "..");
 const SRC = join(ROOT, "src");
 // The brand logo is the only place allowed to hard-code brand colors.
 const ALLOWLIST = new Set(["src/components/brand-logo.tsx"]);
+// Files allowed to keep hex color string literals, each with its reason.
+const HEX_LITERAL_ALLOWLIST: Record<string, string> = {
+  // The scene preset swatches preview each preset's photo look, so they stay fixed in both themes.
+  "src/components/studio/scene-studio-pane.tsx": "decorative scene preset swatches",
+};
 
 const COLOR_PREFIX =
   "(?:bg|text|border(?:-[trblxyse])?|ring|ring-offset|outline|divide|from|via|to|fill|stroke|placeholder|accent|caret|decoration|shadow)";
@@ -21,6 +26,8 @@ const PALETTE_CLASS = new RegExp(
   `(?:^|[\\s"'\`:])(${COLOR_PREFIX}-(?:(?:${HUES})-\\d{2,3}|white|black)(?:/\\d+)?)(?=[\\s"'\`]|$)`,
   "g",
 );
+// A string literal that is only a hex color, e.g. style={{ background: "#0F766E" }}.
+const HEX_LITERAL = /["'`](#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8}))["'`]/g;
 // Modal scrims stay black in both themes.
 const SCRIM = /^bg-black\/\d+$/;
 
@@ -39,6 +46,10 @@ export function hardCodedColors(source: string): string[] {
   return hits;
 }
 
+export function hexLiterals(source: string): string[] {
+  return [...source.matchAll(HEX_LITERAL)].map((m) => m[1]);
+}
+
 /** Lines that remove the outline without a focus-visible replacement. */
 export function unfocusableLines(source: string): string[] {
   return source
@@ -48,10 +59,10 @@ export function unfocusableLines(source: string): string[] {
     .map((line) => line.trim());
 }
 
-function scan(check: (source: string) => string[]): string[] {
+function scan(check: (source: string) => string[], alsoSkip: readonly string[] = []): string[] {
   return tsxFiles(SRC).flatMap((file) => {
     const rel = relative(ROOT, file).replace(/\\/g, "/");
-    if (ALLOWLIST.has(rel)) return [];
+    if (ALLOWLIST.has(rel) || alsoSkip.includes(rel)) return [];
     return check(readFileSync(file, "utf8")).map((hit) => `${rel}: ${hit}`);
   });
 }
@@ -65,6 +76,14 @@ describe("ui color guard", () => {
     ).toEqual(["bg-[#FDE3E1]", "text-[#7F1D1D]", "text-red-600", "text-white", "border-white/10"]);
   });
 
+  it("detects hex color string literals, but not other strings that contain #", () => {
+    expect(
+      hexLiterals(
+        [`bg: "#A8A29E",`, `color: '#fff'`, "fill={`#123456`}", `href="#section"`, `"bg-[#FDE3E1]"`, `"#12345"`].join("\n"),
+      ),
+    ).toEqual(["#A8A29E", "#fff", "#123456"]);
+  });
+
   it("detects outline-none without a focus-visible style", () => {
     expect(
       unfocusableLines(
@@ -75,6 +94,10 @@ describe("ui color guard", () => {
 
   it("src/**/*.tsx uses only token colors", () => {
     expect(scan(hardCodedColors)).toEqual([]);
+  });
+
+  it("src/**/*.tsx has no hex color string literals outside the allowlist", () => {
+    expect(scan(hexLiterals, Object.keys(HEX_LITERAL_ALLOWLIST))).toEqual([]);
   });
 
   it("src/**/*.tsx never removes the focus outline without a replacement", () => {

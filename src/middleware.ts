@@ -30,6 +30,8 @@ export async function middleware(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/sign-in";
     url.search = "";
+    // Remember where the user was going; the sign-in page validates it again.
+    if (path !== "/") url.searchParams.set("next", `${path}${request.nextUrl.search}`);
     return NextResponse.redirect(url);
   }
   if (user && path === "/sign-in") {

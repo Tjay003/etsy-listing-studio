@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Improvement Proposals](../proposals.md) (P26)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Estimated Effort:** Low
 
 ## Problem
@@ -29,3 +29,10 @@
 ## Acceptance Criteria
 - `curl -I http://localhost:3000/sign-in` shows all five headers.
 - Signing in and the extension bridge still work locally.
+
+## Comments
+- `next.config.mjs`: added `async headers()` returning the five headers for `source: "/:path*"` (`X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()`).
+- DENY is safe: a grep of `src/` and `extension/` found no iframe that loads an app page. The extension reaches the Studio through the `studio-bridge.js` content script and `externally_connectable` messaging; its popup and side panel are extension pages that call the API, not frames of the app. The only iframe reference (`extension/content.js`) reads AliExpress's own description frame.
+- New `tests/unit/security-headers.test.ts` imports `next.config.mjs`, calls `headers()` and asserts the five headers on `/:path*`. Red before the change (`headers` undefined), green after. `pnpm typecheck` clean.
+- Not verified here: `curl -I http://localhost:3000/sign-in` and the extension sign-in sync (no dev server in this lane). Run both once before deploy.
+- Follow-up: a full Content-Security-Policy (script/style/img/connect sources for Discord avatars, R2 and CDN images, inline styles) should ship first as `Content-Security-Policy-Report-Only`, then be enforced. Not done in this ticket.

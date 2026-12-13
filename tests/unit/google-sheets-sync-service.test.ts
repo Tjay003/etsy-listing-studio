@@ -201,4 +201,109 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
       ).rejects.toThrow(/webhook URL is not configured/i);
     });
   });
+  describe("syncBatchToGoogleSheets", () => {
+    const shop = { ...mockShopProfile };
+    const draft = (product_id: string, version: number, review_status: string) => ({
+      ...mockDraft,
+      id: `${product_id}-v${version}`,
+      product_id,
+      version,
+      title: `${product_id} v${version}`,
+      review_status,
+    });
+    const drafts = [
+      draft("prod-a", 1, "approved"),
+      draft("prod-a", 2, "needs_review"),
+      draft("prod-b", 1, "needs_review"),
+    ];
+    const scenes = [{ ...mockScenes[0], id: "scene-c", product_id: "prod-c", approved: true }];
+    const product = (id: string, item_number: number) => ({
+      ...mockProduct,
+      id,
+      item_number,
+      status: "draft" as const,
+      shop_profile: shop,
+    });
+    const products = [product("prod-a", 1), product("prod-b", 2), product("prod-c", 3)];
+
+    // A fake client that answers like PostgREST: the products query carries
+    // each product's embedded drafts and scenes; direct table reads filter by
+    // the product_id they were given.
+    function fakeDb() {
+      const reads: string[] = [];
+      const from = vi.fn((table: string) => {
+        const filters: Record<string, unknown> = {};
+        let op = "select";
+        const result = () => {
+          if (op === "update") return { data: null, error: null };
+          reads.push(table);
+          const pid = filters.product_id;
+          if (table === "listing_drafts") {
+            const rows = drafts.filter((d) => d.product_id === pid);
+            return { data: rows.sort((a, b) => b.version - a.version), error: null };
+          }
+          if (table === "scene_variants") {
+            return { data: scenes.filter((sc) => sc.product_id === pid), error: null };
+          }
+          const byVersion = (rows: typeof drafts) => [...rows].sort((a, b) => b.version - a.version);
+          return {
+            data: products.map((prod) => {
+              const own = drafts.filter((d) => d.product_id === prod.id);
+              return {
+                ...prod,
+                approved_draft: byVersion(own.filter((d) => d.review_status === "approved")).slice(0, 1),
+                latest_draft: byVersion(own).slice(0, 1),
+                scene_variants: scenes.filter((sc) => sc.product_id === prod.id),
+              };
+            }),
+            error: null,
+          };
+        };
+        const chain: any = {
+          then: (resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) =>
+            Promise.resolve(result()).then(resolve, reject),
+        };
+        for (const m of ["select", "is", "in", "order", "limit", "update"]) {
+          chain[m] = (..._args: unknown[]) => {
+            if (m === "update") op = "update";
+            return chain;
+          };
+        }
+        chain.eq = (col: string, value: unknown) => {
+          filters[col] = value;
+          return chain;
+        };
+        return chain;
+      });
+      return { db: { from } as any, reads };
+    }
+
+    it("reads drafts and scenes for the whole batch in a constant number of queries", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+      try {
+        const { db, reads } = fakeDb();
+        const webhookFetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+
+        const res = await syncBatchToGoogleSheets(db, "ws-1", { webhookFetch: webhookFetch as any });
+
+        expect(res.syncedIds).toEqual(["prod-a", "prod-b", "prod-c"]);
+        // 3 products used to cost 1 + 2 per product = 7 reads.
+        expect(reads).toEqual(["source_products"]);
+
+        // Same rows as the per-product reads built: approved draft over a newer
+        // unapproved one, else the latest draft; scenes per product.
+        const body = JSON.parse(webhookFetch.mock.calls[0][1].body);
+        expect(body.items).toEqual([
+          build13ColumnPayload({ product: products[0], shopProfile: shop, draft: drafts[0], scenes: [] }),
+          build13ColumnPayload({ product: products[1], shopProfile: shop, draft: drafts[2], scenes: [] }),
+          build13ColumnPayload({ product: products[2], shopProfile: shop, draft: null, scenes }),
+        ]);
+        expect(body.items[0].etsy_title).toBe("prod-a v1");
+        expect(body.items[2].edited_photo_ready).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

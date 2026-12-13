@@ -6,7 +6,8 @@ import {
 } from "@/lib/apps-script-webhook";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 import type { ListingStatusOption } from "@/lib/export/google-apps-script-template";
-import { NotFoundError, ValidationError } from "./errors";
+import { NotFoundError, ValidationError, type Db } from "./errors";
+import { loadSheetsProducts } from "./product-status-service";
 
 export interface GoogleSheets13ColumnRow {
   // 1. ID
@@ -390,7 +391,7 @@ export async function syncProductToGoogleSheets(
 }
 
 export async function syncBatchToGoogleSheets(
-  db: SupabaseClient,
+  db: Db,
   workspaceId: string,
   options: {
     shopProfileId?: string;
@@ -398,27 +399,14 @@ export async function syncBatchToGoogleSheets(
     webhookFetch?: typeof fetch;
   }
 ): Promise<{ success: boolean; count: number; syncedIds: string[] }> {
-  // Query products
-  let query = db
-    .from("source_products")
-    .select(`
-      *,
-      shop_profile:shop_profiles!source_products_shop_profile_id_fkey(*)
-    `)
-    .eq("workspace_id", workspaceId)
-    .is("trashed_at", null)
-    .order("item_number", { ascending: true });
-
-  if (options.shopProfileId) {
-    query = query.eq("shop_profile_id", options.shopProfileId);
-  }
-
-  if (options.productIds && options.productIds.length > 0) {
-    query = query.in("id", options.productIds);
-  }
-
-  const { data: products, error } = await query;
-  if (error || !products || products.length === 0) {
+  // One query: each product comes with its shop profile, the draft to send
+  // (latest approved, else latest) and its scenes, read per product so the
+  // 1,000-row cap applies only to the product list.
+  const products = await loadSheetsProducts(db, workspaceId, {
+    shopProfileId: options.shopProfileId,
+    productIds: options.productIds,
+  });
+  if (products.length === 0) {
     return { success: true, count: 0, syncedIds: [] };
   }
 
@@ -446,29 +434,11 @@ export async function syncBatchToGoogleSheets(
     const payloadRows: GoogleSheets13ColumnRow[] = [];
 
     for (const prod of prods) {
-      // Fetch latest draft
-      const { data: drafts } = await db
-        .from("listing_drafts")
-        .select("*")
-        .eq("workspace_id", workspaceId)
-        .eq("product_id", prod.id)
-        .order("version", { ascending: false });
-
-      const latestApproved = drafts?.find((d) => d.review_status === "approved");
-      const selectedDraft = latestApproved || (drafts && drafts[0]) || null;
-
-      // Fetch scenes
-      const { data: scenes } = await db
-        .from("scene_variants")
-        .select("*")
-        .eq("workspace_id", workspaceId)
-        .eq("product_id", prod.id);
-
       const row = build13ColumnPayload({
         product: prod,
         shopProfile,
-        draft: selectedDraft,
-        scenes,
+        draft: prod.draft,
+        scenes: prod.scenes,
       });
 
       payloadRows.push(row);

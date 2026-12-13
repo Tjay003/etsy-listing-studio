@@ -3,6 +3,7 @@ import type { Database, Json } from "@/lib/database.types";
 import { NotFoundError, UnsupportedImageSourceError, ValidationError } from "./errors";
 import { getStorageService } from "./storage-service";
 import { normalizeSupplierImageUrl } from "@/lib/image-fetch";
+import { ilikeContainsFilter } from "@/lib/postgrest-search";
 import {
   formatItemNumber,
   extractAliExpressId,
@@ -761,9 +762,7 @@ export async function listSourceProducts(
   if (search && search.trim()) {
     const s = search.trim();
     // Search by title or source_key or source_url
-    query = query.or(
-      `title.ilike.%${s}%,source_key.ilike.%${s}%,source_url.ilike.%${s}%`
-    );
+    query = query.or(ilikeContainsFilter(["title", "source_key", "source_url"], s));
   }
 
   query = query.order("item_number", { ascending: false });

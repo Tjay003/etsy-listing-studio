@@ -125,4 +125,71 @@ describe("contracts domain & validateCopywritingDraft", () => {
       validateCopywritingDraft(blockedSupplier).map((i) => i.code)
     ).toContain("source_attribution_in_copy");
   });
+
+  describe("Etsy character rules", () => {
+    function codesFor(patch: Partial<CopywritingResultDraftV1["listing"]>) {
+      const draft = validDraft();
+      Object.assign(draft.listing, patch);
+      return validateCopywritingDraft(draft).map((i) => i.code);
+    }
+
+    it.each(["rose gold ring", "mom's gift", "café décor", "t-shirt", "rock'n'roll", "Brand™ mug", "3 pack"])(
+      "allows the tag %s",
+      (tag) => {
+        const codes = codesFor({ tags: [tag] });
+        expect(codes).not.toContain("invalid_tag_characters");
+        expect(codes).not.toContain("tag_invalid_start");
+      },
+    );
+
+    it.each(["gift & wrap", "50% off", "#boho", "mug, cup", "cute 🌸 mug"])("blocks the tag %s", (tag) => {
+      expect(codesFor({ tags: [tag] })).toContain("invalid_tag_characters");
+    });
+
+    it("names the tag and its bad characters", () => {
+      const draft = validDraft();
+      draft.listing.tags = ["gift & wrap"];
+      const issue = validateCopywritingDraft(draft).find((i) => i.code === "invalid_tag_characters");
+      expect(issue).toMatchObject({ field: "tags", severity: "blocking" });
+      expect(issue?.message).toContain('"gift & wrap"');
+      expect(issue?.message).toContain("&");
+    });
+
+    it.each(["-boho decor", "'90s style", "- gift"])("blocks a tag that starts with ' or -: %s", (tag) => {
+      expect(codesFor({ tags: [tag] })).toContain("tag_invalid_start");
+    });
+
+    it("allows ' and - inside a tag", () => {
+      expect(codesFor({ tags: ["mom's gift", "hand-made mug"] })).toEqual([]);
+    });
+
+    it.each(["Rose Gold Ring: Gift for Her", "Mug & Coaster Set", "Brand™ Vase, 20% Off + Free Gift", "Size 2+2=4 Kit"])(
+      "allows the title %s",
+      (title) => {
+        const codes = codesFor({ title });
+        expect(codes).not.toContain("invalid_title_characters");
+        expect(codes).not.toContain("title_symbol_repeated");
+      },
+    );
+
+    it.each(["Cute Mug 🌸 Gift", "Mug ★ Gift", "Price $20 Mug"])("blocks the title %s for its characters", (title) => {
+      const issue = validateCopywritingDraft({ ...validDraft(), listing: { ...validDraft().listing, title } }).find(
+        (i) => i.code === "invalid_title_characters",
+      );
+      expect(issue).toMatchObject({ field: "title", severity: "blocking" });
+    });
+
+    it.each([
+      ["A: B: C", ":"],
+      ["Mug & Coaster & Spoon", "&"],
+      ["50% Off 20% Extra", "%"],
+      ["Mug + Coaster + Spoon", "+"],
+    ])("blocks the title %s for repeating %s", (title, symbol) => {
+      const draft = validDraft();
+      draft.listing.title = title;
+      const issue = validateCopywritingDraft(draft).find((i) => i.code === "title_symbol_repeated");
+      expect(issue).toMatchObject({ field: "title", severity: "blocking" });
+      expect(issue?.message).toContain(`"${symbol}"`);
+    });
+  });
 });

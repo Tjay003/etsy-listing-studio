@@ -1,3 +1,5 @@
+import { hasValidEtsyTagCharacters } from "@/lib/domain/contracts";
+
 export interface QualityCheckResult {
   id:
     | "tag_slots"
@@ -57,7 +59,7 @@ export function evaluateListingQuality(
   const description = (input.description ?? "").trim();
   const cleanTags = (input.tags ?? [])
     .map((t) => String(t).trim())
-    .filter((t) => t.length > 0 && t.length <= 20);
+    .filter((t) => t.length > 0 && t.length <= 20 && hasValidEtsyTagCharacters(t));
   const evidenceCount = input.evidenceCount ?? 0;
 
   // 1. Tag slots (20 pts)
@@ -71,7 +73,7 @@ export function evaluateListingQuality(
     maxPoints: 20,
     detail:
       cleanTags.length === 13
-        ? "All 13 tag slots used (<=20 chars each)."
+        ? "All 13 tag slots used (<=20 chars each, Etsy-allowed characters)."
         : `${cleanTags.length}/13 valid tags — fill all 13 slots for maximum Etsy search reach.`,
   };
 

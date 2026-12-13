@@ -300,7 +300,7 @@ export function HarvestClientView({
               <LinkIcon size={16} />
             </span>
             <div>
-              <h2 className="font-display text-lg font-bold">
+              <h2 id="harvest-paste-heading" className="font-display text-lg font-bold">
                 Paste AliExpress URLs
               </h2>
               <span className="text-xs text-muted">
@@ -329,6 +329,7 @@ export function HarvestClientView({
           )}
 
           <textarea
+            aria-labelledby="harvest-paste-heading"
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
             placeholder="https://www.aliexpress.com/item/1005006213884512.html&#10;https://www.aliexpress.us/item/3256805740019931.html"

@@ -6,7 +6,6 @@ import {
   ImageProviderError,
   InsufficientCreditsError,
   NotFoundError,
-  TrialQuotaExceededError,
   UnauthorizedError,
   ValidationError,
 } from "@/services/errors";
@@ -66,17 +65,6 @@ describe("toHttpError", () => {
       body: {
         error: "Insufficient credits",
         code: "INSUFFICIENT_CREDITS",
-        settingsUrl: "/settings",
-      },
-    });
-    const trial = new TrialQuotaExceededError(10, 10);
-    expect(await read(trial)).toEqual({
-      status: 402,
-      body: {
-        error: trial.message,
-        code: "TRIAL_QUOTA_EXCEEDED",
-        used: 10,
-        limit: 10,
         settingsUrl: "/settings",
       },
     });

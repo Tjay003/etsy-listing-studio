@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Etsy Listing Studio - Product Scraper",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Scrapes AliExpress supplier listings, provides a Universal Product Clipper Side Panel for any website, and runs bulk harvest queues directly into Etsy Listing Studio.",
   "icons": {
     "16": "icons/icon16.png",

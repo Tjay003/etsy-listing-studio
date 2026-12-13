@@ -19,6 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { setCopywritingModeAction } from "@/app/(app)/actions";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { OneShotGuide } from "@/components/one-shot-guide";
 import { buildStandaloneWorkerScript } from "@/lib/standalone-worker-script";
 import type { UserProfile } from "@/services/user-profile-service";
@@ -72,6 +73,7 @@ export default function SettingsClient({
   const [label, setLabel] = useState("Local CLI Worker");
   const [isGenerating, setIsGenerating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [revokeTargetId, setRevokeTargetId] = useState<string | null>(null);
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [copiedField, setCopiedField] = useState<"token" | "cmd" | "prereq" | null>(null);
   const [commandMode, setCommandMode] = useState<"standalone" | "repo">("standalone");
@@ -168,9 +170,6 @@ export default function SettingsClient({
   }
 
   async function handleRevokeToken(tokenId: string) {
-    if (!window.confirm("Revoke this worker token? Any running CLI worker using it will stop.")) {
-      return;
-    }
     setError(null);
     setRevokingId(tokenId);
     try {
@@ -205,7 +204,7 @@ export default function SettingsClient({
       <div>
         <h1 className="text-[32px] leading-tight">Workspace Settings</h1>
         <p className="mt-1 text-muted">
-          Manage your Discord profile, cloud trial quota, AI execution mode, and local CLI worker tokens.
+          Manage your Discord profile, Credit Wallet, AI execution mode, and local CLI worker tokens.
         </p>
       </div>
 
@@ -401,7 +400,9 @@ export default function SettingsClient({
       </section>
 
       {/* 4. Local Worker Tokens */}
-      <section className="rounded-card border-2 border-line bg-card p-6 shadow-hard-md space-y-5">
+      <section
+        id="worker-tokens"
+        className="rounded-card border-2 border-line bg-card p-6 shadow-hard-md space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <KeyRound size={20} />
@@ -562,7 +563,7 @@ export default function SettingsClient({
                   <button
                     type="button"
                     disabled={revokingId === tok.id}
-                    onClick={() => handleRevokeToken(tok.id)}
+                    onClick={() => setRevokeTargetId(tok.id)}
                     className="btn-secondary min-h-[36px] px-3 py-1 text-xs"
                   >
                     <Trash2 size={14} />
@@ -752,7 +753,7 @@ export default function SettingsClient({
                     </h3>
                   </div>
                   <p className="text-xs text-muted">
-                    In <strong>AI Execution Mode</strong> above, select <strong>Local Subscription Worker</strong> so new jobs wait in your workspace queue instead of using cloud trial credits.
+                    In <strong>AI Execution Mode</strong> above, select <strong>Local Subscription Worker</strong> so new jobs wait in your workspace queue instead of using cloud credits from your Credit Wallet.
                   </p>
                 </div>
                 <button
@@ -947,6 +948,21 @@ export default function SettingsClient({
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={revokeTargetId !== null}
+        title="Revoke worker token?"
+        description="Revoke this worker token? Any running CLI worker using it will stop."
+        confirmLabel="Revoke"
+        tone="danger"
+        onCancel={() => setRevokeTargetId(null)}
+        onConfirm={() => {
+          if (!revokeTargetId) return;
+          const tokenId = revokeTargetId;
+          setRevokeTargetId(null);
+          void handleRevokeToken(tokenId);
+        }}
+      />
     </div>
   );
 }

@@ -343,6 +343,80 @@ async function setQueueState(state) {
   await chrome.storage.local.set({ bulkHarvestQueue: state });
 }
 
+// Chrome may stop the MV3 service worker at any time, killing in-flight work and
+// timers. Items left mid-flight longer than this are re-queued; an alarm (which
+// survives the worker) acts as a watchdog that resumes a running queue.
+const MID_FLIGHT_STATUSES = ["opening_tab", "scraping", "uploading"];
+const STALL_AFTER_MS = 3 * 60 * 1000;
+const MAX_STALL_ATTEMPTS = 3;
+const QUEUE_ALARM = "bulk-queue-tick";
+// Chrome clamps alarms to 30 s, so the short gap between items stays a setTimeout.
+const QUEUE_WATCHDOG_MINUTES = 0.5;
+const ITEM_GAP_MS = 1500;
+
+function setItemStatus(item, status) {
+  item.status = status;
+  item.updatedAt = Date.now();
+}
+
+// Pure: returns a new array where items stuck mid-flight for more than
+// STALL_AFTER_MS go back to "queued" (or "failed" on the 3rd stall).
+function resetStalledItems(items, now) {
+  return items.map((item) => {
+    if (!MID_FLIGHT_STATUSES.includes(item.status)) return item;
+    const since = item.updatedAt || item.startedAt || 0;
+    if (now - since <= STALL_AFTER_MS) return item;
+    const attempts = (item.attempts || 0) + 1;
+    if (attempts >= MAX_STALL_ATTEMPTS) {
+      return {
+        ...item,
+        status: "failed",
+        attempts,
+        error: `Stalled ${attempts} times`,
+        tabId: null,
+        updatedAt: now,
+        finishedAt: now,
+      };
+    }
+    return { ...item, status: "queued", attempts, tabId: null, updatedAt: now };
+  });
+}
+
+async function recoverStalledItems(queue) {
+  const next = resetStalledItems(queue.items, Date.now());
+  let changed = false;
+  for (let i = 0; i < next.length; i++) {
+    if (next[i] === queue.items[i]) continue;
+    changed = true;
+    const orphanTabId = queue.items[i].tabId;
+    if (orphanTabId) {
+      try {
+        await chrome.tabs.remove(orphanTabId);
+      } catch (e) {}
+    }
+    console.warn(`[BulkQueue] Recovered stalled item ${queue.items[i].cleanUrl} -> ${next[i].status}`);
+  }
+  if (changed) {
+    queue.items = next;
+    queue.activeTabId = null;
+    await setQueueState(queue);
+  }
+  return queue;
+}
+
+async function ensureQueueWatchdog() {
+  if (!chrome.alarms) return;
+  const existing = await chrome.alarms.get(QUEUE_ALARM);
+  if (!existing) {
+    await chrome.alarms.create(QUEUE_ALARM, { periodInMinutes: QUEUE_WATCHDOG_MINUTES });
+  }
+}
+
+async function clearQueueWatchdog() {
+  if (!chrome.alarms) return;
+  await chrome.alarms.clear(QUEUE_ALARM);
+}
+
 let isProcessingQueue = false;
 
 async function processNextQueueItem() {
@@ -356,20 +430,32 @@ async function processNextQueueItem() {
 }
 
 async function processQueueItemOnce() {
-  const queue = await getQueueState();
-  if (queue.status !== "running") return;
+  // Nothing is in flight in this worker (guarded by isProcessingQueue), so any
+  // mid-flight item was left by a worker Chrome stopped.
+  const queue = await recoverStalledItems(await getQueueState());
+  if (queue.status !== "running") {
+    await clearQueueWatchdog();
+    return;
+  }
 
   const pendingItemIndex = queue.items.findIndex((item) => item.status === "queued");
   if (pendingItemIndex === -1) {
+    if (queue.items.some((item) => MID_FLIGHT_STATUSES.includes(item.status))) {
+      // Orphaned items not yet past the stall limit: the watchdog comes back for them.
+      await ensureQueueWatchdog();
+      return;
+    }
     queue.status = "completed";
     queue.activeTabId = null;
     await setQueueState(queue);
+    await clearQueueWatchdog();
     console.log("[BulkQueue] All queued items processed!");
     return;
   }
 
+  await ensureQueueWatchdog();
   const item = queue.items[pendingItemIndex];
-  item.status = "opening_tab";
+  setItemStatus(item, "opening_tab");
   item.startedAt = Date.now();
   await setQueueState(queue);
 
@@ -400,18 +486,18 @@ async function processQueueItemOnce() {
     // Wait 2200ms for client hydration (SKU variants & gallery thumbnails)
     await new Promise((r) => setTimeout(r, 2200));
 
-    item.status = "scraping";
+    setItemStatus(item, "scraping");
     await setQueueState(queue);
 
     // Send harvest message to tab
     const harvestResponse = await harvestTabProduct(tab.id, item.cleanUrl);
 
-    item.status = "uploading";
+    setItemStatus(item, "uploading");
     await setQueueState(queue);
 
     const uploadRes = await uploadScrapedProduct(harvestResponse, item.cleanUrl, tab.id);
 
-    item.status = "completed";
+    setItemStatus(item, "completed");
     item.itemNumber = uploadRes.itemNumber;
     item.counts = uploadRes.imageCounts;
     item.finishedAt = Date.now();
@@ -427,7 +513,7 @@ async function processQueueItemOnce() {
     }
   } catch (err) {
     console.error(`[BulkQueue] Failed to harvest item ${item.cleanUrl}:`, err);
-    item.status = "failed";
+    setItemStatus(item, "failed");
     item.error = err.message || "Failed";
     item.finishedAt = Date.now();
   } finally {
@@ -439,10 +525,11 @@ async function processQueueItemOnce() {
     queue.activeTabId = null;
     await setQueueState(queue);
 
-    // Cooldown before processing next URL
+    // Cooldown before processing next URL. If Chrome stops the worker during
+    // the gap, the bulk-queue-tick alarm resumes the queue.
     setTimeout(() => {
       processNextQueueItem();
-    }, 1500);
+    }, ITEM_GAP_MS);
   }
 }
 
@@ -548,6 +635,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
               cleanUrl: clean,
               sourceProductId: id,
               status: "queued",
+              updatedAt: Date.now(),
               autoQueueCopy: Boolean(autoQueueCopy),
               tabId: null,
             };
@@ -597,8 +685,9 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       const queue = await getQueueState();
       queue.items.forEach((item) => {
         if (item.status === "failed") {
-          item.status = "queued";
+          setItemStatus(item, "queued");
           delete item.error;
+          delete item.attempts;
         }
       });
       queue.status = "running";
@@ -621,6 +710,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     getQueueState().then((state) => sendResponse({ success: true, queue: state }));
     return true;
   }
+});
+
+// Resume after Chrome stopped the worker: the watchdog alarm wakes it, and on
+// browser start or extension update the queue runner recovers stalled items.
+chrome.alarms?.onAlarm?.addListener((alarm) => {
+  if (alarm.name !== QUEUE_ALARM) return;
+  return processNextQueueItem();
+});
+chrome.runtime?.onStartup?.addListener(() => {
+  processNextQueueItem();
+});
+chrome.runtime?.onInstalled?.addListener(() => {
+  processNextQueueItem();
 });
 
 // ------------------------------------------

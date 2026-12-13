@@ -6,8 +6,6 @@ export interface Workspace {
   name: string;
   owner_id: string;
   copywriting_mode: "cli_queue" | "direct_api";
-  trial_listings_used?: number;
-  trial_listings_limit?: number;
   created_at: string;
 }
 

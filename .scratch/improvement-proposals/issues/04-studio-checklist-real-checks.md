@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Improvement Proposals](../proposals.md) (P10)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Estimated Effort:** Low
 **Conflict note:** touches `copywriter-pane.tsx`, like tickets 08, 09 and 10. Do not build those in parallel.
 
@@ -27,3 +27,9 @@ Small pure helper (for example `checklistItems(liveIssues)` next to the pane, or
 
 ## Acceptance Criteria
 - In Studio, clearing the Category field turns the item into a warning at once. Typing a shop-banned phrase in the description does the same for the banned-phrase item.
+
+## Comments
+- The banned-phrase and category items in the Studio checklist now come from `liveIssues` through a new pure helper, `checklistItems()` in `src/lib/copywriting/checklist.ts`. They use the same `Check`/`AlertTriangle` icon and class pattern as the Title and Tags items. No new colors.
+- `contracts.ts` had no exported constants for these codes, so it now exports `SHOP_BANNED_PHRASE_CODE`, `MISSING_CATEGORY_CODE` and `BANNED_PHRASE_CODES`. The last one is made from `BUYER_COPY_BANNED_PATTERNS` codes plus the shop code. The validator uses these constants too, so the strings are written in one place only.
+- Files: `src/lib/domain/contracts.ts`, `src/lib/copywriting/checklist.ts` (new), `src/components/studio/copywriter-pane.tsx`, `tests/unit/studio-checklist.test.ts` (new).
+- Verified: the new test failed first (module missing), then passed with 4 cases: empty category, 1 shop phrase, generic plus shop phrase together, and clean draft. `contracts.test.ts` passes and `pnpm typecheck` is clean. I did not check this in a browser.

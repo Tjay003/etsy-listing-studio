@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Improvement Proposals](../proposals.md) (P13)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Estimated Effort:** Low
 **Conflict note:** touches `copywriter-pane.tsx`; do not build in parallel with 04, 08, 10.
 
@@ -33,3 +33,14 @@ Catalog already uses `<ConfirmDialog />` for destructive actions.
 ## Acceptance Criteria
 - Revoke token, discard scene and the copywriter confirm all open the app's dialog. Cancel does nothing; Confirm acts.
 - Scene errors appear as error toasts.
+
+## Comments
+- All three confirms now open `<ConfirmDialog />` with `tone="danger"` and keep their original wording. The action runs only from Confirm; Cancel, Escape and a backdrop click only close the dialog.
+  - Settings: "Revoke worker token?" (confirm label "Revoke"). It uses `revokeTargetId` state.
+  - Copywriter pane (`:291` was the **Reset versions** confirm): "Reset versions?" with the same body text. It uses `confirmResetOpen` state, and `pending={isResetting}` keeps the dialog open while the reset runs, like Catalog's reset.
+  - Scene studio: "Discard scene variant?" (confirm label "Discard"). It uses `discardTargetId` state.
+- Scene errors (`Approval update failed`, `Failed to discard variant`) now show as `showToast({ tone: "error", title, detail })` toasts.
+- The toast was local to `catalog-client.tsx`. I moved `CatalogActivityToast`, `CatalogToastState` and its show/auto-dismiss logic, unchanged, into `src/components/activity-toast.tsx`, with a new `useActivityToast()` hook. Catalog and the scene pane both use it now. `tests/unit/batch-queue-modal.test.ts` now imports the toast from its new path.
+- Guard: `tests/unit/no-native-dialogs.test.ts` scans `src/**/*.tsx` the same way `ui-color-guard.test.ts` does. It failed first with exactly the 5 hits and passes now. A second case checks that look-alikes (`onConfirm`, `setConfirmState`, `role="alert"`) are not flagged.
+- Files: `src/components/activity-toast.tsx` (new), `src/app/(app)/catalog/catalog-client.tsx`, `src/app/(app)/settings/settings-client.tsx`, `src/components/studio/copywriter-pane.tsx`, `src/components/studio/scene-studio-pane.tsx`, `tests/unit/no-native-dialogs.test.ts` (new), `tests/unit/batch-queue-modal.test.ts`.
+- Verified: `pnpm typecheck` is clean and `pnpm lint` shows no new warnings. The guard, batch-queue-modal, confirm-dialog and ui-color-guard tests pass, and the pre-commit hook ran the full unit suite. I found no e2e spec that handled these native dialogs. I did not click through them in a browser (no dev server or Playwright, because of the memory limit).

@@ -39,6 +39,8 @@ import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ImageProviderId } from "@/services/image-provider-adapter";
 import type { AiCapabilities } from "@/lib/feature-flags";
 import { SupplierImage } from "@/components/supplier-image";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import { CatalogActivityToast, useActivityToast } from "@/components/activity-toast";
 import { useLeaveWarning } from "@/hooks/use-leave-warning";
 import { DEFAULT_CREDITS_PER_USD, estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import {
@@ -239,6 +241,8 @@ export function SceneStudioPane({
 
   // Action loading states
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
+  const [discardTargetId, setDiscardTargetId] = useState<string | null>(null);
+  const { toast, showToast, dismissToast } = useActivityToast();
 
   // Free I2I Prompt Pack State
   const [promptPack, setPromptPack] = useState<ScenePromptPack | null>(null);
@@ -719,15 +723,18 @@ export function SceneStudioPane({
       setVariants(updated);
       onVariantsUpdated?.(updated);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Approval update failed");
+      showToast({
+        tone: "error",
+        title: "Approval update failed",
+        detail: err instanceof Error ? err.message : undefined,
+      });
     } finally {
       setActionLoadingId(null);
     }
   };
 
+  // Runs only from the ConfirmDialog's Confirm button.
   const handleDeleteVariant = async (variantId: string) => {
-    if (!confirm("Discard this scene variant? This cannot be undone.")) return;
-
     setActionLoadingId(variantId);
     try {
       const res = await fetch(
@@ -745,7 +752,11 @@ export function SceneStudioPane({
       setVariants(updated);
       onVariantsUpdated?.(updated);
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : "Failed to discard variant");
+      showToast({
+        tone: "error",
+        title: "Failed to discard variant",
+        detail: err instanceof Error ? err.message : undefined,
+      });
     } finally {
       setActionLoadingId(null);
     }
@@ -1772,7 +1783,7 @@ export function SceneStudioPane({
                         type="button"
                         aria-label="Discard variant"
                         title="Delete variant"
-                        onClick={() => handleDeleteVariant(v.id)}
+                        onClick={() => setDiscardTargetId(v.id)}
                         disabled={actionLoadingId === v.id}
                         className="flex shrink-0 items-center justify-center px-2.5 py-2.5 text-danger-fg hover:bg-danger-bg cursor-pointer"
                       >
@@ -2014,6 +2025,23 @@ export function SceneStudioPane({
         copywritingMode="cli_queue"
         onJobUpdated={(updated) => setPromptJob(updated as ScenePromptsJob)}
       />
+
+      <ConfirmDialog
+        open={discardTargetId !== null}
+        title="Discard scene variant?"
+        description="Discard this scene variant? This cannot be undone."
+        confirmLabel="Discard"
+        tone="danger"
+        onCancel={() => setDiscardTargetId(null)}
+        onConfirm={() => {
+          if (!discardTargetId) return;
+          const variantId = discardTargetId;
+          setDiscardTargetId(null);
+          void handleDeleteVariant(variantId);
+        }}
+      />
+
+      <CatalogActivityToast toast={toast} onDismiss={dismissToast} />
     </div>
   );
 }

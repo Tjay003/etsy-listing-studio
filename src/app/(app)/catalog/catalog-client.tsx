@@ -36,6 +36,7 @@ import {
 } from "@/components/studio/batch-queue-modal";
 import { BatchSceneUploadModal } from "@/components/studio/batch-scene-upload-modal";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { CatalogActivityToast, useActivityToast } from "@/components/activity-toast";
 import { OneShotGuide, type OneShotMode } from "@/components/one-shot-guide";
 import { parseQueueStateMessage } from "@/lib/harvest-queue-bridge";
 import { SupplierImage } from "@/components/supplier-image";
@@ -44,7 +45,18 @@ import {
   type CloudAutoBuildProgress,
 } from "@/lib/cloud-auto-build";
 import { useLeaveWarning } from "@/hooks/use-leave-warning";
+import { useWorkerPresence } from "@/hooks/use-worker-presence";
+import { isQueuedWithoutWorker } from "@/lib/worker-presence";
+import {
+  WorkerNudge,
+  WorkerPresenceBadge,
+} from "@/components/studio/worker-presence-badge";
 import { buildRetryRequest } from "@/lib/job-retry";
+import { runPool } from "@/lib/run-pool";
+import { ensureOk, summarizeBatch } from "@/lib/batch-summary";
+
+/** Batch actions send at most this many requests at once. */
+const BATCH_CONCURRENCY = 3;
 
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
@@ -54,119 +66,6 @@ export interface ProductCopyStatus {
 export interface ProductSceneStatus {
   hasPromptPack: boolean;
   sceneCount: number;
-}
-
-export interface CatalogToastState {
-  id: number;
-  tone: "ok" | "info" | "error" | "progress";
-  title: string;
-  detail?: string;
-  progressPercent?: number;
-  actionLabel?: string;
-  onAction?: () => void;
-  autoDismissMs?: number;
-}
-
-export function CatalogActivityToast({
-  toast,
-  onDismiss,
-}: {
-  toast: CatalogToastState | null;
-  onDismiss: () => void;
-}) {
-  if (!toast) return null;
-
-  const isError = toast.tone === "error";
-  const isProgress = toast.tone === "progress";
-  const pct =
-    typeof toast.progressPercent === "number"
-      ? Math.max(0, Math.min(100, Math.round(toast.progressPercent)))
-      : 0;
-
-  const badgeClass =
-    toast.tone === "ok"
-      ? "bg-ok-bg text-ok-fg"
-      : toast.tone === "error"
-      ? "bg-danger-bg text-danger-fg"
-      : toast.tone === "progress"
-      ? "bg-accent text-accent-on"
-      : "bg-info-bg text-info-fg";
-
-  return (
-    <div className="fixed bottom-24 right-4 z-40 w-[calc(100vw-2rem)] max-w-sm sm:right-6 lg:bottom-6 pointer-events-none">
-      <div
-        data-testid="catalog-activity-toast"
-        role={isProgress ? undefined : isError ? "alert" : "status"}
-        aria-live={isProgress ? "off" : isError ? "assertive" : "polite"}
-        className="pointer-events-auto rounded-card border-2 border-line bg-card p-3.5 text-ink shadow-hard-lg space-y-2.5"
-      >
-        <div className="flex items-start gap-2.5">
-          <span
-            aria-hidden="true"
-            className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line ${badgeClass}`}
-          >
-            {toast.tone === "ok" ? (
-              <Check size={14} />
-            ) : toast.tone === "error" ? (
-              <AlertTriangle size={14} />
-            ) : toast.tone === "progress" ? (
-              <Loader2 size={14} className="animate-spin" />
-            ) : (
-              <Sparkles size={14} />
-            )}
-          </span>
-
-          <div className="min-w-0 flex-1 space-y-0.5">
-            <p className="font-display text-sm font-bold text-ink leading-snug">
-              {toast.title}
-            </p>
-            {toast.detail && (
-              <p className="text-xs text-muted leading-snug break-words">
-                {toast.detail}
-              </p>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={onDismiss}
-            aria-label="Dismiss notification"
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-control border border-transparent text-muted hover:border-line hover:bg-bg-2 hover:text-ink cursor-pointer"
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
-        </div>
-
-        {isProgress && (
-          <div
-            role="progressbar"
-            aria-label="One-shot build progress"
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            className="h-2 w-full overflow-hidden rounded-full border border-line bg-bg-2"
-          >
-            <div
-              className="h-full bg-accent transition-all duration-300"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-        )}
-
-        {toast.actionLabel && toast.onAction && (
-          <div className="flex justify-end">
-            <button
-              type="button"
-              onClick={toast.onAction}
-              className="btn-secondary min-h-[30px] px-2.5 py-1 text-xs"
-            >
-              {toast.actionLabel}
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function resolveDefaultBatchMode(
@@ -497,6 +396,16 @@ export function CatalogClientView({
   const hasActiveJobs = jobs.some(
     (j) => j.status === "queued" || j.status === "processing"
   );
+  const hasQueuedJobs = jobs.some((j) => j.status === "queued");
+  // Refreshes on each job poll while jobs are queued; no timer of its own.
+  const workerPresence = useWorkerPresence(
+    workspaceId,
+    copywritingMode === "cli_queue",
+    hasQueuedJobs ? jobs : "idle"
+  );
+  const showWorkerNudge = jobs.some((j) =>
+    isQueuedWithoutWorker(j, workerPresence)
+  );
 
   const pollJobs = useCallback(async () => {
     try {
@@ -604,7 +513,7 @@ export function CatalogClientView({
       label: "Draft",
       statusKey: "draft",
       count: livePipelineCounts.draft || 0,
-      bg: "#A8A29E",
+      bg: "var(--muted)",
       btnBg: activeStatus === "draft" ? "var(--bg-2)" : "var(--card)",
       btnBorder: activeStatus === "draft" ? "var(--line)" : "var(--hair)",
     },
@@ -612,7 +521,7 @@ export function CatalogClientView({
       label: "Needs Images",
       statusKey: "needs_images",
       count: needsImagesProducts.length,
-      bg: "#0F766E",
+      bg: "var(--info-fg)",
       btnBg: activeStatus === "needs_images" ? "var(--bg-2)" : "var(--card)",
       btnBorder: activeStatus === "needs_images" ? "var(--line)" : "var(--hair)",
     },
@@ -815,38 +724,11 @@ export function CatalogClientView({
   useLeaveWarning(isCloudAutoBuilding);
   const [isDownloadingBatchZip, setIsDownloadingBatchZip] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
-  const [activityToast, setActivityToast] = useState<CatalogToastState | null>(
-    null
-  );
-  const toastIdRef = useRef(0);
-
-  const showToast = useCallback(
-    (next: Omit<CatalogToastState, "id">) => {
-      const id = ++toastIdRef.current;
-      const defaultAutoDismissMs =
-        next.tone === "progress"
-          ? 0
-          : next.tone === "error"
-          ? 7000
-          : 4500;
-      setActivityToast({
-        ...next,
-        id,
-        autoDismissMs: next.autoDismissMs ?? defaultAutoDismissMs,
-      });
-    },
-    []
-  );
-
-  useEffect(() => {
-    if (!activityToast || !activityToast.autoDismissMs) return;
-    const timer = window.setTimeout(() => {
-      setActivityToast((current) =>
-        current?.id === activityToast.id ? null : current
-      );
-    }, activityToast.autoDismissMs);
-    return () => window.clearTimeout(timer);
-  }, [activityToast]);
+  const {
+    toast: activityToast,
+    showToast,
+    dismissToast: dismissActivityToast,
+  } = useActivityToast();
 
   const hasBuiltRecords =
     jobs.length > 0 ||
@@ -1029,32 +911,32 @@ export function CatalogClientView({
     setIsBatchGenerating(true);
 
     try {
-      const results = await Promise.allSettled(
-        targetProductIds.map((productId) =>
-          fetch(`/api/workspaces/${workspaceId}/jobs`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              productId,
-              kind: "copywriting.create",
-            }),
-          })
-        )
+      const results = await runPool(targetProductIds, BATCH_CONCURRENCY, (productId) =>
+        fetch(`/api/workspaces/${workspaceId}/jobs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productId,
+            kind: "copywriting.create",
+          }),
+        }).then(ensureOk)
       );
 
-      const successful = results.filter(
-        (r) => r.status === "fulfilled" && (r.value as Response).ok
-      ).length;
+      const summary = summarizeBatch(results, {
+        ok: (n) => `Queued copywriting for ${n} product(s)`,
+        failed: "Batch copywriting failed",
+      });
 
       showToast({
-        tone: "ok",
-        title: `Queued copywriting for ${successful} product(s)`,
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail,
         actionLabel: "View Queue",
         onAction: () => setBatchModalOpen(true),
       });
       setSelectedIds([]);
       await pollJobs();
-      if (successful > 0) {
+      if (summary.succeeded > 0) {
         setBatchModalOpen(true);
       }
       startTransition(() => {
@@ -1083,8 +965,8 @@ export function CatalogClientView({
     setIsBatchQueueingI2I(true);
 
     try {
-      const results = await Promise.allSettled(
-        targetProductIds.flatMap((productId) => [
+      const requests = targetProductIds.flatMap((productId) => [
+        () =>
           fetch(`/api/workspaces/${workspaceId}/jobs`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1093,27 +975,31 @@ export function CatalogClientView({
               kind: "copywriting.create",
             }),
           }),
+        () =>
           fetch(
             `/api/workspaces/${workspaceId}/products/${productId}/scene-prompts`,
             { method: "POST" }
           ),
-        ])
+      ]);
+      const results = await runPool(requests, BATCH_CONCURRENCY, (send) =>
+        send().then(ensureOk)
       );
 
-      const successful = results.filter(
-        (r) => r.status === "fulfilled" && (r.value as Response).ok
-      ).length;
+      const summary = summarizeBatch(results, {
+        ok: (n) => `Queued ${n} Copy + I2I ($0) job(s)`,
+        failed: "Copy + I2I queue failed",
+      });
 
       showToast({
-        tone: "ok",
-        title: `Queued ${successful} Copy + I2I ($0) job(s)`,
-        detail: `Across ${targetProductIds.length} product(s).`,
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail ?? `Across ${targetProductIds.length} product(s).`,
         actionLabel: "View Queue",
         onAction: () => setBatchModalOpen(true),
       });
       setSelectedIds([]);
       await pollJobs();
-      if (successful > 0) {
+      if (summary.succeeded > 0) {
         setBatchModalOpen(true);
       }
       startTransition(() => {
@@ -1695,6 +1581,8 @@ export function CatalogClientView({
             )}
           </button>
 
+          <WorkerPresenceBadge presence={workerPresence} />
+
           <Link
             href="/harvest"
             className="btn-primary flex items-center gap-2 whitespace-nowrap"
@@ -1704,6 +1592,8 @@ export function CatalogClientView({
           </Link>
         </div>
       </div>
+
+      {showWorkerNudge && <WorkerNudge />}
 
       {guideOpen && (
         <OneShotGuide
@@ -1764,6 +1654,7 @@ export function CatalogClientView({
             />
             <input
               type="text"
+              aria-label="Search products"
               value={search}
               onChange={(e) => {
                 const next = e.target.value;
@@ -2711,7 +2602,7 @@ export function CatalogClientView({
 
       <CatalogActivityToast
         toast={activityToast}
-        onDismiss={() => setActivityToast(null)}
+        onDismiss={dismissActivityToast}
       />
     </div>
   );

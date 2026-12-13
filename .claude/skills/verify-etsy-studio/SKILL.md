@@ -56,6 +56,7 @@ Its only write: it creates `verify-operator@studio.local` if missing. `drive.mjs
 | `harvest-photo-drop` | /harvest photo dropzone → product → /catalog → /studio | nothing |
 | `catalog-details-and-trash` | /catalog Details modal, Move to Trash, Trash filter, Restore | a product (run harvest first) |
 | `studio-copywriter-queue` | /studio/[id] Regenerate vision copy → queued job | a product with no active copy job |
+| `studio-approve-export` | /harvest photo → /studio/[id] Batch Drop scenes, typed price, Approve, `Pack (.zip)` | nothing (creates its own product) |
 | `scrubber` | /scrubber (sidebar "Cleaner") upload → audit → download clean file | nothing |
 | `admin-credit-grant` | /admin as platform admin → Grant / Adjust credits for the operator | operator workspace exists (doctor creates it) |
 

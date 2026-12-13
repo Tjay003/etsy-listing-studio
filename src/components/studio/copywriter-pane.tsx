@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useEffect, useMemo } from "react";
+import { useState, useTransition, useEffect, useMemo, useId } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -29,6 +29,7 @@ import type {
 } from "@/lib/domain/contracts";
 import { validateCopywritingDraft } from "@/lib/domain/contracts";
 import { evaluateListingQuality } from "@/lib/copywriting/quality-eval";
+import { checklistItems } from "@/lib/copywriting/checklist";
 import type {
   AuditPolishResult,
   ListingDraftRecord,
@@ -37,6 +38,7 @@ import type {
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import { buildRetryRequest } from "@/lib/job-retry";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 
 export interface CopywriterPaneProps {
   workspaceId: string;
@@ -78,6 +80,7 @@ export function CopywriterPane({
   );
   const [isFlowModalOpen, setIsFlowModalOpen] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   // Active tweak form state
@@ -119,7 +122,7 @@ export function CopywriterPane({
     () => new Set()
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [trialExceededBanner, setTrialExceededBanner] = useState<string | null>(
+  const [creditsExhaustedBanner, setCreditsExhaustedBanner] = useState<string | null>(
     null
   );
   const [scorecardOpen, setScorecardOpen] = useState(false);
@@ -128,6 +131,9 @@ export function CopywriterPane({
 
   // Active draft selection
   const currentDraft = drafts[selectedVersionIndex] || null;
+
+  // Ids that tie each visible field heading to its input (label htmlFor)
+  const fieldId = useId();
 
   // Local editable draft state for instant live editing & validation
   const [title, setTitle] = useState(currentDraft?.title || "");
@@ -285,14 +291,11 @@ export function CopywriterPane({
   );
 
   const hasBlockingIssues = liveIssues.some((i) => i.severity === "blocking");
+  const checklist = checklistItems(liveIssues);
 
   // Handler: Reset all built versions, jobs, and scenes for this product
+  // Runs only from the ConfirmDialog's Confirm button.
   const handleResetVersions = async () => {
-    const confirmed = window.confirm(
-      "Reset all generated draft versions, jobs, and scenes for this product? Scraped product details and supplier photos will be preserved."
-    );
-    if (!confirmed) return;
-
     setIsResetting(true);
     try {
       const res = await fetch(
@@ -330,12 +333,8 @@ export function CopywriterPane({
   // Helper: handle enqueue/tweak error responses uniformly
   const handleJobEnqueueError = async (res: Response, fallbackMsg: string) => {
     const err = await res.json().catch(() => ({}));
-    if (
-      res.status === 402 ||
-      err.code === "INSUFFICIENT_CREDITS" ||
-      err.code === "TRIAL_QUOTA_EXCEEDED"
-    ) {
-      setTrialExceededBanner(
+    if (res.status === 402 || err.code === "INSUFFICIENT_CREDITS") {
+      setCreditsExhaustedBanner(
         "0 credits remaining in your Credit Wallet. Request a Credit Grant or connect your Local Subscription Worker in Settings to continue at $0."
       );
       return;
@@ -345,7 +344,7 @@ export function CopywriterPane({
 
   // Handler: Enqueue initial or regenerate copywriting job
   const handleRegenerate = async () => {
-    setTrialExceededBanner(null);
+    setCreditsExhaustedBanner(null);
     startTransition(async () => {
       try {
         const res = await fetch(`/api/workspaces/${workspaceId}/jobs`, {
@@ -390,7 +389,7 @@ export function CopywriterPane({
 
   // Handler: Retry a failed job by enqueueing a fresh copy of it
   const handleRetryJob = async (failed: JobRecord) => {
-    setTrialExceededBanner(null);
+    setCreditsExhaustedBanner(null);
     startTransition(async () => {
       try {
         // Keeps the failed job's mode: a Cloud job retries in Cloud, not on the worker queue.
@@ -429,7 +428,7 @@ export function CopywriterPane({
       return;
     }
 
-    setTrialExceededBanner(null);
+    setCreditsExhaustedBanner(null);
     startTransition(async () => {
       try {
         const res = await fetch(`/api/workspaces/${workspaceId}/jobs`, {
@@ -801,7 +800,7 @@ export function CopywriterPane({
           {(drafts.length > 0 || Boolean(activeJob)) && (
             <button
               type="button"
-              onClick={handleResetVersions}
+              onClick={() => setConfirmResetOpen(true)}
               disabled={isPending || isResetting}
               className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 h-9 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg disabled:opacity-50 transition-all cursor-pointer"
               title="Reset draft versions, jobs, and scenes for this product"
@@ -847,11 +846,11 @@ export function CopywriterPane({
           </Link>
         </div>
       )}
-      {trialExceededBanner && (
+      {creditsExhaustedBanner && (
         <div className="bg-danger-bg text-danger-fg border-b-2 border-line px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-mono font-semibold">
           <span className="inline-flex items-center gap-2">
             <AlertTriangle size={14} className="shrink-0" />
-            {trialExceededBanner}
+            {creditsExhaustedBanner}
           </span>
           <div className="flex items-center gap-2">
             <Link
@@ -862,8 +861,8 @@ export function CopywriterPane({
             </Link>
             <button
               type="button"
-              onClick={() => setTrialExceededBanner(null)}
-              aria-label="Dismiss trial quota notice"
+              onClick={() => setCreditsExhaustedBanner(null)}
+              aria-label="Dismiss credits notice"
               className="inline-flex items-center justify-center h-7 w-7 rounded-control border-2 border-line bg-card text-ink hover:bg-bg cursor-pointer"
             >
               <X size={14} />
@@ -939,14 +938,16 @@ export function CopywriterPane({
             )}
             {tags.length}/13 unique tags ≤ 20
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Check size={14} className="stroke-[3]" />
-            0 banned phrases
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <Check size={14} className="stroke-[3]" />
-            Category set
-          </span>
+          {[checklist.bannedPhrases, checklist.category].map((item) => (
+            <span key={item.label} className="inline-flex items-center gap-1.5">
+              {item.ok ? (
+                <Check size={14} className="stroke-[3]" />
+              ) : (
+                <AlertTriangle size={14} className="stroke-[3]" />
+              )}
+              {item.label}
+            </span>
+          ))}
         </div>
       )}
 
@@ -1109,7 +1110,10 @@ export function CopywriterPane({
         {/* Title Section */}
         <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+            <label
+              htmlFor={`${fieldId}-title`}
+              className="font-display text-xs font-bold uppercase tracking-wider text-muted"
+            >
               Etsy SEO Title
             </label>
             <div className="flex items-center gap-2">
@@ -1146,6 +1150,7 @@ export function CopywriterPane({
             </div>
           </div>
           <textarea
+            id={`${fieldId}-title`}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             rows={2}
@@ -1159,6 +1164,7 @@ export function CopywriterPane({
               <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
+                aria-label="Instruction for title rewrite"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Lead with MagSafe, drop the word Shockproof"
@@ -1179,7 +1185,10 @@ export function CopywriterPane({
         {/* Category Section */}
         <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+            <label
+              htmlFor={`${fieldId}-category`}
+              className="font-display text-xs font-bold uppercase tracking-wider text-muted"
+            >
               Category
             </label>
             <div className="flex items-center gap-1.5">
@@ -1210,6 +1219,7 @@ export function CopywriterPane({
             </div>
           </div>
           <input
+            id={`${fieldId}-category`}
             type="text"
             value={category}
             onChange={(e) => setCategory(e.target.value)}
@@ -1221,6 +1231,7 @@ export function CopywriterPane({
               <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
+                aria-label="Instruction for category rewrite"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Switch to Home & Living > Kitchen"
@@ -1241,7 +1252,10 @@ export function CopywriterPane({
         {/* Buyer-facing Description Section */}
         <div className="group flex flex-col gap-1.5">
           <div className="flex items-center justify-between">
-            <label className="font-display text-xs font-bold uppercase tracking-wider text-muted">
+            <label
+              htmlFor={`${fieldId}-description`}
+              className="font-display text-xs font-bold uppercase tracking-wider text-muted"
+            >
               Buyer-Facing Description
             </label>
             <div className="flex items-center gap-2">
@@ -1279,6 +1293,7 @@ export function CopywriterPane({
             </div>
           </div>
           <textarea
+            id={`${fieldId}-description`}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={6}
@@ -1291,6 +1306,7 @@ export function CopywriterPane({
               <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
+                aria-label="Instruction for description rewrite"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Emphasize gift packaging and care instructions"
@@ -1367,6 +1383,7 @@ export function CopywriterPane({
               <div className="inline-flex items-center gap-1">
                 <input
                   type="text"
+                  aria-label="Add tag"
                   value={newTagInput}
                   onChange={(e) => setNewTagInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleAddTag()}
@@ -1382,6 +1399,7 @@ export function CopywriterPane({
               <Sparkles size={14} className="text-accent-text shrink-0 ml-1" />
               <input
                 type="text"
+                aria-label="Instruction for tags rewrite"
                 value={tweakInstruction}
                 onChange={(e) => setTweakInstruction(e.target.value)}
                 placeholder="E.g. Add long-tail keywords for holiday gifting"
@@ -1534,6 +1552,20 @@ export function CopywriterPane({
           if (updatedJob.status === "cancelled") {
             showToast("Copywriting job cancelled.");
           }
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmResetOpen}
+        title="Reset versions?"
+        description="Reset all generated draft versions, jobs, and scenes for this product? Scraped product details and supplier photos will be preserved."
+        confirmLabel="Reset versions"
+        tone="danger"
+        pending={isResetting}
+        onCancel={() => setConfirmResetOpen(false)}
+        onConfirm={async () => {
+          await handleResetVersions();
+          setConfirmResetOpen(false);
         }}
       />
     </section>

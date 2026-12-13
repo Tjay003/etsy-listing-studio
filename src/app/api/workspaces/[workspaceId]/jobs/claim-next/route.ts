@@ -7,19 +7,27 @@ import {
   OUTDATED_WORKER_MESSAGE,
   WORKER_VERSION_HEADER,
 } from "@/lib/cli-sandbox";
+import { WORKER_TOKEN_PREFIX } from "@/services/worker-token-service";
+
+function isWorkerTokenRequest(request: Request): boolean {
+  const header = request.headers.get("authorization") ?? "";
+  return (
+    header.toLowerCase().startsWith("bearer ") &&
+    header.slice(7).trim().startsWith(WORKER_TOKEN_PREFIX)
+  );
+}
 
 export async function POST(
   request: Request,
   { params }: { params: { workspaceId: string } }
 ) {
   try {
-    const authCtx = await getApiAuthContext(request, params.workspaceId, {
-      allowWorkerToken: true,
-    });
     // Older downloaded workers run agy with every permission check off; they
-    // get no jobs until the Operator downloads the sandboxed worker.
+    // get no jobs until the Operator downloads the sandboxed worker. Refuse them
+    // before the token is verified: verifying stamps last_used_at, and the
+    // worker presence badge would then show a worker that never gets jobs.
     if (
-      authCtx.authMethod === "worker_token" &&
+      isWorkerTokenRequest(request) &&
       !isSupportedWorkerVersion(request.headers.get(WORKER_VERSION_HEADER))
     ) {
       return NextResponse.json(
@@ -27,6 +35,9 @@ export async function POST(
         { status: 426 }
       );
     }
+    const authCtx = await getApiAuthContext(request, params.workspaceId, {
+      allowWorkerToken: true,
+    });
     const job = await claimNextJob(authCtx.client, params.workspaceId);
     return NextResponse.json({ ok: true, job });
   } catch (err: unknown) {

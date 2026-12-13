@@ -27,6 +27,7 @@
 corepack pnpm db:start      # Local Supabase (127.0.0.1:55421, Mailpit 55424)
 corepack pnpm dev          # Next.js on http://localhost:3000
 corepack pnpm jobs:worker  # Local CLI worker (agy -> claude) for copywriting + scene.prompts
+corepack pnpm check        # Pre-push gate: lint, typecheck, extension:check, test:unit (what the pre-commit hook runs)
 ```
 - **Local Demo Account**: `demo@studio.local` (can use Magic Link on `/sign-in` and read it in Mailpit at `http://127.0.0.1:55424`).
 - **Chrome Extension**: Load unpacked from `extension/` in `chrome://extensions`. Sign in at `http://localhost:3000` to auto-sync session via `extension/studio-bridge.js`. Fallback-only description scrolling (no unnecessary teleportation) and compact floating pill.

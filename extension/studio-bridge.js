@@ -5,7 +5,7 @@
 // Synchronizes active session, workspace, and shop profile to the extension.
 
 // Keep in sync with manifest.json "version".
-const BRIDGE_VERSION = "2.1.0";
+const BRIDGE_VERSION = "2.3.0";
 
 (async function initStudioBridge() {
   console.log("[Studio-Bridge] Injected on Studio web app origin:", window.location.origin);

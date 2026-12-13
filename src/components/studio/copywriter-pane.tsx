@@ -110,7 +110,7 @@ export function CopywriterPane({
 
   // Quotation price state
   const [quotationPrice, setQuotationPrice] = useState<string>(
-    product?.quotation_price || "24.00"
+    product?.quotation_price ?? ""
   );
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isSavingDraft, setIsSavingDraft] = useState<boolean>(false);
@@ -533,6 +533,19 @@ export function CopywriterPane({
     showToast("Changes discarded");
   };
 
+  // Saves product fields; throws with the server's message so callers can tell the seller.
+  const saveProductFields = async (patch: Record<string, unknown>) => {
+    const res = await fetch(`/api/workspaces/${workspaceId}/products/${productId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || `HTTP ${res.status}`);
+    }
+  };
+
   // Handler: Approve draft
   const handleApproveDraft = async () => {
     if (!currentDraft) return;
@@ -561,17 +574,19 @@ export function CopywriterPane({
 
         const data = await res.json();
 
-        // Update product quotation price & status
-        await fetch(`/api/workspaces/${workspaceId}/products/${productId}`, {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            quotation_price: quotationPrice,
+        // Mark the product approved and save the price the seller entered. An
+        // empty field saves "no price" rather than inventing one.
+        try {
+          await saveProductFields({
+            quotation_price: quotationPrice.trim() || null,
             status: "approved",
-          }),
-        }).catch(() => {});
-
-        showToast(`Version v${currentDraft.version} approved!`);
+          });
+          showToast(`Version v${currentDraft.version} approved!`);
+        } catch (saveErr: any) {
+          showToast(
+            `Version v${currentDraft.version} approved, but saving the product's price and status failed: ${saveErr.message}`
+          );
+        }
         if (onDraftApproved) onDraftApproved(data.draft);
 
         // Update local status
@@ -614,12 +629,13 @@ export function CopywriterPane({
   const handleSyncGoogleSheets = async () => {
     setIsSyncing(true);
     try {
-      // First save quotation price if needed
-      await fetch(`/api/workspaces/${workspaceId}/products/${productId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ quotation_price: quotationPrice }),
-      }).catch(() => {});
+      // Save the price first so the sheet row carries what the seller sees.
+      try {
+        await saveProductFields({ quotation_price: quotationPrice.trim() || null });
+      } catch (saveErr: any) {
+        showToast(`Sync stopped: saving the price failed: ${saveErr.message}`);
+        return;
+      }
 
       const res = await fetch(`/api/workspaces/${workspaceId}/export/sheets`, {
         method: "POST",
@@ -1460,7 +1476,7 @@ export function CopywriterPane({
             value={quotationPrice}
             onChange={(e) => setQuotationPrice(e.target.value)}
             className="w-full bg-transparent font-mono text-sm font-bold text-ink focus-ring"
-            placeholder="24.00"
+            placeholder="Add price"
           />
         </label>
 

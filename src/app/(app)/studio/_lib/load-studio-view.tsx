@@ -5,6 +5,7 @@ import { getCreditsPerUsd } from "@/lib/ai-usage-pricing";
 import { pickStudioInitialJob } from "@/lib/job-retry";
 import { getListingDrafts } from "@/services/copywriting-service";
 import { listSceneVariants } from "@/services/scene-generation-service";
+import { loadStudioRailProducts } from "@/services/product-status-service";
 import { StudioView, type StudioRailProduct } from "../[productId]/studio-view";
 import type { JobRecord } from "@/services/copywriting-service";
 
@@ -39,9 +40,7 @@ export async function loadStudioProductView({
     variants,
     { data: runningJob },
     { data: latestCopyJob },
-    { data: shopProducts },
-    { data: railImages },
-    { data: railDrafts },
+    railSourceProducts,
     { data: railJobs },
   ] = await Promise.all([
     db
@@ -76,23 +75,8 @@ export async function loadStudioProductView({
       .order("created_at", { ascending: false })
       .limit(1)
       .maybeSingle(),
-    db
-      .from("source_products")
-      .select("id, item_number, title, status, reference_image_id")
-      .eq("workspace_id", workspace.id)
-      .eq("shop_profile_id", activeShop.id)
-      .is("trashed_at", null)
-      .order("item_number", { ascending: true }),
-    db
-      .from("product_images")
-      .select("id, product_id, sort_index, storage_kind, remote_url, r2_key")
-      .eq("workspace_id", workspace.id)
-      .order("sort_index", { ascending: true }),
-    db
-      .from("listing_drafts")
-      .select("product_id, version, review_status")
-      .eq("workspace_id", workspace.id)
-      .order("version", { ascending: false }),
+    // Per product, so the rail stays right past PostgREST's 1,000-row cap.
+    loadStudioRailProducts(db, workspace.id, activeShop.id),
     db
       .from("jobs")
       .select("product_id, status, progress_percent")
@@ -111,35 +95,10 @@ export async function loadStudioProductView({
     drafts
   );
 
-  const railSourceProducts = shopProducts || [];
   const railProductIdSet = new Set(railSourceProducts.map((p) => p.id));
 
   let railProducts: StudioRailProduct[] = [];
   if (railProductIdSet.size > 0) {
-    const firstImageByProduct = new Map<string, any>();
-    const imageById = new Map<string, any>();
-    for (const img of railImages || []) {
-      if (!railProductIdSet.has(img.product_id)) continue;
-      imageById.set(img.id, img);
-      if (!firstImageByProduct.has(img.product_id)) {
-        firstImageByProduct.set(img.product_id, img);
-      }
-    }
-
-    const latestDraftByProduct = new Map<
-      string,
-      { version: number; review_status: string }
-    >();
-    for (const draft of railDrafts || []) {
-      if (!railProductIdSet.has(draft.product_id)) continue;
-      if (!latestDraftByProduct.has(draft.product_id)) {
-        latestDraftByProduct.set(draft.product_id, {
-          version: draft.version,
-          review_status: draft.review_status,
-        });
-      }
-    }
-
     const activeJobByProduct = new Map<
       string,
       { status: string; progress_percent: number | null }
@@ -155,19 +114,14 @@ export async function loadStudioProductView({
     }
 
     railProducts = railSourceProducts.map((p) => {
-      const thumbImg =
-        (p.reference_image_id ? imageById.get(p.reference_image_id) : null) ||
-        firstImageByProduct.get(p.id) ||
-        null;
-
       return {
         id: p.id,
         item_number: p.item_number,
         title: p.title,
         status: p.status,
         reference_image_id: p.reference_image_id,
-        thumbnailUrl: resolveRailThumbnailUrl(thumbImg),
-        latestDraft: latestDraftByProduct.get(p.id) ?? null,
+        thumbnailUrl: resolveRailThumbnailUrl(p.thumbnailImage),
+        latestDraft: p.latestDraft,
         activeJob: activeJobByProduct.get(p.id) ?? null,
       };
     });

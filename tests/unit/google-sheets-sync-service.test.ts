@@ -150,14 +150,14 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
         text: async () => JSON.stringify({ status: "online", message: "ready" }),
       });
 
-      const res = await testWebhookConnection("https://script.google.com/test", {
+      const res = await testWebhookConnection("https://script.google.com/macros/s/AKfycbx_test/exec", {
         fetchFn: mockFetch as any,
       });
 
       expect(res.success).toBe(true);
       expect(res.status).toBe("online");
       expect(mockFetch).toHaveBeenCalledWith(
-        "https://script.google.com/test",
+        "https://script.google.com/macros/s/AKfycbx_test/exec",
         expect.objectContaining({ method: "GET" })
       );
     });
@@ -170,7 +170,7 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
         text: async () => "Not Found",
       });
 
-      const res = await testWebhookConnection("https://script.google.com/bad", {
+      const res = await testWebhookConnection("https://script.google.com/macros/s/AKfycbx_bad/exec", {
         fetchFn: mockFetch as any,
       });
 

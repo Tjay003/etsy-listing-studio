@@ -1,5 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getMonthlyApiBudgetUsd } from "@/lib/admin-auth";
+import { getBucketLimits, getWorkspaceQuotaBytes } from "@/lib/storage-limits";
 import {
   adminAdjustCredits,
   listLedger,
@@ -14,6 +15,13 @@ export interface AdminSummary {
   monthlyBudgetUsd: number;
   totalCreditsOutstanding: number;
   monthlyCloudRuns: number;
+  bucketBytesUsed: number;
+  bucketObjectCount: number;
+  bucketMaxBytes: number;
+  bucketMaxObjects: number;
+  workspaceQuotaBytes: number;
+  /** Latest `reconciled_at` across all Workspaces; null before the first reconcile. */
+  storageReconciledAt: string | null;
 }
 
 export interface AdminWorkspaceRow {
@@ -28,9 +36,52 @@ export interface AdminWorkspaceRow {
   totalUsdSpent: number;
   lastActivityAt: string | null;
   createdAt: string;
+  storageBytesUsed: number;
+  storageObjectCount: number;
+  storageReconciledAt: string | null;
 }
 
 const CLOUD_ACTION_TYPES = new Set(["vision_copywriting", "scene_generation"]);
+
+interface StorageUsageRow {
+  workspaceId: string;
+  bytesUsed: number;
+  objectCount: number;
+  reconciledAt: string | null;
+}
+
+/** PostgREST caps each response at max_rows (1000), so page through the whole table. */
+const STORAGE_USAGE_PAGE = 1000;
+
+async function listStorageUsage(serviceDb: SupabaseClient): Promise<StorageUsageRow[]> {
+  const rows: StorageUsageRow[] = [];
+  for (let from = 0; ; from += STORAGE_USAGE_PAGE) {
+    const { data, error } = await serviceDb
+      .from("workspace_storage_usage")
+      .select("workspace_id, bytes_used, object_count, reconciled_at")
+      .order("workspace_id", { ascending: true })
+      .range(from, from + STORAGE_USAGE_PAGE - 1);
+    if (error) throw new Error(error.message);
+    const page = data ?? [];
+    for (const raw of page) {
+      const row = raw as any;
+      // bigint columns can come back as strings from PostgREST.
+      rows.push({
+        workspaceId: row.workspace_id,
+        bytesUsed: Number(row.bytes_used ?? 0),
+        objectCount: Number(row.object_count ?? 0),
+        reconciledAt: row.reconciled_at ?? null,
+      });
+    }
+    if (page.length < STORAGE_USAGE_PAGE) return rows;
+  }
+}
+
+function latestIso(a: string | null, b: string | null): string | null {
+  if (!a) return b;
+  if (!b) return a;
+  return new Date(b).getTime() > new Date(a).getTime() ? b : a;
+}
 
 export function currentUtcMonthStartIso(now = new Date()): string {
   return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
@@ -39,7 +90,7 @@ export function currentUtcMonthStartIso(now = new Date()): string {
 export async function getAdminSummary(serviceDb: SupabaseClient): Promise<AdminSummary> {
   const monthStartIso = currentUtcMonthStartIso();
 
-  const [{ data: wallets, error: wErr }, { data: ledgerRows, error: lErr }] =
+  const [{ data: wallets, error: wErr }, { data: ledgerRows, error: lErr }, storageRows] =
     await Promise.all([
       serviceDb
         .from("credit_wallets")
@@ -48,6 +99,7 @@ export async function getAdminSummary(serviceDb: SupabaseClient): Promise<AdminS
         .from("credit_ledger")
         .select("action_type, estimated_usd_cost, created_at")
         .gte("created_at", monthStartIso),
+      listStorageUsage(serviceDb),
     ]);
 
   if (wErr) throw new Error(wErr.message);
@@ -67,12 +119,28 @@ export async function getAdminSummary(serviceDb: SupabaseClient): Promise<AdminS
     }
   }
 
+  let bucketBytesUsed = 0;
+  let bucketObjectCount = 0;
+  let storageReconciledAt: string | null = null;
+  for (const row of storageRows) {
+    bucketBytesUsed += row.bytesUsed;
+    bucketObjectCount += row.objectCount;
+    storageReconciledAt = latestIso(storageReconciledAt, row.reconciledAt);
+  }
+  const bucketLimits = getBucketLimits();
+
   return {
     monthStartIso,
     monthlyUsdSpent: Number(monthlyUsdSpent.toFixed(4)),
     monthlyBudgetUsd: getMonthlyApiBudgetUsd(),
     totalCreditsOutstanding,
     monthlyCloudRuns,
+    bucketBytesUsed,
+    bucketObjectCount,
+    bucketMaxBytes: bucketLimits.maxBytes,
+    bucketMaxObjects: bucketLimits.maxObjects,
+    workspaceQuotaBytes: getWorkspaceQuotaBytes(),
+    storageReconciledAt,
   };
 }
 
@@ -86,6 +154,7 @@ export async function listAdminWorkspaces(
     { data: profiles, error: pErr },
     { data: ledgerRows, error: lErr },
     usersResult,
+    storageRows,
   ] = await Promise.all([
     serviceDb
       .from("workspaces")
@@ -101,6 +170,7 @@ export async function listAdminWorkspaces(
       .from("credit_ledger")
       .select("workspace_id, action_type, estimated_usd_cost, created_at"),
     serviceDb.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+    listStorageUsage(serviceDb),
   ]);
 
   if (wsErr) throw new Error(wsErr.message);
@@ -123,6 +193,9 @@ export async function listAdminWorkspaces(
   for (const u of usersResult.data?.users ?? []) {
     if (u.email) emailByUser.set(u.id, u.email);
   }
+
+  const storageByWs = new Map<string, StorageUsageRow>();
+  for (const row of storageRows) storageByWs.set(row.workspaceId, row);
 
   const statsByWs = new Map<
     string,
@@ -152,6 +225,7 @@ export async function listAdminWorkspaces(
     };
     const profile = profileByUser.get(ws.owner_id);
     const stats = statsByWs.get(ws.id);
+    const storage = storageByWs.get(ws.id);
 
     return {
       workspaceId: ws.id,
@@ -165,6 +239,9 @@ export async function listAdminWorkspaces(
       totalUsdSpent: Number((stats?.usd ?? 0).toFixed(4)),
       lastActivityAt: stats?.lastActivityAt ?? ws.created_at ?? null,
       createdAt: ws.created_at,
+      storageBytesUsed: storage?.bytesUsed ?? 0,
+      storageObjectCount: storage?.objectCount ?? 0,
+      storageReconciledAt: storage?.reconciledAt ?? null,
     };
   });
 

@@ -108,6 +108,21 @@ describe("platform admin auth and routes", () => {
           }),
         };
       }
+      if (table === "workspace_storage_usage") {
+        return {
+          select: () => ({
+            order: () => ({
+              range: async () => ({
+                data: [
+                  { bytes_used: "1610612736", object_count: 40, reconciled_at: "2026-12-01T03:00:00Z" },
+                  { bytes_used: 1024, object_count: 2, reconciled_at: "2026-12-02T03:00:00Z" },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
       throw new Error(`unexpected table ${table}`);
     });
 
@@ -118,6 +133,12 @@ describe("platform admin auth and routes", () => {
     expect(json.summary.monthlyBudgetUsd).toBe(10);
     expect(json.summary.totalCreditsOutstanding).toBe(1250);
     expect(json.summary.monthlyCloudRuns).toBe(2);
+    expect(json.summary.bucketBytesUsed).toBe(1610612736 + 1024);
+    expect(json.summary.bucketObjectCount).toBe(42);
+    expect(json.summary.storageReconciledAt).toBe("2026-12-02T03:00:00Z");
+    expect(json.summary.workspaceQuotaBytes).toBe(2 * 1024 ** 3);
+    expect(json.summary.bucketMaxBytes).toBe(8 * 1024 ** 3);
+    expect(json.summary.bucketMaxObjects).toBe(25_000);
   });
 
   it("filters searchable workspaces by email, discord username, or workspace name", async () => {
@@ -186,6 +207,20 @@ describe("platform admin auth and routes", () => {
           }),
         };
       }
+      if (table === "workspace_storage_usage") {
+        return {
+          select: () => ({
+            order: () => ({
+              range: async () => ({
+                data: [
+                  { workspace_id: "ws-1", bytes_used: "1610612736", object_count: 40, reconciled_at: null },
+                ],
+                error: null,
+              }),
+            }),
+          }),
+        };
+      }
       throw new Error(`unexpected table ${table}`);
     });
 
@@ -201,6 +236,26 @@ describe("platform admin auth and routes", () => {
       discordUsername: "alice#1234",
       creditsRemaining: 500,
       totalCloudRuns: 1,
+      storageBytesUsed: 1610612736,
+      storageObjectCount: 40,
+      storageReconciledAt: null,
+    });
+
+    mockGetUser.mockResolvedValueOnce({
+      data: { user: { id: "u-adm", email: "admin@studio.local" } },
+      error: null,
+    });
+    mockListUsers.mockResolvedValueOnce({ data: { users: [] }, error: null });
+    const all = await getWorkspaces(new Request("https://app.local/api/admin/workspaces"));
+    expect(all.status).toBe(200);
+    const allJson = await all.json();
+    const bob = allJson.workspaces.find(
+      (w: { workspaceId: string }) => w.workspaceId === "ws-2"
+    );
+    expect(bob).toMatchObject({
+      storageBytesUsed: 0,
+      storageObjectCount: 0,
+      storageReconciledAt: null,
     });
   });
 

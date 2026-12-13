@@ -3,6 +3,7 @@
 import { useMemo, useState } from "react";
 import {
   Coins,
+  HardDrive,
   History,
   Loader2,
   Search,
@@ -11,6 +12,7 @@ import {
   X,
 } from "lucide-react";
 import { actionLabel, formatDelta } from "@/lib/ledger-format";
+import { formatGb, formatStorage, storagePercent } from "@/lib/storage-format";
 import type {
   AdminSummary,
   AdminWorkspaceRow,
@@ -38,6 +40,27 @@ function formatDateTime(iso: string | null): string {
   if (!iso) return "—";
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : dateTimeFormatter.format(d);
+}
+
+const relativeTimeFormatter = new Intl.RelativeTimeFormat("en-US", {
+  numeric: "auto",
+});
+
+function formatRelativeTime(iso: string): string {
+  const ms = new Date(iso).getTime();
+  if (Number.isNaN(ms)) return iso;
+  const minutes = Math.round((ms - Date.now()) / 60_000);
+  if (Math.abs(minutes) < 60) return relativeTimeFormatter.format(minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (Math.abs(hours) < 24) return relativeTimeFormatter.format(hours, "hour");
+  return relativeTimeFormatter.format(Math.round(hours / 24), "day");
+}
+
+/** Status token for a storage percentage: warn at 90%, danger at 100%. */
+function storageToneClass(pct: number): string {
+  if (pct >= 100) return "text-danger-fg";
+  if (pct >= 90) return "text-warn-fg";
+  return "";
 }
 
 export default function AdminDashboardClient({
@@ -92,6 +115,11 @@ export default function AdminDashboardClient({
           Math.round((summary.monthlyUsdSpent / summary.monthlyBudgetUsd) * 100)
         )
       : 0;
+
+  const bucketPct = Math.min(
+    100,
+    storagePercent(summary.bucketBytesUsed, summary.bucketMaxBytes)
+  );
 
   function openAdjustModal(ws: AdminWorkspaceRow) {
     setAdjustTarget(ws);
@@ -197,7 +225,7 @@ export default function AdminDashboardClient({
       </div>
 
       {/* Top Summary Bar */}
-      <section className="grid gap-4 md:grid-cols-3" aria-label="Monthly API summary">
+      <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4" aria-label="Monthly API summary">
         <div className="card p-5 space-y-3">
           <div className="flex items-center justify-between">
             <p className="text-sm font-semibold text-muted">Monthly API Spend</p>
@@ -247,6 +275,46 @@ export default function AdminDashboardClient({
           </p>
           <p className="text-xs text-muted">Copywriting + cloud scene calls</p>
         </div>
+
+        <div className="card p-5 space-y-3" data-testid="admin-bucket-storage">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-muted">
+              <HardDrive size={16} />
+              <p className="text-sm font-semibold">Bucket Storage</p>
+            </div>
+            <span className="font-mono text-xs font-bold text-muted">
+              {bucketPct}% used
+            </span>
+          </div>
+          <p className="font-display text-[32px] font-bold leading-none">
+            {formatStorage(summary.bucketBytesUsed)}
+            <span className="ml-2 font-mono text-sm font-semibold text-muted">
+              / {formatGb(summary.bucketMaxBytes)} GB
+            </span>
+          </p>
+          <div
+            role="progressbar"
+            aria-label="Bucket storage used"
+            aria-valuenow={bucketPct}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            className="h-3 overflow-hidden rounded-full border-2 border-line bg-bg-2"
+          >
+            <div
+              className="h-full border-r-2 border-line bg-accent transition-all"
+              style={{ width: `${bucketPct}%` }}
+            />
+          </div>
+          <p className="font-mono text-xs text-muted">
+            {summary.bucketObjectCount.toLocaleString("en-US")} /{" "}
+            {summary.bucketMaxObjects.toLocaleString("en-US")} objects
+          </p>
+          <p className="text-xs text-muted" suppressHydrationWarning>
+            {summary.storageReconciledAt
+              ? `Last reconciled ${formatRelativeTime(summary.storageReconciledAt)}`
+              : "Not reconciled yet"}
+          </p>
+        </div>
       </section>
 
       {/* Searchable Workspace Table */}
@@ -279,6 +347,7 @@ export default function AdminDashboardClient({
                 <th className="px-5 py-3 font-semibold">Operator</th>
                 <th className="px-3 py-3 font-semibold">Workspace</th>
                 <th className="px-3 py-3 text-right font-semibold">Credits</th>
+                <th className="px-3 py-3 text-right font-semibold">Storage</th>
                 <th className="px-3 py-3 text-right font-semibold">Cloud Runs</th>
                 <th className="px-3 py-3 text-right font-semibold">Est. USD</th>
                 <th className="px-3 py-3 font-semibold">Last Active</th>
@@ -288,7 +357,7 @@ export default function AdminDashboardClient({
             <tbody>
               {filteredWorkspaces.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-5 py-8 text-center text-muted">
+                  <td colSpan={8}className="px-5 py-8 text-center text-muted">
                     No matching workspaces found.
                   </td>
                 </tr>
@@ -307,6 +376,10 @@ export default function AdminDashboardClient({
                     <td className="px-3 py-3 text-right font-mono font-bold">
                       {ws.creditsRemaining.toLocaleString("en-US")}
                     </td>
+                    <StorageCell
+                      bytesUsed={ws.storageBytesUsed}
+                      quotaBytes={summary.workspaceQuotaBytes}
+                    />
                     <td className="px-3 py-3 text-right font-mono">
                       {ws.totalCloudRuns.toLocaleString("en-US")}
                     </td>
@@ -562,5 +635,28 @@ export default function AdminDashboardClient({
         </div>
       )}
     </div>
+  );
+}
+
+function StorageCell({
+  bytesUsed,
+  quotaBytes,
+}: {
+  bytesUsed: number;
+  quotaBytes: number;
+}) {
+  const pct = storagePercent(bytesUsed, quotaBytes);
+  const tone = storageToneClass(pct);
+  return (
+    <td
+      className={`whitespace-nowrap px-3 py-3 text-right font-mono ${tone}`}
+      data-testid="admin-storage-cell"
+      aria-label={`Storage used: ${formatStorage(bytesUsed)} of ${formatGb(quotaBytes)} GB (${pct}%)`}
+    >
+      <span className={tone ? "font-bold" : ""}>
+        {formatGb(bytesUsed)} / {formatGb(quotaBytes)} GB
+      </span>
+      <span className={`ml-1.5 text-xs ${tone || "text-muted"}`}>{pct}%</span>
+    </td>
   );
 }

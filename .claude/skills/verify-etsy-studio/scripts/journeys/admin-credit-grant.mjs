@@ -1,9 +1,11 @@
 // /admin as the platform admin (PLATFORM_ADMIN_EMAILS is set to verify-admin@studio.local by launch.mjs):
 // grant credits to the verify operator's workspace and prove the wallet + ledger changed.
+// Also proves the Storage column (operator pinned to 1.5 GB, then restored) and the Bucket Storage card.
 import { ADMIN_EMAIL, OPERATOR_EMAIL, workspaceIdFor } from "../lib.mjs";
 
 export const email = ADMIN_EMAIL;
 const GRANT = 500;
+const STORAGE_BYTES = 1.5 * 1024 ** 3;
 
 export default async function ({ page, admin, shot, fact, assert, stamp }) {
   const workspaceId = await workspaceIdFor(admin, OPERATOR_EMAIL);
@@ -11,8 +13,28 @@ export default async function ({ page, admin, shot, fact, assert, stamp }) {
   fact("wallet before", before);
   const reason = `verify harness grant ${stamp.slice(0, 19)}`;
 
+  // Storage column: pin the operator's usage to 1.5 GB (restored in finally).
+  const savedUsage = await storageUsage(admin, workspaceId);
+  fact("storage usage before", savedUsage);
+  await setStorageUsage(admin, workspaceId, { bytes_used: STORAGE_BYTES, object_count: 3 });
+  try {
+    await grantJourney({ page, admin, shot, fact, assert, workspaceId, before, reason });
+  } finally {
+    if (savedUsage) await setStorageUsage(admin, workspaceId, savedUsage);
+    else await admin.from("workspace_storage_usage").delete().eq("workspace_id", workspaceId);
+  }
+}
+
+async function grantJourney({ page, admin, shot, fact, assert, workspaceId, before, reason }) {
   await page.goto("/admin");
   await page.getByRole("heading", { name: "Platform Admin" }).waitFor();
+
+  const bucketCard = page.getByTestId("admin-bucket-storage");
+  await bucketCard.getByText("Bucket Storage").waitFor();
+  assert.ok(
+    await bucketCard.getByRole("progressbar", { name: "Bucket storage used" }).isVisible(),
+    "Bucket Storage card has its progress bar"
+  );
 
   // Pagination: 25 workspace rows per page (+1 header row) once there are more than 25.
   const table = page.getByRole("region", { name: "Workspace credit balances" });
@@ -34,6 +56,12 @@ export default async function ({ page, admin, shot, fact, assert, stamp }) {
   await row.first().waitFor();
   assert.equal(await bodyRows(), 1, "search resets to page 1 with only the match");
   await shot("admin-row");
+
+  const storageText = await row.first().getByTestId("admin-storage-cell").innerText();
+  assert.ok(storageText.includes("1.5 / 2 GB"), `storage cell shows 1.5 / 2 GB (got "${storageText}")`);
+  fact("admin storage column", true);
+  fact("bucket storage card", await bucketCard.innerText());
+  await shot("admin-storage");
 
   await row.first().getByRole("button", { name: "Grant / Adjust" }).click();
   const modal = page.locator('[aria-label="Grant or adjust credits"]');
@@ -59,6 +87,22 @@ export default async function ({ page, admin, shot, fact, assert, stamp }) {
   fact("newest ledger row", ledger);
   assert.equal(ledger.credits_delta, GRANT);
   assert.ok(JSON.stringify(ledger.metadata).includes(reason), "ledger row carries the reason");
+}
+
+async function storageUsage(admin, workspaceId) {
+  const { data } = await admin
+    .from("workspace_storage_usage")
+    .select("bytes_used,object_count,reconciled_at")
+    .eq("workspace_id", workspaceId)
+    .maybeSingle();
+  return data;
+}
+
+async function setStorageUsage(admin, workspaceId, values) {
+  const { error } = await admin
+    .from("workspace_storage_usage")
+    .upsert({ workspace_id: workspaceId, ...values });
+  if (error) throw new Error(`workspace_storage_usage upsert: ${error.message}`);
 }
 
 async function wallet(admin, workspaceId) {

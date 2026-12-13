@@ -52,6 +52,7 @@ import {
   WorkerPresenceBadge,
 } from "@/components/studio/worker-presence-badge";
 import { buildRetryRequest } from "@/lib/job-retry";
+import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
 import { runPool } from "@/lib/run-pool";
 import { ensureOk, summarizeBatch } from "@/lib/batch-summary";
 
@@ -698,9 +699,19 @@ export function CatalogClientView({
       if (!res.ok) {
         throw new Error("Save price failed");
       }
+      const data = await res.json().catch(() => ({}));
       startTransition(() => {
         router.refresh();
       });
+      // The listing is already in the sheet: update its row in the background.
+      if (data?.sheetResync === true) {
+        void resyncSheetRow(workspaceId, productId).then((result) => {
+          showToast(sheetResyncToast(result));
+          startTransition(() => {
+            router.refresh();
+          });
+        });
+      }
     } catch (err) {
       console.error("Save price failed:", err);
       setProducts((prev) =>

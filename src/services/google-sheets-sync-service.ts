@@ -200,6 +200,84 @@ export function build13ColumnPayload(options: BuildPayloadOptions): GoogleSheets
   };
 }
 
+/**
+ * The sheet is the Operator's publishing list, so only a product with an
+ * approved Listing Draft that has a title may be sent. Product `status` alone
+ * never counts: it stays `approved` after the draft is edited back to review.
+ */
+export function isSheetEligible(input: {
+  approvedDraft?: { title?: string | null; review_status?: string | null } | null;
+}): boolean {
+  const draft = input.approvedDraft;
+  if (!draft || draft.review_status !== "approved") return false;
+  return (draft.title ?? "").trim().length > 0;
+}
+
+export type SheetResyncChange = "reapproved" | "price";
+
+/**
+ * Whether a change should push the product's row to the sheet again. Only a
+ * row that is already in the sheet and still has approved copy is re-sent.
+ * For `price`, callers pass it only when the value really changed.
+ */
+export function shouldResyncSheetRow(input: {
+  wasSynced: boolean;
+  hasApprovedDraft: boolean;
+  change: SheetResyncChange;
+}): boolean {
+  return input.wasSynced && input.hasApprovedDraft;
+}
+
+/** `""` and whitespace mean "no price", the same as null. */
+export function normalizeSheetPrice(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const text = String(value).trim();
+  return text === "" ? null : text;
+}
+
+export interface SheetSyncState {
+  lastSyncedAt: string | null;
+  quotationPrice: string | null;
+  hasApprovedDraft: boolean;
+}
+
+/** Reads what the re-sync decision needs for one product. */
+export async function readSheetSyncState(
+  db: Db,
+  workspaceId: string,
+  productId: string
+): Promise<SheetSyncState> {
+  const { data, error } = await db
+    .from("source_products")
+    .select("last_synced_at, quotation_price, approved_draft:listing_drafts(id)")
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .eq("approved_draft.review_status", "approved")
+    .limit(1, { referencedTable: "approved_draft" })
+    .maybeSingle();
+  if (error) throw new Error(`Failed to read sheet sync state: ${error.message}`);
+  if (!data) throw new NotFoundError("Product");
+  const approved = (data as { approved_draft?: unknown[] | null }).approved_draft;
+  return {
+    lastSyncedAt: data.last_synced_at ?? null,
+    quotationPrice: normalizeSheetPrice(data.quotation_price),
+    hasApprovedDraft: Array.isArray(approved) && approved.length > 0,
+  };
+}
+
+/**
+ * Marks the product's sheet row as pending again. The client then re-syncs it
+ * in the background; if that fails, the Sheets page still shows it as pending.
+ */
+export async function markSheetRowStale(db: Db, workspaceId: string, productId: string): Promise<void> {
+  const { error } = await db
+    .from("source_products")
+    .update({ last_synced_at: null })
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId);
+  if (error) throw new Error(`Failed to mark sheet row stale: ${error.message}`);
+}
+
 export interface TestWebhookResult {
   success: boolean;
   message: string;
@@ -265,6 +343,9 @@ export async function testWebhookConnection(
   }
 }
 
+export const SHEET_NOT_APPROVED_MESSAGE =
+  "Approve this listing in Studio before sending it to Google Sheets.";
+
 export interface SyncResult {
   success: boolean;
   count: number;
@@ -306,7 +387,7 @@ export async function syncProductToGoogleSheets(
     );
   }
 
-  // 2. Fetch latest draft (prefer approved, else latest version)
+  // 2. Only the latest approved draft may reach the sheet.
   const { data: drafts } = await db
     .from("listing_drafts")
     .select("*")
@@ -314,8 +395,10 @@ export async function syncProductToGoogleSheets(
     .eq("product_id", productId)
     .order("version", { ascending: false });
 
-  const latestApproved = drafts?.find((d) => d.review_status === "approved");
-  const selectedDraft = latestApproved || (drafts && drafts[0]) || null;
+  const selectedDraft = drafts?.find((d) => d.review_status === "approved") ?? null;
+  if (!isSheetEligible({ approvedDraft: selectedDraft })) {
+    throw new ValidationError(SHEET_NOT_APPROVED_MESSAGE);
+  }
 
   // 3. Fetch scene variants
   const { data: scenes } = await db
@@ -390,6 +473,13 @@ export async function syncProductToGoogleSheets(
   };
 }
 
+export interface BatchSyncResult {
+  success: boolean;
+  count: number;
+  syncedIds: string[];
+  skipped: Array<{ id: string; reason: "not_approved" }>;
+}
+
 export async function syncBatchToGoogleSheets(
   db: Db,
   workspaceId: string,
@@ -398,21 +488,29 @@ export async function syncBatchToGoogleSheets(
     productIds?: string[];
     webhookFetch?: typeof fetch;
   }
-): Promise<{ success: boolean; count: number; syncedIds: string[] }> {
-  // One query: each product comes with its shop profile, the draft to send
-  // (latest approved, else latest) and its scenes, read per product so the
-  // 1,000-row cap applies only to the product list.
+): Promise<BatchSyncResult> {
+  // One query: each product comes with its shop profile, its latest approved
+  // draft and its scenes, read per product so the 1,000-row cap applies only
+  // to the product list.
   const products = await loadSheetsProducts(db, workspaceId, {
     shopProfileId: options.shopProfileId,
     productIds: options.productIds,
   });
-  if (products.length === 0) {
-    return { success: true, count: 0, syncedIds: [] };
+
+  // Only approved listings go to the sheet; the rest are reported, never sent.
+  const skipped: BatchSyncResult["skipped"] = [];
+  const eligible = products.filter((prod) => {
+    if (prod.sheetEligible) return true;
+    skipped.push({ id: prod.id, reason: "not_approved" });
+    return false;
+  });
+  if (eligible.length === 0) {
+    return { success: true, count: 0, syncedIds: [], skipped };
   }
 
   // Group by shop profile
-  const productsByShop = new Map<string, typeof products>();
-  for (const prod of products) {
+  const productsByShop = new Map<string, typeof eligible>();
+  for (const prod of eligible) {
     const shopId = prod.shop_profile_id;
     if (!productsByShop.has(shopId)) {
       productsByShop.set(shopId, []);
@@ -437,7 +535,7 @@ export async function syncBatchToGoogleSheets(
       const row = build13ColumnPayload({
         product: prod,
         shopProfile,
-        draft: prod.draft,
+        draft: prod.approvedDraft,
         scenes: prod.scenes,
       });
 
@@ -493,5 +591,6 @@ export async function syncBatchToGoogleSheets(
     success: true,
     count: syncedIds.length,
     syncedIds,
+    skipped,
   };
 }

@@ -4,7 +4,10 @@ import {
   testWebhookConnection,
   syncProductToGoogleSheets,
   syncBatchToGoogleSheets,
+  isSheetEligible,
+  shouldResyncSheetRow,
 } from "@/services/google-sheets-sync-service";
+import { ValidationError } from "@/services/errors";
 
 describe("GoogleSheetsSyncService (Seam B)", () => {
   const mockShopProfile = {
@@ -200,6 +203,52 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
         syncProductToGoogleSheets(mockDb as any, "ws-1", "prod-1")
       ).rejects.toThrow(/webhook URL is not configured/i);
     });
+
+    it("refuses a product with no approved draft and never calls the webhook", async () => {
+      const productRow = { ...mockProduct, shop_profile: mockShopProfile };
+      const from = vi.fn((table: string) => {
+        const chain: any = {};
+        for (const m of ["select", "eq", "order", "in", "update"]) chain[m] = () => chain;
+        chain.maybeSingle = async () => ({ data: productRow, error: null });
+        chain.then = (resolve: (v: unknown) => unknown) =>
+          Promise.resolve(
+            table === "listing_drafts"
+              ? { data: [{ ...mockDraft, review_status: "needs_review" }], error: null }
+              : { data: [], error: null }
+          ).then(resolve);
+        return chain;
+      });
+      const webhookFetch = vi.fn();
+
+      const run = syncProductToGoogleSheets({ from } as any, "ws-1", "prod-1", {
+        webhookFetch: webhookFetch as any,
+      });
+      await expect(run).rejects.toBeInstanceOf(ValidationError);
+      await expect(run).rejects.toThrow(
+        "Approve this listing in Studio before sending it to Google Sheets."
+      );
+      expect(webhookFetch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("isSheetEligible", () => {
+    it("needs an approved draft with a non-empty title", () => {
+      expect(isSheetEligible({ approvedDraft: mockDraft })).toBe(true);
+      expect(isSheetEligible({ approvedDraft: { ...mockDraft, title: "   " } })).toBe(false);
+      expect(isSheetEligible({ approvedDraft: { ...mockDraft, review_status: "needs_review" } as any })).toBe(false);
+      expect(isSheetEligible({ approvedDraft: null })).toBe(false);
+    });
+  });
+
+  describe("shouldResyncSheetRow", () => {
+    it.each([
+      [{ wasSynced: false, hasApprovedDraft: true, change: "reapproved" }, false],
+      [{ wasSynced: true, hasApprovedDraft: true, change: "reapproved" }, true],
+      [{ wasSynced: true, hasApprovedDraft: true, change: "price" }, true],
+      [{ wasSynced: true, hasApprovedDraft: false, change: "price" }, false],
+    ] as const)("%o -> %s", (input, expected) => {
+      expect(shouldResyncSheetRow(input)).toBe(expected);
+    });
   });
   describe("syncBatchToGoogleSheets", () => {
     const shop = { ...mockShopProfile };
@@ -287,22 +336,50 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
 
         const res = await syncBatchToGoogleSheets(db, "ws-1", { webhookFetch: webhookFetch as any });
 
-        expect(res.syncedIds).toEqual(["prod-a", "prod-b", "prod-c"]);
+        expect(res.syncedIds).toEqual(["prod-a"]);
         // 3 products used to cost 1 + 2 per product = 7 reads.
         expect(reads).toEqual(["source_products"]);
 
-        // Same rows as the per-product reads built: approved draft over a newer
-        // unapproved one, else the latest draft; scenes per product.
+        // Only the approved draft is sent, even over a newer unapproved one.
         const body = JSON.parse(webhookFetch.mock.calls[0][1].body);
         expect(body.items).toEqual([
           build13ColumnPayload({ product: products[0], shopProfile: shop, draft: drafts[0], scenes: [] }),
-          build13ColumnPayload({ product: products[1], shopProfile: shop, draft: drafts[2], scenes: [] }),
-          build13ColumnPayload({ product: products[2], shopProfile: shop, draft: null, scenes }),
         ]);
         expect(body.items[0].etsy_title).toBe("prod-a v1");
-        expect(body.items[2].edited_photo_ready).toBe(true);
       } finally {
         vi.useRealTimers();
+      }
+    });
+
+    it("sends only approved products and reports the others as skipped", async () => {
+      const { db } = fakeDb();
+      const webhookFetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+
+      const res = await syncBatchToGoogleSheets(db, "ws-1", { webhookFetch: webhookFetch as any });
+
+      expect(res.count).toBe(1);
+      expect(res.skipped).toEqual([
+        { id: "prod-b", reason: "not_approved" },
+        { id: "prod-c", reason: "not_approved" },
+      ]);
+      const body = JSON.parse(webhookFetch.mock.calls[0][1].body);
+      expect(body.count).toBe(1);
+      expect(body.items.map((r: { etsy_title: string }) => r.etsy_title)).toEqual(["prod-a v1"]);
+      for (const row of body.items) expect(row.etsy_title.trim()).not.toBe("");
+    });
+
+    it("never calls the webhook when nothing is approved", async () => {
+      const { db } = fakeDb();
+      const webhookFetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+      const approved = drafts.splice(0, 1)[0];
+      try {
+        const res = await syncBatchToGoogleSheets(db, "ws-1", { webhookFetch: webhookFetch as any });
+        expect(webhookFetch).not.toHaveBeenCalled();
+        expect(res.count).toBe(0);
+        expect(res.syncedIds).toEqual([]);
+        expect(res.skipped).toHaveLength(3);
+      } finally {
+        drafts.unshift(approved);
       }
     });
   });

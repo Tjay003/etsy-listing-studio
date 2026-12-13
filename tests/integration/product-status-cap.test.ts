@@ -107,9 +107,13 @@ describe("product status past the 1,000-row cap", () => {
 
     const sheets = await loadSheetsProducts(op.client, workspaceId);
     const quietRow = sheets.find((p) => p.id === quiet.id);
-    expect(quietRow?.draft?.title).toBe("Quiet v1");
+    expect(quietRow?.approvedDraft?.title).toBe("Quiet v1");
+    expect(quietRow?.sheetEligible).toBe(true);
     expect(quietRow?.scenes).toHaveLength(3);
     expect(quietRow?.approvedScenesCount).toBe(1);
-    expect(sheets.find((p) => p.id === busy.id)?.draft?.version).toBe(MANY);
+    const busyRow = sheets.find((p) => p.id === busy.id);
+    expect(busyRow?.latestDraft?.version).toBe(MANY);
+    expect(busyRow?.approvedDraft).toBeNull();
+    expect(busyRow?.sheetEligible).toBe(false);
   }, 120_000);
 });

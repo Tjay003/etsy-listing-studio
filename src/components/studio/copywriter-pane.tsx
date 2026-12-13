@@ -37,6 +37,7 @@ import type {
 } from "@/services/copywriting-service";
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import { buildRetryRequest } from "@/lib/job-retry";
+import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 
@@ -533,7 +534,10 @@ export function CopywriterPane({
   };
 
   // Saves product fields; throws with the server's message so callers can tell the seller.
-  const saveProductFields = async (patch: Record<string, unknown>) => {
+  // `sheetResync` is true when a price change marked this listing's sheet row pending.
+  const saveProductFields = async (
+    patch: Record<string, unknown>
+  ): Promise<{ sheetResync: boolean }> => {
     const res = await fetch(`/api/workspaces/${workspaceId}/products/${productId}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -543,6 +547,14 @@ export function CopywriterPane({
       const err = await res.json().catch(() => ({}));
       throw new Error(err.error || `HTTP ${res.status}`);
     }
+    const data = await res.json().catch(() => ({}));
+    return { sheetResync: data?.sheetResync === true };
+  };
+
+  // Re-sends this listing's row to its sheet in the background and reports it.
+  const runSheetResync = async () => {
+    const result = await resyncSheetRow(workspaceId, productId);
+    showToast(sheetResyncToast(result).title);
   };
 
   // Handler: Approve draft
@@ -572,14 +584,16 @@ export function CopywriterPane({
         }
 
         const data = await res.json();
+        let sheetResync = data?.sheetResync === true;
 
         // Mark the product approved and save the price the seller entered. An
         // empty field saves "no price" rather than inventing one.
         try {
-          await saveProductFields({
+          const saved = await saveProductFields({
             quotation_price: quotationPrice.trim() || null,
             status: "approved",
           });
+          sheetResync = sheetResync || saved.sheetResync;
           showToast(`Version v${currentDraft.version} approved!`);
         } catch (saveErr: any) {
           showToast(
@@ -594,6 +608,10 @@ export function CopywriterPane({
             d.id === currentDraft.id ? { ...d, review_status: "approved" } : d
           )
         );
+
+        // The listing is already in the sheet: update its row once, without
+        // blocking the approve flow.
+        if (sheetResync) void runSheetResync();
       } catch (e: any) {
         showToast(`Error: ${e.message}`);
       }
@@ -629,6 +647,7 @@ export function CopywriterPane({
     setIsSyncing(true);
     try {
       // Save the price first so the sheet row carries what the seller sees.
+      // A price change may mark the row pending; the sync below re-sends it.
       try {
         await saveProductFields({ quotation_price: quotationPrice.trim() || null });
       } catch (saveErr: any) {
@@ -1511,9 +1530,13 @@ export function CopywriterPane({
         <button
           type="button"
           onClick={handleSyncGoogleSheets}
-          disabled={isPending || isSyncing}
+          disabled={isPending || isSyncing || currentDraft?.review_status !== "approved"}
           className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 h-10 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
-          title="Sync listing to Google Sheets"
+          title={
+            currentDraft?.review_status === "approved"
+              ? "Sync listing to Google Sheets"
+              : "Approve this version first"
+          }
         >
           <Sheet size={14} />
           {isSyncing ? "Syncing..." : "Sync to Sheet"}

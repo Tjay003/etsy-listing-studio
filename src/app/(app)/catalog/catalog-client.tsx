@@ -45,6 +45,11 @@ import {
 } from "@/lib/cloud-auto-build";
 import { useLeaveWarning } from "@/hooks/use-leave-warning";
 import { buildRetryRequest } from "@/lib/job-retry";
+import { runPool } from "@/lib/run-pool";
+import { ensureOk, summarizeBatch } from "@/lib/batch-summary";
+
+/** Batch actions send at most this many requests at once. */
+const BATCH_CONCURRENCY = 3;
 
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
@@ -1029,32 +1034,32 @@ export function CatalogClientView({
     setIsBatchGenerating(true);
 
     try {
-      const results = await Promise.allSettled(
-        targetProductIds.map((productId) =>
-          fetch(`/api/workspaces/${workspaceId}/jobs`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              productId,
-              kind: "copywriting.create",
-            }),
-          })
-        )
+      const results = await runPool(targetProductIds, BATCH_CONCURRENCY, (productId) =>
+        fetch(`/api/workspaces/${workspaceId}/jobs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productId,
+            kind: "copywriting.create",
+          }),
+        }).then(ensureOk)
       );
 
-      const successful = results.filter(
-        (r) => r.status === "fulfilled" && (r.value as Response).ok
-      ).length;
+      const summary = summarizeBatch(results, {
+        ok: (n) => `Queued copywriting for ${n} product(s)`,
+        failed: "Batch copywriting failed",
+      });
 
       showToast({
-        tone: "ok",
-        title: `Queued copywriting for ${successful} product(s)`,
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail,
         actionLabel: "View Queue",
         onAction: () => setBatchModalOpen(true),
       });
       setSelectedIds([]);
       await pollJobs();
-      if (successful > 0) {
+      if (summary.succeeded > 0) {
         setBatchModalOpen(true);
       }
       startTransition(() => {
@@ -1083,8 +1088,8 @@ export function CatalogClientView({
     setIsBatchQueueingI2I(true);
 
     try {
-      const results = await Promise.allSettled(
-        targetProductIds.flatMap((productId) => [
+      const requests = targetProductIds.flatMap((productId) => [
+        () =>
           fetch(`/api/workspaces/${workspaceId}/jobs`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1093,27 +1098,31 @@ export function CatalogClientView({
               kind: "copywriting.create",
             }),
           }),
+        () =>
           fetch(
             `/api/workspaces/${workspaceId}/products/${productId}/scene-prompts`,
             { method: "POST" }
           ),
-        ])
+      ]);
+      const results = await runPool(requests, BATCH_CONCURRENCY, (send) =>
+        send().then(ensureOk)
       );
 
-      const successful = results.filter(
-        (r) => r.status === "fulfilled" && (r.value as Response).ok
-      ).length;
+      const summary = summarizeBatch(results, {
+        ok: (n) => `Queued ${n} Copy + I2I ($0) job(s)`,
+        failed: "Copy + I2I queue failed",
+      });
 
       showToast({
-        tone: "ok",
-        title: `Queued ${successful} Copy + I2I ($0) job(s)`,
-        detail: `Across ${targetProductIds.length} product(s).`,
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail ?? `Across ${targetProductIds.length} product(s).`,
         actionLabel: "View Queue",
         onAction: () => setBatchModalOpen(true),
       });
       setSelectedIds([]);
       await pollJobs();
-      if (successful > 0) {
+      if (summary.succeeded > 0) {
         setBatchModalOpen(true);
       }
       startTransition(() => {

@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Improvement Proposals](../proposals.md) (P21)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Estimated Effort:** Low
 
 ## Problem
@@ -37,3 +37,9 @@ The toast is always `tone: "ok"`, even when 0 requests succeed, and it never say
 ## Acceptance Criteria
 - Selecting 10 products sends at most 3 `POST /jobs` requests at a time (check in the browser network panel).
 - A batch where some requests fail shows how many failed and why. It never shows a green "ok" toast when every request failed.
+
+## Comments
+- Added `src/lib/run-pool.ts` (`runPool(items, limit, worker)`, settled results in input order, no dependency) and `src/lib/batch-summary.ts` (`ensureOk` throws the API's `{ error }` message for a non-ok response; `summarizeBatch` builds the toast as a pure function).
+- `src/app/(app)/catalog/catalog-client.tsx`: Batch Generate and Copy + I2I now run through `runPool` with `BATCH_CONCURRENCY = 3` (Copy + I2I pools its two requests per product as separate items, so at most 3 requests are in flight).
+- Toast tones use the existing set: all ok → `ok`; some failed → `info` (there is no warning tone), title "12 queued, 3 failed", detail "not enough credits (3)" (reasons grouped, most common first); all failed → `error`, detail "N failed: <first grouped reason>". The reasons go in the toast detail line rather than the bold title so long messages stay readable. Selection clear, job poll and queue-modal-on-any-success are unchanged.
+- Verified: `tests/unit/run-pool.test.ts` (12 tests: concurrency cap, order, rejection isolation, summary cases, `ensureOk`), red before the helpers existed; `pnpm typecheck` and eslint clean. Not checked in a browser network panel (no dev server in this lane).

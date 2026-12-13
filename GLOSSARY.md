@@ -30,6 +30,14 @@ _Avoid_: Token bucket, billing account, quota, trial counter
 A manual, non-expiring credit addition or adjustment issued by a Platform Admin to a Workspace's Credit Wallet with a recorded reason.
 _Avoid_: Top-up, voucher, bonus, allowance
 
+**Storage Quota**:
+The most bytes of stored images (Source Product images and Scene Variants) one Workspace may hold, 2 GB by default. Uploads past it are refused with a "Storage full" message.
+_Avoid_: Credit, allowance, disk limit, bucket limit
+
+**Trash**:
+The holding area for Source Products an Operator has deleted from a Shop Profile. Items can be restored, and are deleted permanently, images included, after 30 days.
+_Avoid_: Archive, recycle bin, deleted items
+
 ### Product & Copywriting Pipeline
 
 **Copywriting Engine Adapter**:

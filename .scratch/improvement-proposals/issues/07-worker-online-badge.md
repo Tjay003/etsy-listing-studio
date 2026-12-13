@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Improvement Proposals](../proposals.md) (P02)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Estimated Effort:** Medium
 
 ## Problem
@@ -33,3 +33,18 @@ The data is already there for token workers: `src/services/worker-token-service.
 ## Acceptance Criteria
 - With `pnpm jobs:worker --api-url ... --token ...` running, the badge reads "Worker online" within 10 s. Stop it, and it reads "No worker seen" within 40 s.
 - A job queued for 60 s with no worker seen shows the nudge.
+
+## Comments
+**What changed**
+- `src/lib/worker-presence.ts`: pure `resolveWorkerPresence(tokens, now)` (online = a non-revoked token with `last_used_at` in the last 30 s) and `isQueuedWithoutWorker(job, presence, now)` (queued for 60 s and `not_seen`).
+- `src/services/worker-token-service.ts`: `getWorkerPresence(db, workspaceId)` reads live tokens for the workspace (RLS-scoped client) and resolves presence. No migration: `last_used_at` already exists and `verifyWorkerToken` writes it (the ticket's `touchWorkerToken` is that call).
+- New `GET /api/workspaces/[workspaceId]/worker-presence`, authed with `getApiAuthContext` like the jobs route.
+- `src/hooks/use-worker-presence.ts`: no timer of its own; refreshes when its `pollKey` changes (the job-poll result while jobs are queued), throttled to one fetch per 4 s.
+- `src/components/studio/worker-presence-badge.tsx`: "Worker online" / "No worker seen" badge (ok/warn tokens) and the nudge, which links to `/settings#worker-tokens` and says a local DB worker will still pick the job up.
+- Catalog: badge next to the Queue button, nudge under the header. Copywriter flow modal: badge next to the CLI Queue chip, nudge above the progress summary. Both only in `cli_queue` mode.
+- Settings: the Local Worker Tokens section got `id="worker-tokens"` for the link.
+
+**Verification**
+- `tests/unit/worker-presence.test.ts` (red first): online at 10 s, `not_seen` at 31 s, revoked token ignored, nudge at 60 s, service query and route (200 + 401).
+- `tests/integration/worker-presence.test.ts` written (token verified via `verifyWorkerToken` shows online for its workspace only) but not run: the local Supabase stack for this repo was not running in this session.
+- `tsc --noEmit`, eslint on changed files, ui-color-guard and tailwind-classes tests pass. Acceptance timing (badge within 10 s / 40 s) not checked against a live worker.

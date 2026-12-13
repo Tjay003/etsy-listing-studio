@@ -400,7 +400,9 @@ export default function SettingsClient({
       </section>
 
       {/* 4. Local Worker Tokens */}
-      <section className="rounded-card border-2 border-line bg-card p-6 shadow-hard-md space-y-5">
+      <section
+        id="worker-tokens"
+        className="rounded-card border-2 border-line bg-card p-6 shadow-hard-md space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <KeyRound size={20} />

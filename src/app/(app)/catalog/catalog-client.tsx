@@ -45,6 +45,12 @@ import {
   type CloudAutoBuildProgress,
 } from "@/lib/cloud-auto-build";
 import { useLeaveWarning } from "@/hooks/use-leave-warning";
+import { useWorkerPresence } from "@/hooks/use-worker-presence";
+import { isQueuedWithoutWorker } from "@/lib/worker-presence";
+import {
+  WorkerNudge,
+  WorkerPresenceBadge,
+} from "@/components/studio/worker-presence-badge";
 import { buildRetryRequest } from "@/lib/job-retry";
 
 export interface ProductCopyStatus {
@@ -384,6 +390,16 @@ export function CatalogClientView({
 
   const hasActiveJobs = jobs.some(
     (j) => j.status === "queued" || j.status === "processing"
+  );
+  const hasQueuedJobs = jobs.some((j) => j.status === "queued");
+  // Refreshes on each job poll while jobs are queued; no timer of its own.
+  const workerPresence = useWorkerPresence(
+    workspaceId,
+    copywritingMode === "cli_queue",
+    hasQueuedJobs ? jobs : "idle"
+  );
+  const showWorkerNudge = jobs.some((j) =>
+    isQueuedWithoutWorker(j, workerPresence)
   );
 
   const pollJobs = useCallback(async () => {
@@ -1556,6 +1572,8 @@ export function CatalogClientView({
             )}
           </button>
 
+          <WorkerPresenceBadge presence={workerPresence} />
+
           <Link
             href="/harvest"
             className="btn-primary flex items-center gap-2 whitespace-nowrap"
@@ -1565,6 +1583,8 @@ export function CatalogClientView({
           </Link>
         </div>
       </div>
+
+      {showWorkerNudge && <WorkerNudge />}
 
       {guideOpen && (
         <OneShotGuide

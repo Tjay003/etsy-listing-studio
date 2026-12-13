@@ -144,6 +144,64 @@ describe("ListingPackExportService (Seam C)", () => {
     expect(audit.hasXmp).toBe(false);
   });
 
+  it("names scene-01 after the photo with position 1 (Gallery Order), not the first row returned", async () => {
+    const red = await sharp({
+      create: { width: 20, height: 20, channels: 3, background: { r: 230, g: 20, b: 20 } },
+    })
+      .jpeg()
+      .toBuffer();
+    const blue = await sharp({
+      create: { width: 30, height: 30, channels: 3, background: { r: 20, g: 20, b: 230 } },
+    })
+      .jpeg()
+      .toBuffer();
+
+    const scenes = [
+      {
+        id: "first-row",
+        approved: true,
+        position: 2,
+        preset_key: "desk_flat_lay",
+        format: "jpeg",
+        r2_key: "key-red",
+      },
+      {
+        id: "main-photo",
+        approved: true,
+        position: 1,
+        preset_key: "hand_held_lifestyle",
+        format: "jpeg",
+        r2_key: "key-blue",
+      },
+    ];
+    const fetchImage = vi.fn(async (src: { r2Key?: string | null }) => ({
+      buffer: src.r2Key === "key-blue" ? blue : red,
+      contentType: "image/jpeg",
+    }));
+
+    const pack = await createListingPackZip({
+      product: mockProduct,
+      shopProfile: mockShop,
+      draft: mockDraft,
+      sceneVariants: scenes,
+      fetchImage,
+    });
+    const zip = await JSZip.loadAsync(pack.zipBuffer);
+    expect(zip.file("scene-01-hand_held_lifestyle.jpeg")).toBeTruthy();
+    expect(zip.file("scene-02-desk_flat_lay.jpeg")).toBeTruthy();
+    const first = await zip.file("scene-01-hand_held_lifestyle.jpeg")!.async("nodebuffer");
+    expect((await sharp(first).metadata()).width).toBe(30);
+
+    const batch = await createBatchListingPacksZip({
+      items: [{ product: mockProduct, shopProfile: mockShop, draft: mockDraft, sceneVariants: scenes }],
+      fetchImage,
+    });
+    const batchZip = await JSZip.loadAsync(batch.zipBuffer);
+    expect(
+      batchZip.file("[042] lavender-marble-case/scene-01-hand_held_lifestyle.jpeg")
+    ).toBeTruthy();
+  });
+
   it("creates batch listing packs ZIP containing per-product subfolders", async () => {
     const rawImage = await sharp({
       create: {

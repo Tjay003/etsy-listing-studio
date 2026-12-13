@@ -24,7 +24,7 @@ vi.mock("@/services/storage-service", () => ({
 
 import { uploadScrubbedScenesBatch } from "@/services/scene-prompt-service";
 
-function createMockDb() {
+function createMockDb(existingPositions: Array<number | null> = []) {
   const sourceProductUpdates: Array<Record<string, unknown>> = [];
 
   const db = {
@@ -77,6 +77,10 @@ function createMockDb() {
             resolve({ error: null });
             return;
           }
+          if (mode === "select" && table === "scene_variants") {
+            resolve({ data: existingPositions.map((position) => ({ position })), error: null });
+            return;
+          }
           resolve({ data: [], error: null });
         },
       };
@@ -98,5 +102,17 @@ describe("uploadScrubbedScenesBatch", () => {
 
     expect(variants).toHaveLength(1);
     expect(sourceProductUpdates).toEqual([{ edited_photos_ready: true }]);
+  });
+
+  it("appends drop-backs to the end of the Gallery Order in upload order", async () => {
+    const { db } = createMockDb([1, 3, null]);
+
+    const variants = await uploadScrubbedScenesBatch(db, "ws-1", "prod-1", [
+      { buffer: Buffer.from("a"), filename: "a.png" },
+      { buffer: Buffer.from("b"), filename: "b.png" },
+    ]);
+
+    expect(variants.map((v) => v.position)).toEqual([4, 5]);
+    expect(variants.every((v) => v.approved)).toBe(true);
   });
 });

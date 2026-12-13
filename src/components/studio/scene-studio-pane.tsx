@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -54,6 +54,8 @@ import {
   readJsonOrThrow,
   uploadFilesOneByOne,
 } from "@/lib/single-file-upload";
+import { orderGalleryPhotos, SCENE_PRESET_NAMES } from "@/lib/domain/photo-order";
+import { GalleryOrderStrip } from "@/components/studio/gallery-order-strip";
 
 export interface StudioProductImage {
   id: string;
@@ -114,6 +116,8 @@ export interface SceneStudioPaneProps {
   /** Server CREDITS_PER_USD; estimates here must not read server-only env vars. */
   creditsPerUsd?: number;
   aiCapabilities?: AiCapabilities;
+  /** Approved draft title, else latest draft title, else product title. Feeds the Alt Text default. */
+  listingTitle?: string;
   initialVariants?: SceneVariantRecord[];
   onVariantsUpdated?: (variants: SceneVariantRecord[]) => void;
   onCreditDeducted?: (creditsDeducted: number) => void;
@@ -122,25 +126,25 @@ export interface SceneStudioPaneProps {
 const PRESET_OPTIONS = [
   {
     key: "marble_wood_hero",
-    name: "Marble & wood hero",
+    name: SCENE_PRESET_NAMES.marble_wood_hero,
     desc: "Polished Carrara pedestal, natural oak, directional morning sun",
     bg: "#ECEAE6",
   },
   {
     key: "hand_held_lifestyle",
-    name: "Hand-held lifestyle",
+    name: SCENE_PRESET_NAMES.hand_held_lifestyle,
     desc: "Held naturally in human hands, cozy indoor background blur",
     bg: "#F3E4D3",
   },
   {
     key: "desk_flat_lay",
-    name: "Desk flat-lay",
+    name: SCENE_PRESET_NAMES.desk_flat_lay,
     desc: "Top-down Scandinavian desk, ceramic mug, notebook",
     bg: "#D9C3A3",
   },
   {
     key: "warm_daily_context",
-    name: "Warm daily context",
+    name: SCENE_PRESET_NAMES.warm_daily_context,
     desc: "Bedside table, sunlit morning room, golden hour glow",
     bg: "#F6D9B8",
   },
@@ -153,6 +157,7 @@ export function SceneStudioPane({
   billingEnabled = false,
   creditsPerUsd = DEFAULT_CREDITS_PER_USD,
   aiCapabilities,
+  listingTitle,
   initialVariants = [],
   onVariantsUpdated,
   onCreditDeducted,
@@ -717,8 +722,13 @@ export function SceneStudioPane({
         throw new Error(await errorMessageOf(res, "Failed to update approval"));
       }
 
+      // The server sets the Gallery Order position (append on approve, clear on un-approve).
+      const data = (await res.json().catch(() => null)) as { variant?: SceneVariantRecord } | null;
+      const saved = data?.variant;
       const updated = variants.map((v) =>
-        v.id === variant.id ? { ...v, approved: newApprovedState } : v
+        v.id === variant.id
+          ? saved ?? { ...v, approved: newApprovedState, position: newApprovedState ? v.position : null }
+          : v
       );
       setVariants(updated);
       onVariantsUpdated?.(updated);
@@ -771,7 +781,73 @@ export function SceneStudioPane({
     document.body.removeChild(a);
   };
 
-  const approvedCount = variants.filter((v) => v.approved).length;
+  const galleryPhotos = useMemo(() => orderGalleryPhotos(variants), [variants]);
+  const galleryPositionById = useMemo(
+    () => new Map(galleryPhotos.map((v, i) => [v.id, i + 1])),
+    [galleryPhotos]
+  );
+  const approvedCount = galleryPhotos.length;
+
+  // Optimistic reorder; rolls back with an error toast when the save fails.
+  const handleReorderGallery = async (orderedIds: string[]) => {
+    const previous = variants;
+    const positionOf = new Map(orderedIds.map((id, i) => [id, i + 1]));
+    const optimistic = variants.map((v) =>
+      positionOf.has(v.id) ? { ...v, position: positionOf.get(v.id) ?? null } : v
+    );
+    setVariants(optimistic);
+    onVariantsUpdated?.(optimistic);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scenes/order`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderedIds }),
+        }
+      );
+      if (!res.ok) {
+        throw new Error(await errorMessageOf(res, "Failed to save gallery order"));
+      }
+    } catch (err: unknown) {
+      setVariants(previous);
+      onVariantsUpdated?.(previous);
+      showToast({
+        tone: "error",
+        title: "Gallery order not saved",
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleSaveAltText = async (variantId: string, altText: string | null) => {
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scenes/${variantId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ alt_text: altText }),
+        }
+      );
+      if (!res.ok) {
+        throw new Error(await errorMessageOf(res, "Failed to save alt text"));
+      }
+      const data = (await res.json()) as { variant?: SceneVariantRecord };
+      const savedAlt = data.variant?.alt_text ?? null;
+      const next = variants.map((v) => (v.id === variantId ? { ...v, alt_text: savedAlt } : v));
+      setVariants(next);
+      onVariantsUpdated?.(next);
+      return true;
+    } catch (err: unknown) {
+      showToast({
+        tone: "error",
+        title: "Alt text not saved",
+        detail: err instanceof Error ? err.message : undefined,
+      });
+      return false;
+    }
+  };
 
   const getImageOptionLabel = (img: StudioProductImage, idx: number) => {
     const base = `${img.role.toUpperCase().slice(0, 4)} ${idx + 1}`;
@@ -1700,6 +1776,15 @@ export function SceneStudioPane({
                 </p>
               </div>
             ) : (
+              <>
+              {galleryPhotos.length > 0 && (
+                <GalleryOrderStrip
+                  photos={galleryPhotos}
+                  listingTitle={listingTitle ?? product.title}
+                  onReorder={(ids) => void handleReorderGallery(ids)}
+                  onSaveAltText={handleSaveAltText}
+                />
+              )}
               <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
                 {variants.map((v, idx) => (
                   <article
@@ -1729,7 +1814,7 @@ export function SceneStudioPane({
                       {v.approved && (
                         <span className="absolute right-2.5 top-2.5 inline-flex items-center gap-1 rounded-full border border-ink bg-accent px-2.5 py-1 text-[11px] font-bold text-accent-on shadow-hard-sm">
                           <Check size={12} strokeWidth={3} />
-                          In gallery · #{idx + 1}
+                          In gallery · #{galleryPositionById.get(v.id)}
                         </span>
                       )}
 
@@ -1793,6 +1878,7 @@ export function SceneStudioPane({
                   </article>
                 ))}
               </div>
+              </>
             )}
           </div>
 

@@ -59,6 +59,14 @@ function resolveStudioImageUrl(img?: {
   return img.remote_url || (img.r2_key ? `/api/storage/${img.r2_key}` : null) || img.url || "/placeholder.svg";
 }
 
+/** Approved draft title, else the latest draft title, else the Source Product title. */
+function pickListingTitle(drafts: ListingDraftRecord[], productTitle: string): string {
+  const byVersion = [...drafts].sort((a, b) => (b.version ?? 0) - (a.version ?? 0));
+  const approved = byVersion.find((d) => d.review_status === "approved" && d.title?.trim());
+  const latest = byVersion.find((d) => d.title?.trim());
+  return (approved?.title || latest?.title || productTitle || "").trim();
+}
+
 export function StudioView({
   workspaceId,
   copywritingMode,
@@ -367,6 +375,7 @@ export function StudioView({
                   variation_name: img.variation_name,
                 })),
               }}
+              listingTitle={pickListingTitle(drafts, product.title)}
               initialVariants={sceneVariants}
               onVariantsUpdated={setSceneVariants}
             />

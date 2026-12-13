@@ -24,7 +24,7 @@ import {
 } from "@/lib/ai-usage-pricing";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import { sanitizeImageBuffer } from "./image-metadata-scrubber";
-import type { SceneVariantRecord } from "./scene-generation-service";
+import { maxGalleryPosition, type SceneVariantRecord } from "./scene-generation-service";
 import { getStorageService } from "./storage-service";
 import { providerDeadline } from "@/lib/provider-timeout";
 import { fetchImageBuffer } from "@/lib/image-fetch";
@@ -458,6 +458,8 @@ export async function uploadScrubbedScenesBatch(
 
   const storage = getStorageService();
   const savedVariants: SceneVariantRecord[] = [];
+  // Drop-backs are inserted approved, so they join the end of the Gallery Order.
+  let nextPosition = (await maxGalleryPosition(db, workspaceId, productId)) + 1;
 
   for (const file of files) {
     const variantId = crypto.randomUUID();
@@ -490,6 +492,7 @@ export async function uploadScrubbedScenesBatch(
       format: "jpeg" as const,
       scrub_audit: sanitized.audit as unknown as NonNullable<Json>,
       approved: true,
+      position: nextPosition,
     };
 
     const { data: inserted, error: insertErr } = await db
@@ -503,6 +506,7 @@ export async function uploadScrubbedScenesBatch(
     }
 
     savedVariants.push(inserted as unknown as SceneVariantRecord);
+    nextPosition++;
   }
 
   const { error: prodUpdateErr } = await db

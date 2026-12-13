@@ -74,6 +74,18 @@ _Avoid_: AI photo, fake image, render
 A reusable prompt and lighting template (such as Studio Hero, Hand-Held Lifestyle, Desk Flat-Lay, or Warm Daily Context) applied to generate consistent Scene Variants without manual prompt writing.
 _Avoid_: Prompt snippet, style filter
 
+**Gallery Order**:
+The Operator-chosen order of a product's approved Scene Variants: by `position` (nulls last), then created time, then id. Studio, export, Drive and Sheets all use it.
+_Avoid_: Photo sort, scene order
+
+**Main Photo**:
+Photo #1 in the Gallery Order, which Etsy uses as the listing's search thumbnail.
+_Avoid_: Hero image, cover photo
+
+**Alt Text**:
+Per-photo descriptive text for Etsy, max 250 characters; template default, Operator-editable, blank lets Etsy generate it.
+_Avoid_: Caption, image description
+
 **Strict Product Lock**:
 A hybrid generation mode that extracts the exact alpha cutout of a Source Product and composites its untouched original pixels via `sharp.composite()` over an AI-generated background scene to guarantee zero geometric drift.
 _Avoid_: Overlay mode, cutout paste

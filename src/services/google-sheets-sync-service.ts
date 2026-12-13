@@ -1,4 +1,9 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import {
+  APPS_SCRIPT_WEBHOOK_HINT,
+  fetchAppsScriptWebhook,
+  isAppsScriptWebhookUrl,
+} from "@/lib/apps-script-webhook";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 import type { ListingStatusOption } from "@/lib/export/google-apps-script-template";
 import { NotFoundError, ValidationError } from "./errors";
@@ -213,39 +218,42 @@ export async function testWebhookConnection(
     };
   }
 
+  if (!isAppsScriptWebhookUrl(url)) {
+    return {
+      success: false,
+      message: `Not a Google Apps Script web app URL. ${APPS_SCRIPT_WEBHOOK_HINT}`,
+    };
+  }
+
   const fetchImpl = options?.fetchFn || fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
 
   try {
-    const res = await fetchImpl(url, {
-      method: "GET",
-      signal: controller.signal,
-      redirect: "follow",
-    });
+    const res = await fetchAppsScriptWebhook(url, { method: "GET", signal: controller.signal }, fetchImpl);
 
     clearTimeout(timer);
 
+    // Report only a status: echoing the remote body would turn this route into
+    // a way to read whatever the server can reach.
     if (res.ok) {
-      let data: any = null;
+      let status = "online";
       try {
-        const text = await res.text();
-        data = JSON.parse(text);
+        const data = JSON.parse(await res.text());
+        if (typeof data?.status === "string" && /^[a-z_-]{1,32}$/i.test(data.status)) status = data.status;
       } catch {
-        // text is fine
+        // A non-JSON reply still means the web app is up.
       }
       return {
         success: true,
         message: "Google Sheets Webhook is active and responding.",
-        status: data?.status || "online",
-        details: data,
+        status,
       };
     }
 
-    const errBody = await res.text().catch(() => "");
     return {
       success: false,
-      message: `Google Sheets Webhook returned HTTP ${res.status}: ${errBody || res.statusText}`,
+      message: `Google Sheets Webhook returned HTTP ${res.status}.`,
     };
   } catch (err: any) {
     clearTimeout(timer);
@@ -335,17 +343,20 @@ export async function syncProductToGoogleSheets(
 
   let webhookResponseData: any = null;
   try {
-    const res = await fetchImpl(webhookUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(exportPayload),
-      signal: controller.signal,
-    });
+    const res = await fetchAppsScriptWebhook(
+      webhookUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(exportPayload),
+        signal: controller.signal,
+      },
+      fetchImpl,
+    );
     clearTimeout(timer);
 
     if (!res.ok) {
-      const errText = await res.text().catch(() => "");
-      throw new Error(`Google Sheets webhook returned ${res.status}: ${errText || res.statusText}`);
+      throw new Error(`Google Sheets webhook returned HTTP ${res.status}.`);
     }
 
     try {
@@ -476,17 +487,20 @@ export async function syncBatchToGoogleSheets(
     };
 
     try {
-      const res = await fetchImpl(webhookUrl, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(batchPayload),
-        signal: controller.signal,
-      });
+      const res = await fetchAppsScriptWebhook(
+        webhookUrl,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(batchPayload),
+          signal: controller.signal,
+        },
+        fetchImpl,
+      );
       clearTimeout(timer);
 
       if (!res.ok) {
-        const errText = await res.text().catch(() => "");
-        throw new Error(`Google Sheets webhook returned ${res.status}: ${errText || res.statusText}`);
+        throw new Error(`Google Sheets webhook returned HTTP ${res.status}.`);
       }
     } catch (err: any) {
       clearTimeout(timer);

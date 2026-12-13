@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { APPS_SCRIPT_WEBHOOK_HINT, isAppsScriptWebhookUrl } from "@/lib/apps-script-webhook";
 import { type Db, NotFoundError } from "./errors";
 import { SceneSlotsSchema, type SceneSlotConfig } from "@/lib/scene-blueprint";
 
@@ -25,7 +26,10 @@ export interface ShopProfile {
 const webhookUrl = z
   .string()
   .trim()
-  .refine((v) => v === "" || /^https:\/\//i.test(v), "Sheets webhook URL must be an https:// URL");
+  .refine(
+    (v) => v === "" || isAppsScriptWebhookUrl(v),
+    `Sheets webhook URL must be a Google Apps Script web app. ${APPS_SCRIPT_WEBHOOK_HINT}`,
+  );
 
 const shopProfileInput = z.object({
   shop_name: z.string().trim().min(1, "Shop name is required").max(120),

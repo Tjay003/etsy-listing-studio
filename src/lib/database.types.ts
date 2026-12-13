@@ -441,12 +441,14 @@ export type Database = {
       }
       scene_variants: {
         Row: {
+          alt_text: string | null
           approved: boolean
           created_at: string
           format: string | null
           height: number | null
           id: string
           model_id: string
+          position: number | null
           preset_key: string | null
           product_id: string
           prompt: string
@@ -461,12 +463,14 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          alt_text?: string | null
           approved?: boolean
           created_at?: string
           format?: string | null
           height?: number | null
           id?: string
           model_id: string
+          position?: number | null
           preset_key?: string | null
           product_id: string
           prompt?: string
@@ -480,12 +484,14 @@ export type Database = {
           workspace_id: string
         }
         Update: {
+          alt_text?: string | null
           approved?: boolean
           created_at?: string
           format?: string | null
           height?: number | null
           id?: string
           model_id?: string
+          position?: number | null
           preset_key?: string | null
           product_id?: string
           prompt?: string

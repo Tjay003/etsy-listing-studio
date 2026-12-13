@@ -142,10 +142,15 @@ export async function loadStudioRailProducts(
 
 /**
  * Live products for the Sheets page, each with the draft a sync would send
- * (latest approved, else latest) and all of its scenes.
+ * (latest approved, else latest) and all of its scenes. One query, whatever
+ * the product count; batch Sheets sync narrows it with `filter`.
  */
-export async function loadSheetsProducts(db: Db, workspaceId: string) {
-  const { data, error } = await db
+export async function loadSheetsProducts(
+  db: Db,
+  workspaceId: string,
+  filter: { shopProfileId?: string; productIds?: string[] } = {}
+) {
+  let query = db
     .from("source_products")
     .select(
       `*,
@@ -162,6 +167,10 @@ export async function loadSheetsProducts(db: Db, workspaceId: string) {
     .limit(1, { referencedTable: "approved_draft" })
     .order("version", { referencedTable: "latest_draft", ascending: false })
     .limit(1, { referencedTable: "latest_draft" });
+  if (filter.shopProfileId) query = query.eq("shop_profile_id", filter.shopProfileId);
+  if (filter.productIds && filter.productIds.length > 0) query = query.in("id", filter.productIds);
+
+  const { data, error } = await query;
   if (error) throw new Error(`Failed to load Sheets products: ${error.message}`);
 
   return (data ?? []).map(({ approved_draft, latest_draft, scene_variants, ...product }) => {

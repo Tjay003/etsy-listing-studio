@@ -1,7 +1,16 @@
+import {
+  AGY_LOCKDOWN_FLAGS,
+  CLAUDE_DISALLOWED_TOOLS,
+  JOB_INSTRUCTION,
+  WORKER_PROTOCOL_VERSION,
+  WORKER_VERSION_HEADER,
+} from "@/lib/cli-sandbox";
+
 /**
  * Generates a standalone, zero-dependency Node.js (.mjs) worker bridge script
  * that connects a user's local `agy` (Antigravity) or `claude` CLI subscription
  * to their Etsy Listing Studio workspace via scoped `els_wk_...` tokens.
+ * Its safety rules come from cli-sandbox.ts, shared with src/cli/worker.ts.
  */
 export function buildStandaloneWorkerScript(defaults?: {
   apiUrl?: string;
@@ -26,6 +35,11 @@ import path from "node:path";
 const DEFAULT_API_URL = ${defaultApiUrl};
 const DEFAULT_WORKSPACE_ID = ${defaultWorkspaceId};
 const DEFAULT_TOKEN = ${defaultToken};
+const WORKER_VERSION = ${JSON.stringify(String(WORKER_PROTOCOL_VERSION))};
+const WORKER_VERSION_HEADER = ${JSON.stringify(WORKER_VERSION_HEADER)};
+const AGY_LOCKDOWN_FLAGS = ${JSON.stringify(AGY_LOCKDOWN_FLAGS)};
+const CLAUDE_DISALLOWED_TOOLS = ${JSON.stringify(CLAUDE_DISALLOWED_TOOLS)};
+const JOB_INSTRUCTION = ${JSON.stringify(JOB_INSTRUCTION)};
 
 function normalizeApiUrl(value) {
   const trimmed = String(value || "").trim().replace(/\\/+$/, "");
@@ -67,10 +81,8 @@ function parseArgs(argv) {
   return opts;
 }
 
-function shellQuote(arg) {
-  return \`"\${String(arg).replace(/"/g, '\\\\"')}"\`;
-}
-
+// Least privilege: agy gets no shell, no MCP and no files outside the job
+// folder; claude may only Read. Anything else is denied and the job fails.
 function buildProviderInvocation(provider, instruction, dirs) {
   if (provider === "agy") {
     return {
@@ -80,7 +92,7 @@ function buildProviderInvocation(provider, instruction, dirs) {
         instruction,
         "--output-format",
         "stream-json",
-        "--dangerously-skip-permissions",
+        ...AGY_LOCKDOWN_FLAGS,
         ...dirs.flatMap((d) => ["--add-dir", d]),
       ],
     };
@@ -95,23 +107,76 @@ function buildProviderInvocation(provider, instruction, dirs) {
       "--verbose",
       "--allowedTools",
       "Read",
+      "--disallowedTools",
+      CLAUDE_DISALLOWED_TOOLS,
       ...dirs.flatMap((d) => ["--add-dir", d]),
     ],
   };
 }
 
+function resolveExecutable(command) {
+  const dirs = String(process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  const exts = process.platform === "win32" ? [".exe", ".cmd"] : [""];
+  for (const ext of exts) {
+    for (const dir of dirs) {
+      const candidate = path.join(dir, command + ext);
+      try {
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+// Never spawn through a shell: no argument can be re-read as a command.
+function buildSpawnPlan(command, args) {
+  if (process.platform !== "win32") {
+    return { file: command, args, detached: true };
+  }
+  const resolved = resolveExecutable(command);
+  if (!resolved) throw new Error(command + " CLI not found on PATH.");
+  if (/\\.(cmd|bat)$/i.test(resolved)) {
+    const match = fs.readFileSync(resolved, "utf8").match(/"%~?dp0%?\\\\([^"]+?\\.(exe|cjs|mjs|js))"/i);
+    if (!match) throw new Error("Cannot run " + resolved + " without a shell; install the native " + command + " CLI.");
+    const entry = path.join(path.dirname(resolved), ...match[1].split("\\\\"));
+    if (match[2].toLowerCase() === "exe") return { file: entry, args, detached: false };
+    return { file: process.execPath, args: [entry, ...args], detached: false };
+  }
+  return { file: resolved, args, detached: false };
+}
+
+// On timeout, kill the CLI and everything it started.
+function killProcessTree(pid) {
+  if (!pid) return;
+  try {
+    if (process.platform === "win32") {
+      spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    } else {
+      process.kill(-pid, "SIGKILL");
+    }
+  } catch {}
+}
+
 function execCommand(command, args, { cwd, timeoutMs, onStdoutLine }) {
   return new Promise((resolve, reject) => {
-    const useShell = process.platform === "win32";
-    const child = spawn(command, useShell ? args.map(shellQuote) : args, {
+    let plan;
+    try {
+      plan = buildSpawnPlan(command, args);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const child = spawn(plan.file, plan.args, {
       cwd,
-      shell: useShell,
+      shell: false,
+      detached: plan.detached,
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
     let lineBuffer = "";
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    const timer = setTimeout(() => killProcessTree(child.pid), timeoutMs);
 
     child.stdout.on("data", (d) => {
       const chunk = String(d);
@@ -220,8 +285,6 @@ async function runWorker() {
   }
 
   const providers = opts.provider === "auto" ? ["agy", "claude"] : [opts.provider];
-  const workRoot = path.join(os.tmpdir(), "etsy-listing-studio-worker");
-  fs.mkdirSync(workRoot, { recursive: true });
 
   console.log("");
   console.log("==============================================================");
@@ -242,10 +305,15 @@ async function runWorker() {
       headers: {
         "Content-Type": "application/json",
         Authorization: \`Bearer \${opts.token}\`,
+        [WORKER_VERSION_HEADER]: WORKER_VERSION,
         ...(init.headers || {}),
       },
     });
     const data = await res.json().catch(() => ({}));
+    if (res.status === 426) {
+      console.error(data.error || "This worker is out of date. Download the new etsy-worker.mjs from Settings.");
+      process.exit(1);
+    }
     if (!res.ok) throw new Error(data.error || \`HTTP \${res.status} \${res.statusText}\`);
     return data;
   };
@@ -271,8 +339,8 @@ async function runWorker() {
     }
 
     console.log(\`[\${new Date().toLocaleTimeString()}] Claimed job \${job.id} (\${job.kind})\`);
-    const jobDir = path.join(workRoot, job.id);
-    fs.mkdirSync(jobDir, { recursive: true });
+    // Fresh, empty jail folder per job: the CLI's cwd and only --add-dir.
+    const jobDir = fs.mkdtempSync(path.join(os.tmpdir(), "els-job-"));
 
     // Job lease heartbeat: the server reclaims a processing job after 15 min
     // without an update, so post progress every minute while the CLI runs.
@@ -341,7 +409,8 @@ async function runWorker() {
         }),
       });
 
-      const instruction = \`Read \${promptPath} and follow it exactly. View the image \${sheetPath}. \${ctx.responseRules || ""}\`;
+      // Fixed text only: the untrusted prompt stays in ./prompt.md.
+      const instruction = \`\${JOB_INSTRUCTION} \${String(ctx.responseRules || "").replace(/[\\r\\n]+/g, " ")}\`;
       const isScene = job.kind === "scene.prompts";
       const isMatch = isScene
         ? (obj) => typeof obj.flowPrompt === "string" && Array.isArray(obj.prompts)
@@ -359,6 +428,9 @@ async function runWorker() {
             cwd: jobDir,
             timeoutMs: 10 * 60_000,
           });
+          if (/auto-denied/i.test(res.stderr + "\\n" + res.stdout)) {
+            throw new Error(\`\${provider} tried an action that is blocked for safety (shell command, file write or web access), so the job was stopped. The supplier text may contain hidden instructions.\`);
+          }
           if (res.code !== 0) {
             throw new Error(\`\${provider} exited with code \${res.code}: \${(res.stderr || res.stdout).slice(0, 300)}\`);
           }

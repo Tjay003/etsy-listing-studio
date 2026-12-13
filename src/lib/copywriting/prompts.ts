@@ -1,3 +1,10 @@
+import {
+  fenceSupplierData,
+  sanitizeUntrusted,
+  SUPPLIER_DESCRIPTION_MAX,
+  SUPPLIER_TITLE_MAX,
+} from "@/lib/cli-sandbox";
+
 export const COPYWRITING_SYSTEM_PROMPT = `You are an expert Etsy search copywriter and visual evidence analyst for an e-commerce studio.
 Your goal is to inspect product images (including a numbered 6-column contact sheet) and supplier metadata, extract a defensible Evidence Ledger, and generate an Etsy-compliant, customer-ready listing draft.
 
@@ -114,13 +121,20 @@ export function buildCopywritingPrompt(params: {
   const parts: string[] = [];
 
   parts.push(`PRODUCT INFORMATION:`);
-  parts.push(`- Title: ${params.productTitle}`);
+  const supplier: string[] = [
+    `- Title: ${sanitizeUntrusted(params.productTitle, SUPPLIER_TITLE_MAX)}`,
+  ];
   if (params.specs && Object.keys(params.specs).length > 0) {
-    parts.push(`- Specifications: ${JSON.stringify(params.specs, null, 2)}`);
+    supplier.push(
+      `- Specifications: ${sanitizeUntrusted(JSON.stringify(params.specs, null, 2), SUPPLIER_DESCRIPTION_MAX)}`
+    );
   }
   if (params.supplierDescription) {
-    parts.push(`- Supplier Description:\n${params.supplierDescription}`);
+    supplier.push(
+      `- Supplier Description:\n${sanitizeUntrusted(params.supplierDescription, SUPPLIER_DESCRIPTION_MAX)}`
+    );
   }
+  parts.push(fenceSupplierData(supplier.join("\n")));
 
   if (params.shopProfile) {
     parts.push(`\nSHOP PROFILE & PREFERENCES:`);

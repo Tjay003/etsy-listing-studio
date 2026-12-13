@@ -423,6 +423,14 @@ export default function SettingsClient({
           </button>
         </div>
 
+        <p
+          data-testid="worker-update-notice"
+          className="rounded-control border-2 border-line bg-warn-bg p-3 text-xs text-warn-fg"
+        >
+          <strong>Worker updated:</strong> older <code>etsy-worker.mjs</code> files are now blocked for safety
+          and get no jobs. If you downloaded the worker before, download it again and restart it.
+        </p>
+
         <form onSubmit={handleGenerateToken} className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1">
             <label htmlFor="worker-token-label" className="label">

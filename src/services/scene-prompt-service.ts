@@ -1,3 +1,9 @@
+import {
+  fenceSupplierData,
+  sanitizeUntrusted,
+  SUPPLIER_DESCRIPTION_MAX,
+  SUPPLIER_TITLE_MAX,
+} from "@/lib/cli-sandbox";
 import crypto from "node:crypto";
 import JSZip from "jszip";
 import type { Db } from "./errors";
@@ -318,11 +324,17 @@ export function buildScenePromptPackInstruction(params: {
     `Inspect the 48-tile product contact sheet image at: ${params.sheetPath}`,
     "Each tile is labeled with a 1-based badge (#1, #2, etc.).",
     "",
-    `Product Title: ${params.productTitle}`,
-    `Specs: ${specsText}`,
-    params.supplierDescription
-      ? `Supplier Description: ${params.supplierDescription.slice(0, 1200)}`
-      : "",
+    fenceSupplierData(
+      [
+        `Product Title: ${sanitizeUntrusted(params.productTitle, SUPPLIER_TITLE_MAX)}`,
+        `Specs: ${sanitizeUntrusted(specsText, SUPPLIER_DESCRIPTION_MAX)}`,
+        params.supplierDescription
+          ? `Supplier Description: ${sanitizeUntrusted(params.supplierDescription, 1200)}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+    ),
     trimmedTheme
       ? `Shop Scene Design Theme / Inspo Baseline:\n${trimmedTheme}\nFollow this aesthetic, lighting, surface, and mood across all generated scene prompts.`
       : "",

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import "dotenv/config";
 import {
@@ -31,6 +32,14 @@ import {
   completeScenePromptJob,
 } from "@/services/scene-prompt-service";
 import type { Db } from "@/services/errors";
+import {
+  AGY_LOCKDOWN_FLAGS,
+  CLAUDE_DISALLOWED_TOOLS,
+  JOB_INSTRUCTION,
+  RETRY_INSTRUCTION_SUFFIX,
+  WORKER_PROTOCOL_VERSION,
+  WORKER_VERSION_HEADER,
+} from "@/lib/cli-sandbox";
 
 export type ProviderName = "agy" | "claude";
 export type ProviderOption = ProviderName | "auto";
@@ -114,7 +123,9 @@ export function buildProviderInvocation(
         instruction,
         "--output-format",
         "stream-json",
-        "--dangerously-skip-permissions",
+        // Least privilege (ticket 22): no shell, no MCP, no files outside the job folder.
+        // Headless mode auto-denies anything else and the job fails closed.
+        ...AGY_LOCKDOWN_FLAGS,
         ...dirs.flatMap((d) => ["--add-dir", d]),
       ],
     };
@@ -129,6 +140,8 @@ export function buildProviderInvocation(
       "--verbose",
       "--allowedTools",
       "Read",
+      "--disallowedTools",
+      CLAUDE_DISALLOWED_TOOLS,
       ...dirs.flatMap((d) => ["--add-dir", d]),
     ],
   };
@@ -234,12 +247,23 @@ async function runOnce(
 ): Promise<CopywritingResultDraftV1> {
   const { command, args } = buildProviderInvocation(provider, instruction, dirs);
   const res = await exec(command, args, { cwd, timeoutMs: 10 * 60_000, onStdoutLine });
+  assertCliSucceeded(provider, res);
+  return parseCliDraft(res.stdout);
+}
+
+export const BLOCKED_ACTION_MESSAGE =
+  "tried an action that is blocked for safety (shell command, file write or web access), so the job was stopped. The supplier text may contain hidden instructions.";
+
+/** Throws on a non-zero exit, or when agy stopped itself after a denied tool. */
+export function assertCliSucceeded(provider: ProviderName, res: ExecResult): void {
+  if (/auto-denied/i.test(`${res.stderr}\n${res.stdout}`)) {
+    throw new Error(`${provider} ${BLOCKED_ACTION_MESSAGE}`);
+  }
   if (res.code !== 0) {
     throw new Error(
       `${provider} exited with code ${res.code}: ${(res.stderr || res.stdout).slice(0, 400)}`
     );
   }
-  return parseCliDraft(res.stdout);
 }
 
 /**
@@ -250,7 +274,7 @@ export async function generateDraftViaCli(params: {
   exec: CommandExecutor;
   providers: ProviderName[];
   instruction: string;
-  retryInstruction: (messages: string[]) => string;
+  /** The job folder: the retry feedback is written to `<cwd>/retry.md`, never into argv. */
   cwd: string;
   dirs: string[];
   bannedLanguage?: string;
@@ -272,10 +296,15 @@ export async function generateDraftViaCli(params: {
       let problems = blockingMessages(draft, params.bannedLanguage);
       if (problems.length > 0) {
         params.onLog?.(`Validation retry (${provider}): ${problems.slice(0, 2).join("; ")}`);
+        // Validation messages quote model output, so they stay in a file.
+        fs.writeFileSync(
+          path.join(params.cwd, "retry.md"),
+          `Your previous answer failed Etsy validation:\n${problems.map((p) => `- ${p}`).join("\n")}\n`
+        );
         draft = await runOnce(
           params.exec,
           provider,
-          params.retryInstruction(problems),
+          `${params.instruction}${RETRY_INSTRUCTION_SUFFIX}`,
           params.cwd,
           params.dirs,
           params.onStdoutLine
@@ -314,11 +343,7 @@ async function generateScenePromptsViaCli(params: {
         timeoutMs: 10 * 60_000,
         onStdoutLine: params.onStdoutLine,
       });
-      if (res.code !== 0) {
-        throw new Error(
-          `${provider} exited with code ${res.code}: ${(res.stderr || res.stdout).slice(0, 400)}`
-        );
-      }
+      assertCliSucceeded(provider, res);
       return { output: parseScenePromptOutput(res.stdout), provider };
     } catch (err) {
       const msg = (err as Error).message;
@@ -329,8 +354,80 @@ async function generateScenePromptsViaCli(params: {
   throw new Error(`All providers failed. ${failures.join(" | ")}`);
 }
 
-export function shellQuote(arg: string): string {
-  return `"${arg.replace(/"/g, '\\"')}"`;
+/** Finds `command` on PATH (Windows tries PATHEXT, preferring .exe over .cmd). */
+export function resolveExecutable(command: string, platform = process.platform): string | null {
+  const dirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  const exts =
+    platform === "win32"
+      ? [".exe", ".cmd", ...(process.env.PATHEXT || "").toLowerCase().split(";").filter(Boolean)]
+      : [""];
+  for (const ext of Array.from(new Set(exts))) {
+    for (const dir of dirs) {
+      const candidate = path.join(dir, command + ext);
+      try {
+        if (fs.statSync(candidate).isFile()) return candidate;
+      } catch {
+        // not here
+      }
+    }
+  }
+  return null;
+}
+
+export interface SpawnPlan {
+  file: string;
+  args: string[];
+  shell: false;
+  detached: boolean;
+}
+
+/**
+ * How to start a CLI without any shell, so no argument can be re-parsed as a
+ * command. A Windows npm `.cmd` shim is run as `node <its js entry>` instead.
+ */
+export function buildSpawnPlan(
+  command: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+  resolve: (command: string) => string | null = (c) => resolveExecutable(c, platform),
+  readFile: (file: string) => string = (f) => fs.readFileSync(f, "utf8")
+): SpawnPlan {
+  if (platform !== "win32") {
+    // Own process group, so a timeout can kill the whole tree.
+    return { file: command, args, shell: false, detached: true };
+  }
+  const resolved = resolve(command);
+  if (!resolved) {
+    throw new Error(`${command} CLI not found on PATH. Install it or pick another --provider.`);
+  }
+  if (/\.(cmd|bat)$/i.test(resolved)) {
+    // npm shims end in `"%dp0%\node_modules\...\<entry>" %*`, where the entry is a
+    // native .exe (current claude) or a .js file run with node.
+    const match = readFile(resolved).match(/"%~?dp0%?\\([^"]+?\.(exe|cjs|mjs|js))"/i);
+    if (!match) {
+      throw new Error(`Cannot run ${resolved} without a shell; install the native ${command} CLI.`);
+    }
+    const entry = path.join(path.dirname(resolved), ...match[1].split("\\"));
+    if (match[2].toLowerCase() === "exe") {
+      return { file: entry, args, shell: false, detached: false };
+    }
+    return { file: process.execPath, args: [entry, ...args], shell: false, detached: false };
+  }
+  return { file: resolved, args, shell: false, detached: false };
+}
+
+/** Kills the CLI and everything it started (a hung agy must not outlive its job). */
+export function killProcessTree(pid: number | undefined, platform = process.platform): void {
+  if (!pid) return;
+  try {
+    if (platform === "win32") {
+      spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    } else {
+      process.kill(-pid, "SIGKILL");
+    }
+  } catch {
+    // already gone
+  }
 }
 
 export const defaultExecutor: CommandExecutor = (
@@ -339,17 +436,24 @@ export const defaultExecutor: CommandExecutor = (
   { cwd, timeoutMs, onStdoutLine }
 ) =>
   new Promise((resolve, reject) => {
-    // npm-installed CLIs (claude) are .cmd shims on Windows and need a shell.
-    const useShell = process.platform === "win32";
-    const child = spawn(command, useShell ? args.map(shellQuote) : args, {
+    let plan: SpawnPlan;
+    try {
+      plan = buildSpawnPlan(command, args);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    const child = spawn(plan.file, plan.args, {
       cwd,
-      shell: useShell,
+      shell: plan.shell,
+      detached: plan.detached,
+      windowsHide: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
     let lineBuffer = "";
-    const timer = setTimeout(() => child.kill(), timeoutMs);
+    const timer = setTimeout(() => killProcessTree(child.pid), timeoutMs);
     child.stdout.on("data", (d) => {
       const chunk = String(d);
       stdout += chunk;
@@ -420,9 +524,11 @@ export const HEARTBEAT_MS = 60_000;
 
 async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: ProviderName }> {
   const { job } = params;
-  const root = params.evidenceRoot ?? path.resolve(".scratch", "evidence");
-  const dir = path.join(root, job.id);
-  fs.mkdirSync(dir, { recursive: true });
+  // A fresh, empty jail folder per job: the CLI's cwd and only --add-dir.
+  // It holds just prompt.md, the contact sheet (+ its .json index) and tiles/, and is deleted afterwards.
+  const jailRoot = params.evidenceRoot ?? os.tmpdir();
+  fs.mkdirSync(jailRoot, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(jailRoot, "els-job-"));
 
   const logs: string[] = [];
   let currentStage = "evidence";
@@ -524,7 +630,8 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
         ? buildTileZoomGuidance({
             tileCount: sheetManifest.images?.length ?? tileBuffers.length,
             pinnedSizingTiles,
-            tilesDir,
+            // Relative: the CLI runs with the job folder as its cwd and may only read inside it.
+            tilesDir: "./tiles",
           })
         : "";
     onLog(`Contact sheet built (${path.basename(sheetPath)})`, true);
@@ -536,7 +643,7 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
         supplierDescription: context.product.description_text,
         sceneDesignTheme: context.shopProfile?.scene_design_theme,
         sceneSlots: context.shopProfile?.scene_slots,
-        sheetPath,
+        sheetPath: "./contact-sheet.jpg",
         tileZoomGuidance,
       });
       const promptPath = path.join(dir, "prompt.md");
@@ -547,7 +654,7 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
       currentSummary = "Local CLI is recommending I2I prompts.";
       await flushProgressNow();
 
-      const instruction = `Read ${promptPath} and follow it exactly. View the image ${sheetPath}. Respond with ONLY the strict JSON object, no prose and no markdown fences.`;
+      const instruction = `${JOB_INSTRUCTION} Respond with ONLY the strict JSON object, no prose and no markdown fences.`;
       const { output, provider } = await generateScenePromptsViaCli({
         exec: params.exec,
         providers: params.providers,
@@ -602,7 +709,7 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
     const promptPath = path.join(dir, "prompt.md");
     fs.writeFileSync(
       promptPath,
-      `${COPYWRITING_SYSTEM_PROMPT}\n\n${prompt}\n\nThe contact sheet image is at: ${sheetPath}\n${RESPONSE_RULES}\n`
+      `${COPYWRITING_SYSTEM_PROMPT}\n\n${prompt}\n\nThe contact sheet image is at: ./contact-sheet.jpg\n${RESPONSE_RULES}\n`
     );
 
     currentStage = "synthesis";
@@ -610,13 +717,11 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
     currentSummary = "Local CLI is writing the listing.";
     await flushProgressNow();
 
-    const instruction = `Read ${promptPath} and follow it exactly. View the image ${sheetPath}. ${RESPONSE_RULES}`;
+    const instruction = `${JOB_INSTRUCTION} ${RESPONSE_RULES}`;
     const { draft, provider } = await generateDraftViaCli({
       exec: params.exec,
       providers: params.providers,
       instruction,
-      retryInstruction: (messages) =>
-        `${instruction} Your previous answer failed Etsy validation: ${messages.join(" ")} Fix every issue and answer again.`,
       cwd: dir,
       dirs: [dir],
       bannedLanguage: context.shopProfile?.banned_language,
@@ -646,6 +751,11 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
     if (flushTimer) {
       clearTimeout(flushTimer);
       flushTimer = null;
+    }
+    try {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch {
+      // best effort; the OS temp cleaner handles leftovers
     }
   }
 }
@@ -798,6 +908,7 @@ export async function runHttpWorker(
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${token}`,
+        [WORKER_VERSION_HEADER]: String(WORKER_PROTOCOL_VERSION),
         ...(init?.headers || {}),
       },
     });

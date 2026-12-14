@@ -556,20 +556,27 @@ export function CatalogClientView({
     },
   ];
 
+  function replaceUrl(url: URL) {
+    window.history.replaceState(null, "", url.pathname + url.search);
+    // Next drops a refresh that is still running when the URL changes. Run it again,
+    // or the list can keep older data (a product just moved to Trash shows as live).
+    if (isPending) startTransition(() => router.refresh());
+  }
+
   function handleFilter(statusKey: string) {
     setActiveStatus(statusKey);
     setSelectedIds([]);
     const url = new URL(window.location.href);
     if (statusKey === "all") url.searchParams.delete("status");
     else url.searchParams.set("status", statusKey);
-    window.history.replaceState(null, "", url.pathname + url.search);
+    replaceUrl(url);
   }
 
   function syncSearchUrl(nextSearch: string) {
     const url = new URL(window.location.href);
     if (nextSearch.trim()) url.searchParams.set("search", nextSearch.trim());
     else url.searchParams.delete("search");
-    window.history.replaceState(null, "", url.pathname + url.search);
+    replaceUrl(url);
   }
 
   function handleSearchSubmit(e: React.FormEvent) {

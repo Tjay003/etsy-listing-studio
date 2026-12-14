@@ -200,3 +200,21 @@ export async function newestProduct(admin, workspaceId) {
   if (!data) throw new Error("PRECONDITION: workspace has no live product. Drive harvest-photo-drop first.");
   return data;
 }
+
+/** Creates a live product with one photo through /harvest, as a seller would. */
+export async function harvestProduct({ page, admin, photo, assert, stamp }, name, rgb) {
+  const title = `${name} ${stamp.slice(0, 19)}`;
+  await page.goto("/harvest");
+  await page.getByRole("heading", { name: "Add Products" }).waitFor();
+  await page
+    .locator('#dropzone input[type="file"]')
+    .setInputFiles([await photo(`${name.replaceAll(" ", "-").toLowerCase()}.jpg`, rgb)]);
+  await page.getByPlaceholder("Hand-poured candle tin, amber glass").fill(title);
+  await page.getByRole("button", { name: /^Create product/ }).click();
+  const openInStudio = page.getByRole("link", { name: "Open in Studio →" });
+  await openInStudio.waitFor({ timeout: 90_000 });
+  const id = (await openInStudio.getAttribute("href")).split("/").pop();
+  const { data, error } = await admin.from("source_products").select("workspace_id").eq("id", id).single();
+  assert.ifError(error);
+  return { id, title, workspaceId: data.workspace_id };
+}

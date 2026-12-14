@@ -560,7 +560,8 @@ export function CatalogClientView({
     window.history.replaceState(null, "", url.pathname + url.search);
     // Next drops a refresh that is still running when the URL changes. Run it again,
     // or the list can keep older data (a product just moved to Trash shows as live).
-    if (isPending) startTransition(() => router.refresh());
+    // Wait for the URL change to finish: a refresh asked for in the same tick joins the dropped one.
+    if (isPending) setTimeout(() => startTransition(() => router.refresh()));
   }
 
   function handleFilter(statusKey: string) {

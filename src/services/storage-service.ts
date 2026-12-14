@@ -1,12 +1,18 @@
-import { promises as fs } from "node:fs";
+import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  HeadObjectCommand,
   ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
+import {
+  QuotaGuardedStorageService,
+  SupabaseStorageUsageStore,
+  getStorageUsageDb,
+} from "./storage-quota-service";
 
 export interface StorageUploadParams {
   key: string;
@@ -19,10 +25,26 @@ export interface StorageUploadResult {
   publicUrl: string;
 }
 
+export interface StorageStat {
+  size: number;
+}
+
+export interface StorageListItem {
+  key: string;
+  size: number;
+}
+
 export interface StorageService {
   upload(params: StorageUploadParams): Promise<StorageUploadResult>;
   download(key: string): Promise<Buffer>;
   delete(key: string): Promise<void>;
+  /** Object size, or null when the key does not exist. */
+  stat(key: string): Promise<StorageStat | null>;
+  /**
+   * Every object whose key starts with `prefix` (`""` lists everything).
+   * Pages internally. Only maintenance code calls this, never an upload.
+   */
+  list(prefix: string): Promise<StorageListItem[]>;
   getPublicUrl(key: string): string;
 }
 
@@ -58,6 +80,19 @@ export class MemoryStorageService implements StorageService {
 
   async delete(key: string): Promise<void> {
     this.items.delete(key);
+  }
+
+  async stat(key: string): Promise<StorageStat | null> {
+    const item = this.items.get(key);
+    return item ? { size: item.body.byteLength } : null;
+  }
+
+  async list(prefix: string): Promise<StorageListItem[]> {
+    const out: StorageListItem[] = [];
+    for (const [key, item] of this.items) {
+      if (key.startsWith(prefix)) out.push({ key, size: item.body.byteLength });
+    }
+    return out;
   }
 
   getPublicUrl(key: string): string {
@@ -124,6 +159,50 @@ export class LocalDiskStorageService implements StorageService {
     await fs.rm(`${file}.contenttype`, { force: true });
   }
 
+  async stat(key: string): Promise<StorageStat | null> {
+    const file = resolveLocalStoragePath(this.root, key);
+    try {
+      const info = await fs.stat(file);
+      return info.isFile() ? { size: info.size } : null;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw err;
+    }
+  }
+
+  async list(prefix: string): Promise<StorageListItem[]> {
+    const clean = prefix.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (clean.split("/").includes("..")) {
+      throw new Error(`Invalid storage key: ${prefix}`);
+    }
+    // Walk the deepest directory the prefix names, then filter by the full prefix.
+    const dirPart = clean.includes("/") ? clean.slice(0, clean.lastIndexOf("/")) : "";
+    const startDir = dirPart ? resolveLocalStoragePath(this.root, dirPart) : this.root;
+    const out: StorageListItem[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      let entries: Dirent[];
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw err;
+      }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(full);
+        } else if (entry.isFile() && !entry.name.endsWith(".contenttype")) {
+          const key = path.relative(this.root, full).split(path.sep).join("/");
+          if (key.startsWith(clean)) {
+            out.push({ key, size: (await fs.stat(full)).size });
+          }
+        }
+      }
+    };
+    await walk(startDir);
+    return out;
+  }
+
   getPublicUrl(key: string): string {
     const cleanKey = key.replace(/^\/+/, "");
     return `/api/storage/${cleanKey}`;
@@ -138,24 +217,16 @@ export interface S3StorageConfig {
   endpoint?: string;
   publicBaseUrl?: string;
   maxObjectBytes?: number;
-  maxBucketBytes?: number;
-  maxBucketObjects?: number;
   s3Client?: S3Client;
 }
 
 const DEFAULT_MAX_OBJECT_BYTES = 8 * 1024 * 1024; // 8 MB per file
-const DEFAULT_FREE_TIER_MAX_BYTES = 8 * 1024 * 1024 * 1024; // 8 GB ceiling (<10 GB R2 free tier)
-const DEFAULT_FREE_TIER_MAX_OBJECTS = 25_000;
-const USAGE_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export class S3StorageService implements StorageService {
   private readonly s3: S3Client;
   private readonly bucketName: string;
   private readonly publicBaseUrl: string;
   private readonly maxObjectBytes: number;
-  private readonly maxBucketBytes: number;
-  private readonly maxBucketObjects: number;
-  private cachedUsage: { bytes: number; objects: number; fetchedAt: number } | null = null;
 
   constructor(config: S3StorageConfig) {
     const endpoint =
@@ -180,40 +251,6 @@ export class S3StorageService implements StorageService {
     this.maxObjectBytes =
       config.maxObjectBytes ??
       (Number(process.env.R2_MAX_OBJECT_BYTES) || DEFAULT_MAX_OBJECT_BYTES);
-    this.maxBucketBytes =
-      config.maxBucketBytes ??
-      (Number(process.env.R2_FREE_TIER_MAX_BYTES) || DEFAULT_FREE_TIER_MAX_BYTES);
-    this.maxBucketObjects =
-      config.maxBucketObjects ??
-      (Number(process.env.R2_FREE_TIER_MAX_OBJECTS) || DEFAULT_FREE_TIER_MAX_OBJECTS);
-  }
-
-  private async getBucketUsage(): Promise<{ bytes: number; objects: number }> {
-    const now = Date.now();
-    if (this.cachedUsage && now - this.cachedUsage.fetchedAt < USAGE_CACHE_TTL_MS) {
-      return { bytes: this.cachedUsage.bytes, objects: this.cachedUsage.objects };
-    }
-
-    let bytes = 0;
-    let objects = 0;
-    let continuationToken: string | undefined;
-
-    do {
-      const res = await this.s3.send(
-        new ListObjectsV2Command({
-          Bucket: this.bucketName,
-          ContinuationToken: continuationToken,
-        })
-      );
-      for (const obj of res.Contents ?? []) {
-        bytes += obj.Size ?? 0;
-        objects += 1;
-      }
-      continuationToken = res.IsTruncated ? res.NextContinuationToken : undefined;
-    } while (continuationToken);
-
-    this.cachedUsage = { bytes, objects, fetchedAt: now };
-    return { bytes, objects };
   }
 
   async upload(params: StorageUploadParams): Promise<StorageUploadResult> {
@@ -227,16 +264,8 @@ export class S3StorageService implements StorageService {
       );
     }
 
-    const usage = await this.getBucketUsage();
-    if (
-      usage.bytes + buf.byteLength > this.maxBucketBytes ||
-      usage.objects + 1 > this.maxBucketObjects
-    ) {
-      throw new Error(
-        "R2 free-tier safety limit (8 GB / 25,000 objects) reached. Upload blocked to guarantee $0 billing."
-      );
-    }
-
+    // The Workspace quota and bucket ceiling are checked by QuotaGuardedStorageService
+    // against the usage counter; this never lists the bucket.
     await this.s3.send(
       new PutObjectCommand({
         Bucket: this.bucketName,
@@ -245,11 +274,6 @@ export class S3StorageService implements StorageService {
         ContentType: params.contentType,
       })
     );
-
-    if (this.cachedUsage) {
-      this.cachedUsage.bytes += buf.byteLength;
-      this.cachedUsage.objects += 1;
-    }
 
     return {
       key: params.key,
@@ -280,7 +304,43 @@ export class S3StorageService implements StorageService {
         Key: key,
       })
     );
-    this.cachedUsage = null;
+  }
+
+  async stat(key: string): Promise<StorageStat | null> {
+    try {
+      const res = await this.s3.send(
+        new HeadObjectCommand({
+          Bucket: this.bucketName,
+          Key: key,
+        })
+      );
+      return { size: Number(res.ContentLength) || 0 };
+    } catch (err) {
+      const e = err as { name?: string; $metadata?: { httpStatusCode?: number } };
+      if (e.name === "NotFound" || e.name === "NoSuchKey" || e.$metadata?.httpStatusCode === 404) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  async list(prefix: string): Promise<StorageListItem[]> {
+    const out: StorageListItem[] = [];
+    let token: string | undefined;
+    do {
+      const res = await this.s3.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucketName,
+          Prefix: prefix || undefined,
+          ContinuationToken: token,
+        })
+      );
+      for (const obj of res.Contents ?? []) {
+        if (obj.Key) out.push({ key: obj.Key, size: Number(obj.Size) || 0 });
+      }
+      token = res.IsTruncated ? res.NextContinuationToken : undefined;
+    } while (token);
+    return out;
   }
 
   getPublicUrl(key: string): string {
@@ -305,17 +365,26 @@ export function createStorageService(): StorageService {
   const bucketName = process.env.R2_BUCKET_NAME;
   const publicBaseUrl = process.env.R2_PUBLIC_BASE_URL;
 
-  if (accessKeyId && secretAccessKey && bucketName) {
-    return new S3StorageService({
-      accountId,
-      accessKeyId,
-      secretAccessKey,
-      bucketName,
-      publicBaseUrl,
-    });
-  }
+  const inner: StorageService =
+    accessKeyId && secretAccessKey && bucketName
+      ? new S3StorageService({
+          accountId,
+          accessKeyId,
+          secretAccessKey,
+          bucketName,
+          publicBaseUrl,
+        })
+      : new LocalDiskStorageService();
 
-  return new LocalDiskStorageService();
+  // Never wrap under NODE_ENV=test: tests inject a guarded service when they need one.
+  if (process.env.NODE_ENV === "test") return inner;
+  if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
+    console.warn(
+      "[storage-quota] SUPABASE_SERVICE_ROLE_KEY is not set: uploads are not checked against the Workspace storage quota."
+    );
+    return inner;
+  }
+  return new QuotaGuardedStorageService(inner, new SupabaseStorageUsageStore(getStorageUsageDb));
 }
 
 export function getStorageService(): StorageService {

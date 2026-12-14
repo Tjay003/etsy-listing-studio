@@ -14,6 +14,13 @@ import {
 import type { ProductWithDetails } from "@/services/ingest-service";
 import type { ProductSceneStatus } from "@/app/(app)/catalog/catalog-client";
 import { SupplierImage } from "@/components/supplier-image";
+import { StorageFullNotice } from "@/components/storage-full-notice";
+import {
+  NOT_UPLOADED_MESSAGE,
+  isStorageFullError,
+  readJsonOrThrow,
+  uploadFilesOneByOne,
+} from "@/lib/single-file-upload";
 
 export interface BatchSceneUploadModalProps {
   open: boolean;
@@ -29,6 +36,8 @@ interface RowUploadState {
   uploadingCount?: number;
   uploadedCount: number;
   error?: string;
+  /** Workspace storage quota hit: shown as one notice with a Go to Trash link. */
+  storageFull?: { message: string; trashUrl: string | null };
 }
 
 function isImageFile(file: File): boolean {
@@ -127,39 +136,51 @@ export function BatchSceneUploadModal({
     }));
 
     try {
-      const formData = new FormData();
-      for (const file of files) {
-        formData.append("files", file);
-      }
-
-      const res = await fetch(
-        `/api/workspaces/${workspaceId}/products/${product.id}/scenes/batch-upload`,
-        {
-          method: "POST",
-          body: formData,
-        }
+      // One file per request (Vercel body limit); stops after a storage-full response.
+      const results = await uploadFilesOneByOne(
+        files,
+        async (file) => {
+          const formData = new FormData();
+          formData.append("files", file);
+          const res = await fetch(
+            `/api/workspaces/${workspaceId}/products/${product.id}/scenes/batch-upload`,
+            { method: "POST", body: formData }
+          );
+          const data = await readJsonOrThrow<{ variants?: unknown[] }>(
+            res,
+            "Upload failed"
+          );
+          return Array.isArray(data.variants) ? data.variants.length : 1;
+        },
+        { concurrency: 2 }
       );
 
-      if (!res.ok) {
-        const errJson = await res.json().catch(() => null);
-        throw new Error(errJson?.error || `Upload failed (${res.status})`);
-      }
-
-      const data = (await res.json().catch(() => ({}))) as {
-        variants?: unknown[];
-      };
-      const addedCount = Array.isArray(data.variants)
-        ? data.variants.length
-        : files.length;
+      const addedCount = results.reduce((sum, r) => sum + (r.ok ? r.value : 0), 0);
+      const fullResult = results.find((r) => !r.ok && isStorageFullError(r.error));
+      const storageFull =
+        fullResult && !fullResult.ok && isStorageFullError(fullResult.error)
+          ? { message: fullResult.error.message, trashUrl: fullResult.error.trashUrl }
+          : undefined;
+      const failures = results
+        .map((r, i) =>
+          r.ok
+            ? null
+            : `${files[i].name}: ${
+                isStorageFullError(r.error) ? NOT_UPLOADED_MESSAGE : r.error.message
+              }`
+        )
+        .filter((m): m is string => m !== null);
 
       setRowStates((prev) => ({
         ...prev,
         [product.id]: {
-          status: "done",
+          status: failures.length > 0 ? "error" : "done",
           uploadedCount: (prev[product.id]?.uploadedCount ?? 0) + addedCount,
+          error: failures.length > 0 ? failures.join(" ") : undefined,
+          storageFull,
         },
       }));
-      onProductUploaded(product.id, addedCount);
+      if (addedCount > 0) onProductUploaded(product.id, addedCount);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Failed to upload scenes.";
@@ -326,6 +347,13 @@ export function BatchSceneUploadModal({
                           <ExternalLink size={12} aria-hidden="true" />
                         </a>
                       </div>
+                      {isError && rowState?.storageFull && (
+                        <StorageFullNotice
+                          message={rowState.storageFull.message}
+                          trashUrl={rowState.storageFull.trashUrl}
+                          className="text-xs"
+                        />
+                      )}
                       {isError && rowState?.error && (
                         <p className="flex items-center gap-1 text-[11px] font-semibold text-danger-fg">
                           <AlertTriangle size={12} className="shrink-0" aria-hidden="true" />

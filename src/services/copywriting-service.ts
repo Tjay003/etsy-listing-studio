@@ -1,4 +1,6 @@
 import type { Db } from "./errors";
+import { getStorageService } from "./storage-service";
+import { deleteProductObjects } from "./storage-delete";
 import type { Json } from "@/lib/database.types";
 import {
   ConflictError,
@@ -1472,6 +1474,8 @@ export interface ResetBuiltRecordsResult {
   deletedJobs: number;
   deletedScenes: number;
   deletedPromptPacks: number;
+  /** Scene Variant objects removed from storage (or that would be, in dry run). */
+  deletedSceneObjects: number;
 }
 
 export async function resetBuiltRecords(
@@ -1503,6 +1507,7 @@ export async function resetBuiltRecords(
       deletedJobs: 0,
       deletedScenes: 0,
       deletedPromptPacks: 0,
+      deletedSceneObjects: 0,
     };
   }
 
@@ -1526,6 +1531,18 @@ export async function resetBuiltRecords(
     throw new Error(`Failed to delete jobs: ${jobsErr.message}`);
   }
 
+  // Read the Scene Variant keys before the rows go: nothing points at the
+  // objects afterwards, so this is the only chance to delete them.
+  const { data: sceneRows, error: sceneKeysErr } = await db
+    .from("scene_variants")
+    .select("id, product_id, r2_key")
+    .eq("workspace_id", workspaceId)
+    .in("product_id", targetIds);
+
+  if (sceneKeysErr) {
+    throw new Error(`Failed to read scene variants: ${sceneKeysErr.message}`);
+  }
+
   const { count: deletedScenes, error: scenesErr } = await db
     .from("scene_variants")
     .delete({ count: "exact" })
@@ -1534,6 +1551,27 @@ export async function resetBuiltRecords(
 
   if (scenesErr) {
     throw new Error(`Failed to delete scene variants: ${scenesErr.message}`);
+  }
+
+  // Rows first, objects second: a failed object delete only leaves an orphan
+  // (reconcile counts it), while the other order could leave rows without images.
+  const keysByProduct = new Map<string, string[]>();
+  for (const row of sceneRows ?? []) {
+    if (!row.r2_key) continue;
+    const keys = keysByProduct.get(row.product_id) ?? [];
+    keys.push(row.r2_key);
+    keysByProduct.set(row.product_id, keys);
+  }
+  let deletedSceneObjects = 0;
+  const storage = getStorageService();
+  for (const [productId, keys] of keysByProduct) {
+    const res = await deleteProductObjects(storage, {
+      workspaceId,
+      productId,
+      keys,
+      reason: "reset",
+    });
+    deletedSceneObjects += res.deleted;
   }
 
   const { count: deletedPromptPacks, error: promptPacksErr } = await db
@@ -1567,6 +1605,7 @@ export async function resetBuiltRecords(
     deletedJobs: deletedJobs ?? 0,
     deletedScenes: deletedScenes ?? 0,
     deletedPromptPacks: deletedPromptPacks ?? 0,
+    deletedSceneObjects,
   };
 }
 

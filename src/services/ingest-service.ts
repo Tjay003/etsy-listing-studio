@@ -2,6 +2,7 @@ import type { Db } from "./errors";
 import type { Database, Json } from "@/lib/database.types";
 import { NotFoundError, UnsupportedImageSourceError, ValidationError } from "./errors";
 import { getStorageService } from "./storage-service";
+import { assertWorkspaceHasRoom } from "./storage-quota-service";
 import { normalizeSupplierImageUrl } from "@/lib/image-fetch";
 import { ilikeContainsFilter } from "@/lib/postgrest-search";
 import {
@@ -499,6 +500,14 @@ export async function ingestManualProduct(
     throw new ValidationError("At least one photo file is required for manual product ingestion");
   }
 
+  // A full Workspace must never get an empty product: check before any insert.
+  const storage = getStorageService();
+  await assertWorkspaceHasRoom(
+    storage,
+    workspaceId,
+    files.reduce((sum, f) => sum + f.buffer.byteLength, 0)
+  );
+
   // Atomically assign next item number
   const nextItemRpc = await db.rpc("next_item_number", {
     p_shop_profile_id: shopProfileId,
@@ -509,7 +518,6 @@ export async function ingestManualProduct(
   }
 
   const itemNumber = nextItemRpc.data as number;
-  const storage = getStorageService();
   const cleanUrl = sourceUrl?.trim() ? cleanProductSourceUrl(sourceUrl.trim()) : null;
   const sourceDomain = deriveSourceDomain(sourceUrl);
 

@@ -60,6 +60,7 @@ Its only write: it creates `verify-operator@studio.local` if missing. `drive.mjs
 | `sheets-approved-resync` | /sheets Needs approval row → /studio/[id] Approve → re-sync toast → /sheets Approved + pending | a product (run `studio-approve-export` first) |
 | `scrubber` | /scrubber (sidebar "Cleaner") upload → audit → download clean file | nothing |
 | `admin-credit-grant` | /admin as platform admin → Grant / Adjust credits for the operator | operator workspace exists (doctor creates it) |
+| `storage-full` | /harvest with the Workspace at its 2 GB quota → Storage full alert → Go to Trash → /catalog?status=trashed | nothing (fills and restores the usage counter itself) |
 
 `VERIFY_HEADED=1` shows the browser. Journeys use Playwright (`playwright` devDependency, Chromium from `pnpm exec playwright install chromium`).
 

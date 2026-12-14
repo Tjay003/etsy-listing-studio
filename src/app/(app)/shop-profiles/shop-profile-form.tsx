@@ -12,11 +12,13 @@ import {
 } from "@/lib/scene-blueprint";
 import {
   findOversizedFile,
+  isStorageFullError,
   MAX_UPLOAD_BYTES,
   OVERSIZE_UPLOAD_MESSAGE,
   readJsonOrThrow,
   TOTAL_OVERSIZE_UPLOAD_MESSAGE,
 } from "@/lib/single-file-upload";
+import { StorageFullNotice } from "@/components/storage-full-notice";
 
 function Save() {
   const { pending } = useFormStatus();
@@ -41,6 +43,10 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
   const [analyzingSlotId, setAnalyzingSlotId] = useState<string | null>(null);
   const [uploadingTemplateSlotId, setUploadingTemplateSlotId] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [storageFull, setStorageFull] = useState<{
+    message: string;
+    trashUrl: string | null;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const slotFileInputRef = useRef<HTMLInputElement>(null);
   const templateFileInputRef = useRef<HTMLInputElement>(null);
@@ -136,6 +142,7 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
 
     setUploadingTemplateSlotId(slotId);
     setAnalyzeError(null);
+    setStorageFull(null);
     try {
       const formData = new FormData();
       formData.append("file", file);
@@ -162,9 +169,13 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
         )
       );
     } catch (err) {
-      setAnalyzeError(
-        err instanceof Error ? err.message : "Failed to upload slot template."
-      );
+      if (isStorageFullError(err)) {
+        setStorageFull({ message: err.message, trashUrl: err.trashUrl });
+      } else {
+        setAnalyzeError(
+          err instanceof Error ? err.message : "Failed to upload slot template."
+        );
+      }
     } finally {
       setUploadingTemplateSlotId(null);
       pendingTemplateSlotIdRef.current = null;
@@ -279,6 +290,13 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
           <p className="mt-1 text-xs text-muted">
             Leave blank for default Etsy lifestyle scenes, or upload an inspiration image to auto-generate a reusable aesthetic.
           </p>
+          {storageFull && (
+            <StorageFullNotice
+              message={storageFull.message}
+              trashUrl={storageFull.trashUrl}
+              className="mt-1"
+            />
+          )}
           {analyzeError && (
             <p role="alert" className="mt-1 text-xs font-semibold text-danger-fg">
               {analyzeError}

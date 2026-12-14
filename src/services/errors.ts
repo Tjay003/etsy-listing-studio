@@ -73,4 +73,23 @@ export class ImageProviderError extends Error {
   }
 }
 
+export type StorageQuotaReason = "workspace_quota" | "bucket_ceiling";
+
+/**
+ * An upload would pass the Workspace's storage quota, or the bucket-wide
+ * ceiling. Maps to 507 (`STORAGE_FULL` / `STORAGE_BUCKET_FULL`).
+ */
+export class StorageQuotaExceededError extends Error {
+  readonly usedBytes: number;
+  readonly quotaBytes: number;
+  readonly reason: StorageQuotaReason;
+  constructor(usedBytes: number, quotaBytes: number, reason: StorageQuotaReason) {
+    super(reason === "workspace_quota" ? "Workspace storage quota reached" : "Storage bucket ceiling reached");
+    this.name = "StorageQuotaExceededError";
+    this.usedBytes = usedBytes;
+    this.quotaBytes = quotaBytes;
+    this.reason = reason;
+  }
+}
+
 export type Db = SupabaseClient<Database>;

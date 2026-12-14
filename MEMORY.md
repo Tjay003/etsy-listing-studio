@@ -2,7 +2,7 @@
 
 ## System Brief (Anti-Drift)
 - **What we are building:** **Etsy Listing Studio** — a multi-tenant Etsy seller workspace that turns supplier URLs/photos into verified, metadata-clean, SEO-ready Etsy listings and scene assets.
-- **Core Pipeline:** `Harvest (Chrome Extension / Photo Drop)` → `Catalog (Bulk Queue & Status)` → `Studio (AI Copywriter + Free I2I Prompt Pack / Scene Studio + Sharp Metadata Scrub)` → `Export (Google Sheets Sync + Listing Pack ZIP)`.
+- **Core Pipeline:** `Harvest (Chrome Extension / Photo Drop)` → `Catalog (Bulk Queue & Status)` → `Studio (AI Copywriter + Free I2I Prompt Pack / Scene Studio + Sharp Metadata Scrub)` → `Export (Google Sheets Sync + browser-built Listing Export ZIP)`.
 - **Non-Negotiable Invariants:**
   1. **Zero-hallucination grounding:** AI copy & scene prompts must inspect the 48-tile Sharp contact sheet + specs (`cli_queue` `$0` local CLI first, `direct_api` optional).
   2. **Clean assets:** All uploaded/generated scenes pass through `sharp` EXIF/C2PA metadata stripping (`image-metadata-scrubber.ts`).

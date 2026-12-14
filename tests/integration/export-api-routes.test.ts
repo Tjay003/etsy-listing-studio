@@ -1,5 +1,4 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import JSZip from "jszip";
 import sharp from "sharp";
 import { createOperator } from "../helpers/operators";
 import { ensureWorkspace } from "@/services/workspace-service";
@@ -11,8 +10,6 @@ import {
 } from "@/services/storage-service";
 import { POST as sheetsSyncRoute } from "@/app/api/workspaces/[workspaceId]/export/sheets/route";
 import { POST as testConnectionRoute } from "@/app/api/workspaces/[workspaceId]/export/sheets/test/route";
-import { GET as downloadPackRoute } from "@/app/api/workspaces/[workspaceId]/products/[productId]/export/pack/route";
-import { POST as batchPackRoute } from "@/app/api/workspaces/[workspaceId]/export/batch-pack/route";
 import { POST as listingDataRoute } from "@/app/api/workspaces/[workspaceId]/export/listing-data/route";
 
 describe("Export API Routes (Seam D)", () => {
@@ -234,71 +231,6 @@ describe("Export API Routes (Seam D)", () => {
     expect(json.status).toBe("online");
   });
 
-  it("GET /products/[productId]/export/pack streams a ZIP archive with listing files and sanitized images", async () => {
-    const { op, workspaceId, product } = await createTestFixture();
-
-    const req = new Request(
-      `http://localhost/api/workspaces/${workspaceId}/products/${product.id}/export/pack`,
-      {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${(await op.client.auth.getSession()).data.session?.access_token}`,
-        },
-      }
-    );
-
-    const res = await downloadPackRoute(req, {
-      params: { workspaceId, productId: product.id },
-    });
-
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("application/zip");
-    expect(res.headers.get("Content-Disposition")).toContain("attachment; filename=");
-
-    const zipBuffer = Buffer.from(await res.arrayBuffer());
-    const zip = await JSZip.loadAsync(zipBuffer);
-
-    expect(zip.file("listing.txt")).toBeTruthy();
-    expect(zip.file("listing.json")).toBeTruthy();
-
-    const textContent = await zip.file("listing.txt")!.async("string");
-    expect(textContent).toContain("Rustic Ceramic Espresso Cup");
-    expect(textContent).toContain("PRICE:\n$28.00");
-
-    const sceneFile = Object.keys(zip.files).find((f) => f.startsWith("scene-"));
-    expect(sceneFile).toBeTruthy();
-  });
-
-  it("POST /export/batch-pack streams a ZIP containing subfolders for each product", async () => {
-    const { op, workspaceId, product } = await createTestFixture();
-
-    const req = new Request(
-      `http://localhost/api/workspaces/${workspaceId}/export/batch-pack`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${(await op.client.auth.getSession()).data.session?.access_token}`,
-        },
-        body: JSON.stringify({
-          productIds: [product.id],
-        }),
-      }
-    );
-
-    const res = await batchPackRoute(req, { params: { workspaceId } });
-    expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toBe("application/zip");
-
-    const zipBuffer = Buffer.from(await res.arrayBuffer());
-    const zip = await JSZip.loadAsync(zipBuffer);
-
-    const files = Object.keys(zip.files);
-    const subfolderName = files[0].split("/")[0];
-    expect(subfolderName).toContain("aliexpress-10050012345");
-    expect(zip.file(`${subfolderName}/listing.txt`)).toBeTruthy();
-  });
-
   async function listingDataRequest(op: Awaited<ReturnType<typeof createOperator>> | null, workspaceId: string, body: unknown) {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     headers.Authorization = op
@@ -433,15 +365,15 @@ describe("Export API Routes (Seam D)", () => {
     const sheetsRes = await sheetsSyncRoute(sheetsReq, { params: { workspaceId } });
     expect([401, 403, 404]).toContain(sheetsRes.status);
 
-    // 2. Download pack
-    const packReq = new Request(
-      `http://localhost/api/workspaces/${workspaceId}/products/${product.id}/export/pack`,
-      {
-        method: "GET",
-        headers,
-      }
-    );
-    const packRes = await downloadPackRoute(packReq, { params: { workspaceId, productId: product.id } });
-    expect([401, 403, 404]).toContain(packRes.status);
+    // 2. Listing Export data: the other operator's own workspace id with this
+    // product's id (a foreign product) returns no row.
+    const { workspaceId: otherWorkspaceId } = await ensureWorkspace(otherOp.client);
+    const foreignRes = await listingDataRequest(otherOp, otherWorkspaceId, { productIds: [product.id] });
+    expect(foreignRes.status).toBe(200);
+    expect((await foreignRes.json()).rows).toEqual([]);
+
+    // 3. Listing Export data on this workspace id is refused.
+    const deniedRes = await listingDataRequest(otherOp, workspaceId, { productIds: [product.id] });
+    expect([401, 403, 404]).toContain(deniedRes.status);
   });
 });

@@ -1,5 +1,8 @@
 import type { Db } from "./errors";
 import type { JobRecord } from "./copywriting-service";
+// Circular with google-sheets-sync-service, but only functions are used at
+// call time, so module load order does not matter.
+import { isSheetEligible } from "./google-sheets-sync-service";
 
 /**
  * Per-product status for Catalog, the Studio rail and Sheets.
@@ -141,9 +144,10 @@ export async function loadStudioRailProducts(
 }
 
 /**
- * Live products for the Sheets page, each with the draft a sync would send
- * (latest approved, else latest) and all of its scenes. One query, whatever
- * the product count; batch Sheets sync narrows it with `filter`.
+ * Live products for the Sheets page, each with its latest approved draft (the
+ * only one a sync may send), its latest draft (display only), whether it may
+ * go to the sheet, and all of its scenes. One query, whatever the product
+ * count; batch Sheets sync narrows it with `filter`.
  */
 export async function loadSheetsProducts(
   db: Db,
@@ -175,9 +179,12 @@ export async function loadSheetsProducts(
 
   return (data ?? []).map(({ approved_draft, latest_draft, scene_variants, ...product }) => {
     const scenes = scene_variants ?? [];
+    const approvedDraft = firstOf<(typeof latest_draft)[number]>(approved_draft);
     return {
       ...product,
-      draft: firstOf<(typeof latest_draft)[number]>(approved_draft) ?? firstOf<(typeof latest_draft)[number]>(latest_draft),
+      approvedDraft,
+      latestDraft: firstOf<(typeof latest_draft)[number]>(latest_draft),
+      sheetEligible: isSheetEligible({ approvedDraft }),
       scenes,
       approvedScenesCount: scenes.filter((s) => Boolean(s.approved)).length,
     };

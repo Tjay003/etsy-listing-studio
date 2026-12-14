@@ -45,6 +45,7 @@ export async function POST(
       success: true,
       count: res.count,
       syncedIds: res.syncedIds,
+      skipped: res.skipped,
     });
   } catch (err: unknown) {
     return toHttpError(err);

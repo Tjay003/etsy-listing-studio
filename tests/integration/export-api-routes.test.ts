@@ -163,6 +163,41 @@ describe("Export API Routes (Seam D)", () => {
     expect(updatedProd?.last_synced_at).toBeTruthy();
   });
 
+  // The spec says 400; ValidationError maps to 422 in toHttpError, and the
+  // client only reads the message.
+  it("POST /export/sheets refuses a product whose draft is not approved (422, no webhook call)", async () => {
+    const { op, workspaceId, product, draft } = await createTestFixture();
+    await op.client
+      .from("listing_drafts")
+      .update({ review_status: "needs_review" })
+      .eq("id", draft!.id);
+
+    const webhookCalls: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : (input as any).url;
+      if (url.includes("script.google.com")) {
+        webhookCalls.push(url);
+        return new Response("{}", { status: 200 });
+      }
+      return originalFetch(input, init);
+    });
+
+    const req = new Request(`http://localhost/api/workspaces/${workspaceId}/export/sheets`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${(await op.client.auth.getSession()).data.session?.access_token}`,
+      },
+      body: JSON.stringify({ productId: product.id }),
+    });
+
+    const res = await sheetsSyncRoute(req, { params: { workspaceId } });
+    expect(res.status).toBe(422);
+    const json = await res.json();
+    expect(json.error).toBe("Approve this listing in Studio before sending it to Google Sheets.");
+    expect(webhookCalls).toHaveLength(0);
+  });
+
   it("POST /export/sheets/test validates connection to Google Apps Script webhook", async () => {
     const { op, workspaceId } = await createTestFixture();
 

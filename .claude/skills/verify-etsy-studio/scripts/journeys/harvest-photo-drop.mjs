@@ -54,6 +54,9 @@ export default async function ({ page, admin, shot, fact, photo, assert, sharp, 
     assert.ok(fs.existsSync(onDisk), `stored bytes exist on local disk: ${onDisk}`);
     const meta = await sharp(fs.readFileSync(onDisk)).metadata();
     fact(`stored:${img.r2_key}`, { bytes: fs.statSync(onDisk).size, format: meta.format, hasExif: Boolean(meta.exif) });
+    // The input photos carry EXIF (see photo() in drive.mjs); the stored ones must not.
+    assert.equal(meta.exif, undefined, "stored photo has no EXIF");
+    assert.equal(meta.width, 900, "stored photo keeps its pixel size");
   }
 
   await page.goto("/catalog");

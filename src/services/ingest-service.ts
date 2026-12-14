@@ -3,6 +3,7 @@ import type { Database, Json } from "@/lib/database.types";
 import { NotFoundError, UnsupportedImageSourceError, ValidationError } from "./errors";
 import { getStorageService } from "./storage-service";
 import { assertWorkspaceHasRoom } from "./storage-quota-service";
+import { cleanUploadedPhoto } from "./image-metadata-scrubber";
 import { normalizeSupplierImageUrl } from "@/lib/image-fetch";
 import { ilikeContainsFilter } from "@/lib/postgrest-search";
 import {
@@ -500,12 +501,16 @@ export async function ingestManualProduct(
     throw new ValidationError("At least one photo file is required for manual product ingestion");
   }
 
-  // A full Workspace must never get an empty product: check before any insert.
+  // An unreadable photo or a full Workspace must never leave an empty product:
+  // clean and check before any insert. One at a time, as decoding is memory-heavy.
+  const photos: Awaited<ReturnType<typeof cleanUploadedPhoto>>[] = [];
+  for (const file of files) photos.push(await cleanUploadedPhoto(file.buffer));
+
   const storage = getStorageService();
   await assertWorkspaceHasRoom(
     storage,
     workspaceId,
-    files.reduce((sum, f) => sum + f.buffer.byteLength, 0)
+    photos.reduce((sum, p) => sum + p.buffer.byteLength, 0)
   );
 
   // Atomically assign next item number
@@ -560,13 +565,13 @@ export async function ingestManualProduct(
   }> = [];
 
   for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    const r2Key = rawImageKey(workspaceId, product.id, i, file.filename);
+    const photo = photos[i];
+    const r2Key = rawImageKey(workspaceId, product.id, i, files[i].filename, photo.ext);
 
     await storage.upload({
       key: r2Key,
-      body: file.buffer,
-      contentType: file.contentType || "image/jpeg",
+      body: photo.buffer,
+      contentType: photo.contentType,
     });
 
     imageRows.push({
@@ -631,10 +636,11 @@ function rawImageKey(
   workspaceId: string,
   productId: string,
   sortIndex: number,
-  filename: string
+  filename: string,
+  ext: string
 ): string {
-  const cleanFilename = filename.replace(/[^a-zA-Z0-9._-]/g, "_");
-  return `workspaces/${workspaceId}/products/${productId}/raw/${sortIndex}_${cleanFilename}`;
+  const cleanName = filename.replace(/\.[^.]*$/, "").replace(/[^a-zA-Z0-9._-]/g, "_");
+  return `workspaces/${workspaceId}/products/${productId}/raw/${sortIndex}_${cleanName}.${ext}`;
 }
 
 export interface AddManualProductImageParams {
@@ -682,11 +688,12 @@ export async function addManualProductImage(
     sortIndex = last ? (last.sort_index as number) + 1 : 0;
   }
 
-  const r2Key = rawImageKey(workspaceId, productId, sortIndex, file.filename);
+  const photo = await cleanUploadedPhoto(file.buffer);
+  const r2Key = rawImageKey(workspaceId, productId, sortIndex, file.filename, photo.ext);
   await getStorageService().upload({
     key: r2Key,
-    body: file.buffer,
-    contentType: file.contentType || "image/jpeg",
+    body: photo.buffer,
+    contentType: photo.contentType,
   });
 
   const { data: image, error: insertErr } = await db

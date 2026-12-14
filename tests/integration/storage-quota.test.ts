@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createOperator, adminClient } from "../helpers/operators";
+import { createBaseJpeg } from "../helpers/synthetic-images";
 import { ensureWorkspace } from "@/services/workspace-service";
 import { listShopProfiles } from "@/services/shop-profile-service";
 import { ingestAliExpressProduct, ingestManualProduct } from "@/services/ingest-service";
@@ -96,7 +97,7 @@ describe("per-Workspace storage quota (local Supabase)", () => {
         workspaceId,
         shopProfileId: shop!.id,
         title: "Should not exist",
-        files: [{ filename: "a.jpg", buffer: Buffer.alloc(10), contentType: "image/jpeg" }],
+        files: [{ filename: "a.jpg", buffer: await createBaseJpeg(), contentType: "image/jpeg" }],
       })
     ).rejects.toBeInstanceOf(StorageQuotaExceededError);
 

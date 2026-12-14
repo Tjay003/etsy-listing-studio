@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createOperator } from "../helpers/operators";
+import { createBaseJpeg } from "../helpers/synthetic-images";
 import { ensureWorkspace } from "@/services/workspace-service";
 import { listShopProfiles } from "@/services/shop-profile-service";
 import { POST as ingestRoute } from "@/app/api/workspaces/[workspaceId]/products/ingest/route";
@@ -158,8 +159,7 @@ describe("Product API Routes (Seam C)", () => {
     formData.append("shopProfileId", shop.id);
     formData.append("title", "Raw Artisan Bowl");
     formData.append("notes", "Hand carved teak wood");
-    // The route sniffs the bytes, so the photo needs a real JPEG signature.
-    const blob1 = new Blob([new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46])], {
+    const blob1 = new Blob([new Uint8Array(await createBaseJpeg())], {
       type: "image/jpeg",
     });
     formData.append("files", blob1, "bowl_top.jpg");

@@ -262,7 +262,7 @@ export default async function ({ page, admin, shot, fact, photo, assert, sharp, 
   await page.getByRole("heading", { name: "Catalog & Ingest" }).waitFor();
   const row = page.getByRole("row").filter({ hasText: title });
   await row.waitFor();
-  await row.getByRole("button", { name: `Select #${String(product.item_number).padStart(3, "0")}` }).click();
+  await row.getByRole("checkbox", { name: `Select #${String(product.item_number).padStart(3, "0")}` }).click();
   const toolbar = page.getByTestId("catalog-oneshot-toolbar");
   await toolbar.getByText("1 selected").waitFor();
   const exportButton = toolbar.getByRole("button", { name: "Export listings (.zip)" });

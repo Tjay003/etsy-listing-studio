@@ -12,13 +12,15 @@
     "test": "vitest run",
     "test:unit": "vitest run --no-cache tests/unit",
     "check": "pnpm lint && pnpm typecheck && pnpm extension:check && pnpm test:unit",
+    "check:ship": "node scripts/check-ship.mjs",
+    "prepare": "git config core.hooksPath .githooks || exit 0",
     "jobs": "tsx src/cli/jobs.ts",
     "jobs:worker": "tsx src/cli/worker.ts",
     "db:start": "supabase start",
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
     "db:migrate:local": "supabase migration up --local",
-    "db:types": "supabase gen types typescript --local > src/lib/database.types.ts"
+    "db:types": "node scripts/db-types.mjs"
   },
   "engines": {
     "node": ">=22"
@@ -40,6 +42,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/eslintrc": "^3.0.0",
     "@types/node": "^20.19.43",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
@@ -50,12 +53,12 @@
     "eslint-config-next": "15.5.29",
     "playwright": "^1.66.0",
     "postcss": "^8.5.32",
+    "prettier": "3.10.3",
     "supabase": "^3.1.0",
     "tailwindcss": "3",
     "tsx": "^4.23.15",
     "typescript": "^5.6.3",
-    "vitest": "^2.1.9",
-    "@eslint/eslintrc": "^3.0.0"
+    "vitest": "^2.1.9"
   },
   "pnpm": {
     "overrides": {

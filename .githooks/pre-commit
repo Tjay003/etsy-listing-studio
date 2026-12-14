@@ -1,0 +1,2 @@
+#!/bin/sh
+corepack pnpm lint && corepack pnpm typecheck && corepack pnpm extension:check && corepack pnpm test:unit

@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Drives one mapped feature in a real browser and saves evidence.
 //   node .claude/skills/verify-etsy-studio/scripts/drive.mjs <feature>   (feature = a file in ./journeys)
+//   node .claude/skills/verify-etsy-studio/scripts/drive.mjs all         (every journey, one PASS/FAIL line each)
 //   VERIFY_HEADED=1 to watch it.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -16,8 +18,9 @@ import { runDoctor } from "./doctor.mjs";
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const feature = process.argv[2];
 const journeys = fs.readdirSync(path.join(HERE, "journeys")).map((f) => f.replace(/\.mjs$/, ""));
+if (feature === "all") process.exit(driveAll() ? 0 : 1);
 if (!feature || !journeys.includes(feature)) {
-  console.error(`Usage: drive.mjs <feature>\nFeatures: ${journeys.join(", ")}`);
+  console.error(`Usage: drive.mjs <feature>|all\nFeatures: ${journeys.join(", ")}`);
   process.exit(2);
 }
 
@@ -106,3 +109,21 @@ if (problems.length) console.log(`Browser problems (${problems.length}):\n  ${pr
 console.log(`\nEvidence: ${dir}`);
 for (const f of listFiles(dir)) console.log(`  ${path.relative(dir, f)}`);
 process.exit(ok ? 0 : 1);
+
+/** Runs every journey in its own process. Prints the full output of the ones that fail. */
+function driveAll() {
+  // These use the newest product, so each must follow the one that prepares it. The rest make their own data.
+  const first = [
+    "harvest-photo-drop", "catalog-details-and-trash", "studio-copywriter-queue", "studio-approve-price",
+    "studio-approve-export", "sheets-approved-resync",
+  ];
+  const failed = [];
+  for (const name of [...first, ...journeys.filter((j) => !first.includes(j))]) {
+    const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), name], { encoding: "utf8" });
+    const ok = run.status === 0;
+    if (!ok) failed.push(name);
+    console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : `\n${run.stdout}${run.stderr}`}`);
+  }
+  console.log(`${journeys.length - failed.length} of ${journeys.length} journeys passed${failed.length ? `. Failed: ${failed.join(", ")}` : ""}`);
+  return failed.length === 0;
+}

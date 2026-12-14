@@ -13,8 +13,11 @@ The harness is four Node scripts plus one journey file per feature. All commands
 node .claude/skills/verify-etsy-studio/scripts/launch.mjs            # start + doctor
 node .claude/skills/verify-etsy-studio/scripts/doctor.mjs            # is it worth driving?
 node .claude/skills/verify-etsy-studio/scripts/drive.mjs <feature>   # drive one journey, save evidence
+node .claude/skills/verify-etsy-studio/scripts/drive.mjs all         # drive every journey, one PASS/FAIL line each
 node .claude/skills/verify-etsy-studio/scripts/cleanup.mjs [--purge] # stop what launch started
 ```
+
+Before a merge, run `corepack pnpm check:ship`: launch, generated types check, every journey, cleanup, integration tests. A hand-picked set of journeys is not enough; PR #22 broke one that was not picked.
 
 ## Safety and isolation (read first)
 
@@ -56,8 +59,10 @@ Its only write: it creates `verify-operator@studio.local` if missing. `drive.mjs
 | `harvest-photo-drop` | /harvest photo dropzone → product → /catalog → /studio | nothing |
 | `catalog-details-and-trash` | /catalog Details modal, Move to Trash, Trash filter, Restore | a product (run harvest first) |
 | `catalog-delete-forever` | /harvest two products → /catalog Move to Trash → Trash filter → Delete forever (Cancel, then confirm) → row, files and usage gone | nothing (creates its own products) |
+| `catalog-trash-then-filter` | /catalog Move to Trash → Trash filter while the list is still refreshing → product is there | nothing (creates its own product) |
 | `studio-copywriter-queue` | /studio/[id] Regenerate vision copy → queued job | a product with no active copy job |
 | `studio-approve-export` | /harvest photo → /studio/[id] Batch Drop scenes, Gallery order (Move earlier), Alt text, typed price, Approve, `Pack (.zip)` (browser-built `listing.xlsx` + `images/`) → /catalog select → `Export listings (.zip)` | nothing (creates its own product) |
+| `studio-approve-price` | /studio/[id] Approve on a product with no price → no price is invented → /catalog, /sheets | a product (run harvest first) |
 | `sheets-approved-resync` | /sheets Needs approval row → /studio/[id] Approve → re-sync toast → /sheets Approved + pending | a product (run `studio-approve-export` first) |
 | `sheets-script-version` | /sheets Test connection → v3 update notice → script window → Script v4 | nothing (Google's reply is mocked) |
 | `scrubber` | /scrubber (sidebar "Cleaner") upload → audit → download clean file | nothing |
@@ -66,6 +71,8 @@ Its only write: it creates `verify-operator@studio.local` if missing. `drive.mjs
 | `storage-full` | /harvest with the Workspace at its 2 GB quota → Storage full alert → Go to Trash → /catalog?status=trashed | nothing (fills and restores the usage counter itself) |
 
 `VERIFY_HEADED=1` shows the browser. Journeys use Playwright (`playwright` devDependency, Chromium from `pnpm exec playwright install chromium`).
+
+`drive.mjs all` picks up new journey files by itself. If a journey uses the newest product instead of making its own, add it to the `first` list in `drive.mjs`, after the one that prepares that product.
 
 To add a journey, create `scripts/journeys/<feature>.mjs` that exports `default async function (ctx)`. Optionally `export const email = ADMIN_EMAIL` to act as the admin. `ctx` provides:
 - `page`: Playwright, with `baseURL` set

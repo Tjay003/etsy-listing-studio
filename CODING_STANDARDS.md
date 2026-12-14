@@ -18,3 +18,6 @@ Read during `/code-review`. Keep rules concise and judgement-based; mechanical s
 
 ## 5. Validator Pattern Precision
 - Banned-phrase regexes in `BUYER_COPY_BANNED_PATTERNS` (`src/lib/domain/contracts.ts`) must be context-anchored so legitimate buyer-facing specs (e.g., `"tools not provided"`) are not falsely rejected. Pair every new pattern with both a positive (allowed) and negative (blocked) assertion in `tests/unit/contracts.test.ts`.
+
+## 6. Journeys Follow the UI
+- When a change alters a role, label or visible text, search `.claude/skills/verify-etsy-studio/scripts/journeys` for the old one and update it in the same change.

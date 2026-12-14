@@ -2,7 +2,7 @@
 
 ## System Brief (Anti-Drift)
 - **What we are building:** **Etsy Listing Studio** — a multi-tenant Etsy seller workspace that turns supplier URLs/photos into verified, metadata-clean, SEO-ready Etsy listings and scene assets.
-- **Core Pipeline:** `Harvest (Chrome Extension / Photo Drop)` → `Catalog (Bulk Queue & Status)` → `Studio (AI Copywriter + Free I2I Prompt Pack / Scene Studio + Sharp Metadata Scrub)` → `Export (Google Sheets Sync + Listing Pack ZIP)`.
+- **Core Pipeline:** `Harvest (Chrome Extension / Photo Drop)` → `Catalog (Bulk Queue & Status)` → `Studio (AI Copywriter + Free I2I Prompt Pack / Scene Studio + Sharp Metadata Scrub)` → `Export (Google Sheets Sync + browser-built Listing Export ZIP)`.
 - **Non-Negotiable Invariants:**
   1. **Zero-hallucination grounding:** AI copy & scene prompts must inspect the 48-tile Sharp contact sheet + specs (`cli_queue` `$0` local CLI first, `direct_api` optional).
   2. **Clean assets:** All uploaded/generated scenes pass through `sharp` EXIF/C2PA metadata stripping (`image-metadata-scrubber.ts`).
@@ -46,5 +46,6 @@ corepack pnpm check        # Pre-push gate: lint, typecheck, extension:check, te
 - **Fast test loop:** Run targeted `npx vitest run tests/unit/<file>.test.ts` during edits before running the full `corepack pnpm test:unit` suite.
 - **Brave `/browser` bridge**: Sync `%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data\DevToolsActivePort` to `%LOCALAPPDATA%\Google\Chrome\User Data\DevToolsActivePort` before invoking `/browser`.
 - **Function time limits (Vercel)**: Provider and ZIP routes export `maxDuration = 300` + `runtime = "nodejs"`; provider fetches abort at 240 s (`src/lib/provider-timeout.ts`, override `PROVIDER_TIMEOUT_MS`). 300 s is the Hobby maximum with Fluid compute (Pro allows up to 800 s). The project lives under the `jemuzus-projects` Vercel team scope; its plan was not confirmed (the Vercel MCP needs team access). Check it before raising the limit.
+- **Apps Script template (v4)**: Columns 1-13 are fixed; Drive link and Alt Texts are found by header. Operators update their script by hand, so payload changes must keep the frozen v3 script working (`tests/fixtures/apps-script-v3.gs.txt`, run in `tests/helpers/apps-script-sandbox.ts`). Drive photos need `STORAGE_LINK_SECRET` (32+ characters) in Vercel; without it, sync still works but sends no photos.
 - **Subagent worktrees (Windows)**: Keep `Role` names short (`T02`, `T03`) when using `Workspace: "share"` so paths stay under Windows `MAX_PATH` (260 chars).
 - **Migrations**: Source of truth is `supabase/migrations/` (run `corepack pnpm db:migrate:local` after adding files).

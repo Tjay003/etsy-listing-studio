@@ -17,6 +17,8 @@ export const SCHEMA_COLUMNS: SchemaColumn[] = [
   { key: "quotation_price", header: "Quotation Price" },
   { key: "folder_name", header: "Folder Name" },
   { key: "last_synced", header: "Last Synced" },
+  { key: "drive_folder", header: "Photos (Drive)" },
+  { key: "alt_texts", header: "Alt Texts" },
 ];
 
 export const STATUS_OPTIONS = [
@@ -30,11 +32,13 @@ export const STATUS_OPTIONS = [
 export type ListingStatusOption = (typeof STATUS_OPTIONS)[number];
 
 /**
- * Google Apps Script v3 template with interactive table layout (checkboxes, status dropdown, exact column order).
+ * Google Apps Script v4 template: the interactive table (checkboxes, status dropdown, exact column order) plus
+ * photos saved to Google Drive. Columns 1-13 are the v3 layout and must not move: Operators update at their own
+ * pace, and a v3 script (frozen in `tests/fixtures/apps-script-v3.gs.txt`) must keep working with today's payload.
  */
 export const GOOGLE_APPS_SCRIPT_TEMPLATE = `/**
  * ==============================================================================
- * Etsy Listing Studio — Google Sheets Webhook Script (v3 — Interactive Table)
+ * Etsy Listing Studio — Google Sheets Webhook Script (v4 — Interactive Table + Drive Photos)
  * ==============================================================================
  * 
  * COLUMN ORDER:
@@ -51,6 +55,11 @@ export const GOOGLE_APPS_SCRIPT_TEMPLATE = `/**
  * 11. Quotation Price (Selling Price)
  * 12. Folder Name (Local Product Folder / Slug)
  * 13. Last Synced (Sync Timestamp)
+ * 14. Photos (Drive) (Link to the product's Google Drive photo folder)
+ * 15. Alt Texts (One line per photo, numbered like the photo files)
+ * 
+ * FIRST TIME OR UPDATING FROM v3: pick "authorizeDrive" in the function list above,
+ * click Run and allow access, so this script can save photos to your Google Drive.
  * 
  * FEATURES:
  * - Interactive Tickboxes: Column 4 has native clickable checkboxes.
@@ -63,9 +72,19 @@ export const GOOGLE_APPS_SCRIPT_TEMPLATE = `/**
  *   without duplicating rows.
  * - In-Order Insertion: Inserting missing numbers (e.g. 6 when 7 exists) places them
  *   in exact numerical order (above 7).
+ * - Photos in Google Drive: Saves each product's photos, in gallery order, to
+ *   "Etsy Listing Studio Photos / <shop> / <item>" and links the folder in the sheet.
+ * - Safe Column Upgrade: Missing columns are added to the right. Yours never move.
  * - Automatic Sorting: Keeps all listings sorted 1, 2, 3, 4, 5... ascending per tab.
  * ==============================================================================
  */
+
+// Run this once by hand (pick it in the function list, then click Run). Google then
+// asks for permission to save photos to your Drive. It changes nothing.
+function authorizeDrive() {
+  DriveApp.getRootFolder();
+  UrlFetchApp.getRequest("https://www.google.com");
+}
 
 function doPost(e) {
   var lock = LockService.getScriptLock();
@@ -117,6 +136,7 @@ function doGet(e) {
   return ContentService.createTextOutput(
     JSON.stringify({
       status: "online",
+      version: 4,
       message: "Etsy Listing Studio Interactive Webhook is active and ready."
     })
   ).setMimeType(ContentService.MimeType.JSON);
@@ -135,8 +155,16 @@ var SCHEMA_COLUMNS = [
   { key: "aliexpress_price", header: "Aliexpress Price" },
   { key: "quotation_price", header: "Quotation Price" },
   { key: "folder_name", header: "Folder Name" },
-  { key: "last_synced", header: "Last Synced" }
+  { key: "last_synced", header: "Last Synced" },
+  { key: "drive_folder", header: "Photos (Drive)" },
+  { key: "alt_texts", header: "Alt Texts" }
 ];
+
+// Columns 1-13 have fixed positions. The ones after them are found by their header.
+var CORE_COLUMN_COUNT = 13;
+
+var DRIVE_ROOT_NAME = "Etsy Listing Studio Photos";
+var DRIVE_ROOT_PROPERTY = "drive_root_folder_id";
 
 var STATUS_OPTIONS = ["Draft", "Approved", "Published", "Archived", "Rejected"];
 
@@ -201,6 +229,10 @@ function processListingSync(spreadsheet, payload) {
     ensureHeaderRow(sheet);
     var res = syncSingleItem(sheet, item);
     res.sheet_name = sheet.getName();
+    // The row is already written, so a Drive problem can never lose it.
+    if (Array.isArray(item.photos)) {
+      res.drive = savePhotosAndLink(sheet, res.row, item);
+    }
     results.push(res);
     modifiedSheets[sheet.getName()] = sheet;
   }
@@ -242,7 +274,37 @@ function ensureHeaderRow(sheet) {
     sheet.setColumnWidth(11, 110); // Quotation Price
     sheet.setColumnWidth(12, 160); // Folder Name
     sheet.setColumnWidth(13, 150); // Last Synced
+    sheet.setColumnWidth(14, 130); // Photos (Drive)
+    sheet.setColumnWidth(15, 320); // Alt Texts
+    return;
   }
+
+  // An older sheet: add only the headers it lacks, to the right of everything in it.
+  var existing = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var nextCol = lastCol + 1;
+  for (var i = 0; i < SCHEMA_COLUMNS.length; i++) {
+    var isCore = i < CORE_COLUMN_COUNT;
+    if (isCore ? i < lastCol : existing.indexOf(SCHEMA_COLUMNS[i].header) !== -1) continue;
+
+    if (nextCol > sheet.getMaxColumns()) {
+      sheet.insertColumnsAfter(sheet.getMaxColumns(), 1);
+    }
+    var cell = sheet.getRange(1, nextCol);
+    cell.setValues([[SCHEMA_COLUMNS[i].header]]);
+    cell.setFontWeight("bold");
+    cell.setBackground("#1e293b");
+    cell.setFontColor("#ffffff");
+    if (!isCore) {
+      sheet.setColumnWidth(nextCol, SCHEMA_COLUMNS[i].key === "alt_texts" ? 320 : 130);
+    }
+    nextCol++;
+  }
+}
+
+// Position of a column after the first 13, by key.
+function findColumn(sheet, key) {
+  var header = SCHEMA_COLUMNS.filter(function(col) { return col.key === key; })[0].header;
+  return sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].indexOf(header) + 1;
 }
 
 function parseNumericItemNumber(val) {
@@ -271,6 +333,7 @@ function isItemNumberMatch(valA, valB) {
   return false;
 }
 
+// Columns 1-13. Alt texts and the Drive link are written by writeItemRow and savePhotosAndLink.
 function formatItemRow(sheet, item) {
   var idVal = item.id || item.item_number || "";
   var titleVal = item.sourceTitle || item.scrapedTitle || item.title || "";
@@ -303,17 +366,21 @@ function formatItemRow(sheet, item) {
   ];
 }
 
+function writeItemRow(sheet, row, rowValues, item) {
+  sheet.getRange(row, 1, 1, rowValues.length).setValues([rowValues]);
+  sheet.getRange(row, findColumn(sheet, "alt_texts")).setValues([[item.alt_texts || ""]]);
+  applyRowValidation(sheet, row);
+}
+
 function syncSingleItem(sheet, item) {
   var itemNum = item.id || item.item_number || "";
   var targetNumeric = parseNumericItemNumber(itemNum);
   var rowValues = formatItemRow(sheet, item);
-  var numCols = rowValues.length;
 
   var lastRow = sheet.getLastRow();
 
   if (lastRow <= 1) {
-    sheet.getRange(2, 1, 1, numCols).setValues([rowValues]);
-    applyRowValidation(sheet, 2);
+    writeItemRow(sheet, 2, rowValues, item);
     return { action: "inserted", row: 2, item_number: itemNum };
   }
 
@@ -323,8 +390,7 @@ function syncSingleItem(sheet, item) {
     var existingVal = dataRange[i][0];
     if (isItemNumberMatch(existingVal, itemNum)) {
       var targetRow = i + 2;
-      sheet.getRange(targetRow, 1, 1, numCols).setValues([rowValues]);
-      applyRowValidation(sheet, targetRow);
+      writeItemRow(sheet, targetRow, rowValues, item);
       return { action: "updated", row: targetRow, item_number: itemNum };
     }
   }
@@ -340,15 +406,116 @@ function syncSingleItem(sheet, item) {
 
   if (insertRowIndex !== -1) {
     sheet.insertRowBefore(insertRowIndex);
-    sheet.getRange(insertRowIndex, 1, 1, numCols).setValues([rowValues]);
-    applyRowValidation(sheet, insertRowIndex);
+    writeItemRow(sheet, insertRowIndex, rowValues, item);
     return { action: "inserted_in_order", row: insertRowIndex, item_number: itemNum };
   } else {
     var newRow = lastRow + 1;
-    sheet.getRange(newRow, 1, 1, numCols).setValues([rowValues]);
-    applyRowValidation(sheet, newRow);
+    writeItemRow(sheet, newRow, rowValues, item);
     return { action: "appended", row: newRow, item_number: itemNum };
   }
+}
+
+function savePhotosAndLink(sheet, row, item) {
+  try {
+    var drive = syncPhotosToDrive(item, item.shop_name);
+    if (drive.url) {
+      sheet.getRange(row, findColumn(sheet, "drive_folder"))
+        .setFormula('=HYPERLINK("' + drive.url + '","Open photos")');
+    }
+    return { saved: drive.saved, renamed: drive.renamed, trashed: drive.trashed, failed: drive.failed };
+  } catch (err) {
+    return { saved: 0, renamed: 0, trashed: 0, failed: item.photos.length, error: err.toString() };
+  }
+}
+
+// First folder with this name that is not in the trash, or null.
+function findFolder(parent, name) {
+  var matches = parent.getFoldersByName(name);
+  while (matches.hasNext()) {
+    var folder = matches.next();
+    if (!folder.isTrashed()) return folder;
+  }
+  return null;
+}
+
+function getDriveRoot() {
+  var props = PropertiesService.getScriptProperties();
+  var cachedId = props.getProperty(DRIVE_ROOT_PROPERTY);
+  if (cachedId) {
+    try {
+      var cached = DriveApp.getFolderById(cachedId);
+      if (!cached.isTrashed()) return cached;
+    } catch (err) {}
+  }
+  var myDrive = DriveApp.getRootFolder();
+  var root = findFolder(myDrive, DRIVE_ROOT_NAME) || myDrive.createFolder(DRIVE_ROOT_NAME);
+  props.setProperty(DRIVE_ROOT_PROPERTY, root.getId());
+  return root;
+}
+
+// Makes the product's Drive folder match item.photos. Each saved file keeps its
+// photo id in the file description, so a moved photo is renamed, not downloaded
+// again. Files without a photo id are yours and are never touched.
+function syncPhotosToDrive(item, shopName) {
+  var result = { url: "", saved: 0, renamed: 0, trashed: 0, failed: 0 };
+  var root = getDriveRoot();
+  var shopLabel = String(shopName || "Listings");
+  var shopFolder = findFolder(root, shopLabel) || root.createFolder(shopLabel);
+  var folderName = String(item.photo_folder || item.folder_name || item.id);
+  var folder = findFolder(shopFolder, folderName);
+  if (!folder) {
+    if (item.photos.length === 0) return result;
+    folder = shopFolder.createFolder(folderName);
+  }
+  result.url = folder.getUrl();
+
+  var wanted = {};
+  item.photos.forEach(function(photo) { wanted[photo.variant_id] = photo; });
+
+  var present = {};
+  var isPhotoId = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+  var files = folder.getFiles();
+  while (files.hasNext()) {
+    var file = files.next();
+    var photoId = file.getDescription() || "";
+    if (file.isTrashed() || !isPhotoId.test(photoId)) continue;
+    if (!wanted[photoId] || present[photoId]) {
+      file.setTrashed(true);
+      result.trashed++;
+      continue;
+    }
+    present[photoId] = true;
+    if (file.getName() !== wanted[photoId].file_name) {
+      file.setName(wanted[photoId].file_name);
+      result.renamed++;
+    }
+  }
+
+  var missing = item.photos.filter(function(photo) { return !present[photo.variant_id]; });
+  if (missing.length === 0) return result;
+
+  var responses;
+  try {
+    responses = UrlFetchApp.fetchAll(missing.map(function(photo) {
+      return { url: photo.url, muteHttpExceptions: true };
+    }));
+  } catch (err) {
+    result.failed = missing.length;
+    return result;
+  }
+
+  for (var i = 0; i < missing.length; i++) {
+    try {
+      if (responses[i].getResponseCode() !== 200) throw new Error("Photo not available");
+      var blob = responses[i].getBlob();
+      if (String(blob.getContentType()).indexOf("image/") !== 0) throw new Error("Not an image");
+      folder.createFile(blob.setName(missing[i].file_name)).setDescription(missing[i].variant_id);
+      result.saved++;
+    } catch (err) {
+      result.failed++;
+    }
+  }
+  return result;
 }
 
 function applyRowValidation(sheet, row) {
@@ -385,6 +552,7 @@ function applyColumnFormatting(sheet) {
     sheet.getRange(2, 4, numRows, 1).setHorizontalAlignment("center");
     sheet.getRange(2, 5, numRows, 1).setHorizontalAlignment("center");
     sheet.getRange(2, 10, numRows, 2).setHorizontalAlignment("right");
+    sheet.getRange(2, findColumn(sheet, "alt_texts"), numRows, 1).setWrap(true);
   } catch (err) {}
 }
 

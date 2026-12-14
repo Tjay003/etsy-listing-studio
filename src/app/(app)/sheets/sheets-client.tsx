@@ -100,6 +100,8 @@ export function SheetsClientView({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [testingWebhook, setTestingWebhook] = useState(false);
+  // Version the deployed script reported in the last connection test; null = not tested.
+  const [scriptVersion, setScriptVersion] = useState<number | null>(null);
   const [syncingAll, setSyncingAll] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [downloadingBatch, setDownloadingBatch] = useState(false);
@@ -111,6 +113,7 @@ export function SheetsClientView({
   useEffect(() => {
     setWebhookUrlInput(activeShop?.google_sheets_webhook_url || "");
     setIsEditingWebhook(false);
+    setScriptVersion(null);
   }, [activeShop?.id, activeShop?.google_sheets_webhook_url]);
 
   const isWebhookConfigured = Boolean(activeShop?.google_sheets_webhook_url?.trim());
@@ -142,7 +145,7 @@ export function SheetsClientView({
     navigator.clipboard.writeText(scriptTemplate);
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 2500);
-    showToast("Google Apps Script v3 template copied to clipboard!");
+    showToast("Google Apps Script v4 template copied to clipboard!");
   };
 
   // Save webhook URL handler
@@ -167,6 +170,7 @@ export function SheetsClientView({
     }
 
     setTestingWebhook(true);
+    setScriptVersion(null);
     try {
       const res = await fetch(`/api/workspaces/${workspaceId}/export/sheets/test`, {
         method: "POST",
@@ -175,7 +179,10 @@ export function SheetsClientView({
       });
       const data = await res.json();
       if (data.ok) {
-        showToast("Webhook connected! Google Sheets replied online.");
+        // Scripts before v4 do not report a version.
+        const version = typeof data.scriptVersion === "number" ? data.scriptVersion : 3;
+        setScriptVersion(version);
+        showToast(`Webhook connected! Script v${version}.`);
       } else {
         showToast(`Connection test failed: ${data.message || data.error || "Unknown error"}`);
       }
@@ -245,6 +252,7 @@ export function SheetsClientView({
         router.refresh();
       } else {
         showToast(`Batch sync failed: ${data.error || "Unknown error"}`);
+        if (data.count > 0) router.refresh();
       }
     } catch (err: any) {
       showToast(`Batch sync error: ${err.message}`);
@@ -305,6 +313,23 @@ export function SheetsClientView({
       setBatchProgress(null);
     }
   };
+
+  const scriptVersionNote =
+    scriptVersion === null ? null : (
+      <p role="status" className="text-xs text-ink">
+        {scriptVersion >= 4 ? (
+          <span className="font-bold">Script v{scriptVersion}</span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setIsModalOpen(true)}
+            className="text-left font-bold text-accent-text underline underline-offset-2 focus-ring cursor-pointer"
+          >
+            Script v{scriptVersion} – update to save photos to Google Drive
+          </button>
+        )}
+      </p>
+    );
 
   return (
     <div className="flex flex-col gap-6 max-w-7xl mx-auto w-full">
@@ -370,6 +395,7 @@ export function SheetsClientView({
               <p className="text-xs text-muted truncate font-mono">
                 {activeShop.google_sheets_webhook_url}
               </p>
+              {scriptVersionNote}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-line/30">
                 <button
                   type="button"
@@ -417,7 +443,7 @@ export function SheetsClientView({
                     <span className="w-5 h-5 shrink-0 rounded-full border border-line bg-ok-bg text-ok-fg flex items-center justify-center font-mono text-[10px] font-bold">
                       ✓
                     </span>
-                    <span className="font-medium text-ink">1. Copy Apps Script v3 template</span>
+                    <span className="font-medium text-ink">1. Copy Apps Script v4 template</span>
                   </div>
                   <button
                     type="button"
@@ -464,6 +490,8 @@ export function SheetsClientView({
                   {isPending ? "Saving..." : "Save"}
                 </button>
               </div>
+
+              {scriptVersionNote}
 
               {/* Step 4 Test Connection Button */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-line/30">
@@ -941,7 +969,7 @@ export function SheetsClientView({
         </div>
       </section>
 
-      {/* Google Apps Script v3 Template Modal */}
+      {/* Google Apps Script v4 Template Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
           <div className="relative w-full max-w-4xl max-h-[85vh] bg-card rounded-card border-2 border-line shadow-hard-lg flex flex-col overflow-hidden">
@@ -950,7 +978,7 @@ export function SheetsClientView({
               <div className="flex items-center gap-2">
                 <Code2 size={20} className="text-accent" />
                 <h3 className="font-display text-base font-bold text-ink">
-                  Google Apps Script v3 — Webhook Template
+                  Google Apps Script v4 — Webhook Template
                 </h3>
               </div>
               <div className="flex items-center gap-2">
@@ -974,14 +1002,25 @@ export function SheetsClientView({
             </div>
 
             {/* Modal Instructions */}
-            <div className="p-4 bg-bg border-b border-line text-xs text-muted flex flex-col gap-1">
-              <p className="font-semibold text-ink">Instructions:</p>
+            <div className="max-h-[40vh] shrink-0 overflow-y-auto p-4 bg-bg border-b border-line text-xs text-muted flex flex-col gap-1">
+              <p className="font-semibold text-ink">First-time setup:</p>
               <ol className="list-decimal list-inside space-y-0.5">
                 <li>In your Google Sheet, go to <strong>Extensions &gt; Apps Script</strong>.</li>
                 <li>Paste this entire script, replacing everything in <code>Code.gs</code>, then click <strong>Save</strong> (Ctrl+S).</li>
+                <li>In the function list at the top, pick <strong><code>authorizeDrive</code></strong> and click <strong>Run</strong>. Allow access to Google Drive when Google asks.</li>
                 <li>Click <strong>Deploy &gt; New deployment</strong>, select type <strong>Web app</strong>.</li>
                 <li>Set <em>Execute as</em>: <strong>Me</strong>, and <em>Who has access</em>: <strong>Anyone</strong>.</li>
-                <li>Copy the resulting Web App URL and paste it into the Web App URL box above.</li>
+                <li>Copy the resulting Web App URL and paste it into the Web App URL box on this page.</li>
+              </ol>
+              <p className="mt-2 font-semibold text-ink">Updating from v3:</p>
+              <ol className="list-decimal list-inside space-y-0.5">
+                <li>Click <strong>Copy Code</strong> in this window.</li>
+                <li>Open your Google Sheet → <strong>Extensions › Apps Script</strong>.</li>
+                <li>Select everything in <code>Code.gs</code>, paste, and click <strong>Save</strong>.</li>
+                <li>In the function list at the top, pick <strong><code>authorizeDrive</code></strong> and click <strong>Run</strong>. Allow access to Google Drive when Google asks. This happens once.</li>
+                <li>Click <strong>Deploy › Manage deployments</strong>, then the pencil icon on your web app. Under <strong>Version</strong>, choose <strong>New version</strong>, then click <strong>Deploy</strong>. Your Web App URL stays the same, so nothing changes in this app.</li>
+                <li>If you chose <strong>New deployment</strong> instead, copy the new Web App URL and paste it into the Web App URL box on this page.</li>
+                <li>Click <strong>Test connection</strong>. It should say &quot;Script v4&quot;.</li>
               </ol>
             </div>
 

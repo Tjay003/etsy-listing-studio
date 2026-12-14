@@ -12,8 +12,7 @@
 - **Primary repo**: `C:\Users\Tyrone James Bacolod\orca\projects\EtsyFullStack` (`main` → `https://github.com/Tjay003/etsy-listing-studio`)
 - **Production URL**: `https://etsy-listing-studio-eight.vercel.app` (Vercel project `etsy-listing-studio`)
 - **Next.js 15.5 / React 19**: route and page `params`/`searchParams`, `cookies()` and `createSupabaseServerClient()` are async (await them). Forms whose action can return an error need `onSubmit={submitKeepingEdits(action)}`, because React 19 resets a form after its action. ESLint 9 flat config (`eslint.config.mjs`).
-- **Node 22**: `package.json` `engines.node >=22`; CI (`.github/workflows/ci.yml`) runs Node 22 with lint, typecheck, extension check, unit, `pnpm build` (dummy public env) and a blocking `pnpm audit --prod --audit-level high`, plus an `integration` job (local Supabase CLI 3.1.0 + `pnpm test`). **TODO (owner):** set Node.js Version to 22.x in Vercel Project Settings → Build and Deployment (not done from the repo). Vercel reads `engines` first, and `>=22` may resolve to the newest major, so pin `22.x` there if Vercel warns.
-- **Active dev worktree**: `C:\Users\Tyrone James Bacolod\orca\workspaces\EtsyFullStack\megamouth` (`integration/etsy-fullstack-studio`, synced with `main`)
+- **Node 22**: `package.json` `engines.node >=22`; **GitHub CI is off** (`.github/workflows/ci.yml` is `disabled_manually`: jobs failed at startup, probably billing). The checks that run are the pre-commit hook (`.githooks/pre-commit`, turned on by `pnpm install`), `pnpm check:ship` before a merge, and Vercel's preview build. **TODO (owner):** set Node.js Version to 22.x in Vercel Project Settings → Build and Deployment (not done from the repo). Vercel reads `engines` first, and `>=22` may resolve to the newest major, so pin `22.x` there if Vercel warns.
 - **Remote Supabase**: `etsy-listing-studio` (`ilarsrfsrncnvtmanenf`, `ap-southeast-1`). Agents can run remote SQL/migrations via `npx supabase db push` (CLI is logged in) or the PAT in `~/.gemini/config/mcp_config.json` (restart `agy` if `mcp_config.json` was updated mid-session).
 - **Cloudflare R2**: Bucket `etsy-listing-studio-assets` (`8 MB` object / `8 GB` / `25,000` object free-tier guards).
 
@@ -23,12 +22,14 @@
 - **Copywriter (`cli_queue` default)**: Uses local `pnpm jobs:worker` (`src/cli/worker.ts`) with `agy -p` first (`claude -p` fallback) + 48-tile Sharp contact sheet at `$0` API cost. Production `direct_api` supports `GEMINI_API_KEY` and `OPENAI_API_KEY`.
 - **Storage**: Uses `LocalDiskStorageService` (`.scratch/local-storage/` served via `/api/storage/[...key]`) when Cloudflare `R2_*` env vars are unset; `MemoryStorageService` when `NODE_ENV=test`.
 
-## Local Dev Commands (in `main` / `megamouth`, PowerShell)
+## Local Dev Commands (PowerShell)
 ```powershell
 corepack pnpm db:start      # Local Supabase (127.0.0.1:55421, Mailpit 55424)
 corepack pnpm dev          # Next.js on http://localhost:3000
 corepack pnpm jobs:worker  # Local CLI worker (agy -> claude) for copywriting + scene.prompts
-corepack pnpm check        # Pre-push gate: lint, typecheck, extension:check, test:unit (what the pre-commit hook runs)
+corepack pnpm check        # What the pre-commit hook runs: lint, typecheck, extension:check, test:unit
+corepack pnpm check:ship   # Before every merge (needs Docker): all browser journeys, integration tests, generated types check
+node scripts/ship.mjs <branch>  # Merge the open PR, wait for production, remove the branch and its worktree
 ```
 - **Local Demo Account**: `demo@studio.local` (can use Magic Link on `/sign-in` and read it in Mailpit at `http://127.0.0.1:55424`).
 - **Chrome Extension**: Load unpacked from `extension/` in `chrome://extensions`. Sign in at `http://localhost:3000` to auto-sync session via `extension/studio-bridge.js`. Includes AliExpress 1-click/bulk harvest AND **Universal Product Clipper Side Panel** (`extension/sidepanel.html` + right-click *"Clip to Listing Studio"* context menu) for scanning specs/images or pasting `Ctrl+V` snips on any site.
@@ -50,5 +51,5 @@ corepack pnpm check        # Pre-push gate: lint, typecheck, extension:check, te
 - **Apps Script template (v4)**: Columns 1-13 are fixed; Drive link and Alt Texts are found by header. Operators update their script by hand, so payload changes must keep the frozen v3 script working (`tests/fixtures/apps-script-v3.gs.txt`, run in `tests/helpers/apps-script-sandbox.ts`). Drive photos need `STORAGE_LINK_SECRET` (32+ characters) in Vercel; without it, sync still works but sends no photos.
 - **Worker sandbox check**: agy updates itself and has loosened its defaults before. After an agy or claude update, or a change to `src/lib/cli-sandbox.ts`, run `corepack pnpm exec tsx scripts/check-worker-sandbox.mts [agy|claude]` (attacks the real CLI with the worker's flags). Bump `WORKER_PROTOCOL_VERSION` when worker safety changes, so old downloaded workers are refused.
 - **Subagent worktrees (Windows)**: Keep `Role` names short (`T02`, `T03`) when using `Workspace: "share"` so paths stay under Windows `MAX_PATH` (260 chars).
-- **Migrations**: Source of truth is `supabase/migrations/` (run `corepack pnpm db:migrate:local` after adding files). Latest two, both applied to production on 2026-12-14: `20261215000001_scene_variant_gallery_position_alt_text.sql` and `20261216000001_workspace_storage_usage.sql`.
+- **Migrations**: Source of truth is `supabase/migrations/` (run `corepack pnpm db:migrate:local` after adding files). `corepack pnpm exec supabase migration list` shows which ones production has. After a schema change, run `corepack pnpm db:types`.
 - **Storage maintenance**: `GET /api/cron/storage-maintenance` (Vercel Cron, 03:00 UTC, needs `CRON_SECRET`) deletes products in Trash for more than 30 days, then recounts storage usage. `?dryRun=1` changes nothing; `STORAGE_DELETE_DRY_RUN=true` turns all permanent deletes into log lines. Uploads stop at 2 GB per Workspace.

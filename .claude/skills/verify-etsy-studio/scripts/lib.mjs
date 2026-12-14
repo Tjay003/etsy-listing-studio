@@ -177,10 +177,15 @@ export function listFiles(dir) {
   });
 }
 
+/** Finds a user by email. Not listUsers: the local DB holds thousands of test users and it returns 1,000 at most. */
+export async function findUser(admin, email) {
+  const { data } = await admin.auth.admin.generateLink({ type: "recovery", email });
+  return data?.user ?? null;
+}
+
 /** Workspace owned by a verify user (provisioned on their first authenticated page load). */
 export async function workspaceIdFor(admin, email) {
-  const { data } = await admin.auth.admin.listUsers({ perPage: 1000 });
-  const user = data?.users?.find((u) => u.email === email);
+  const user = await findUser(admin, email);
   if (!user) throw new Error(`No auth user ${email}`);
   const { data: ws, error } = await admin.from("workspaces").select("id").eq("owner_id", user.id).limit(1).maybeSingle();
   if (error || !ws) throw new Error(`No workspace for ${email} (load any app page as that user first)`);
@@ -199,4 +204,22 @@ export async function newestProduct(admin, workspaceId) {
     .maybeSingle();
   if (!data) throw new Error("PRECONDITION: workspace has no live product. Drive harvest-photo-drop first.");
   return data;
+}
+
+/** Creates a live product with one photo through /harvest, as a seller would. */
+export async function harvestProduct({ page, admin, photo, assert, stamp }, name, rgb) {
+  const title = `${name} ${stamp.slice(0, 19)}`;
+  await page.goto("/harvest");
+  await page.getByRole("heading", { name: "Add Products" }).waitFor();
+  await page
+    .locator('#dropzone input[type="file"]')
+    .setInputFiles([await photo(`${name.replaceAll(" ", "-").toLowerCase()}.jpg`, rgb)]);
+  await page.getByPlaceholder("Hand-poured candle tin, amber glass").fill(title);
+  await page.getByRole("button", { name: /^Create product/ }).click();
+  const openInStudio = page.getByRole("link", { name: "Open in Studio →" });
+  await openInStudio.waitFor({ timeout: 90_000 });
+  const id = (await openInStudio.getAttribute("href")).split("/").pop();
+  const { data, error } = await admin.from("source_products").select("workspace_id").eq("id", id).single();
+  assert.ifError(error);
+  return { id, title, workspaceId: data.workspace_id };
 }

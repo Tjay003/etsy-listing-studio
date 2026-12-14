@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import {
   ADMIN_EMAIL, EVIDENCE_ROOT, OPERATOR_EMAIL, STATE_FILE, VERIFY_DIR,
-  adminClient, killTree, localSupabase, pidAlive, readInstance,
+  adminClient, findUser, killTree, localSupabase, pidAlive, readInstance,
 } from "./lib.mjs";
 
 const purge = process.argv.includes("--purge");
@@ -22,12 +22,11 @@ if (purge) {
   fs.rmSync(VERIFY_DIR, { recursive: true, force: true });
   try {
     const admin = adminClient(localSupabase());
-    const { data } = await admin.auth.admin.listUsers({ perPage: 1000 });
-    for (const u of data?.users ?? []) {
-      if (u.email === OPERATOR_EMAIL || u.email === ADMIN_EMAIL) {
-        await admin.auth.admin.deleteUser(u.id);
-        console.log(`Deleted auth user ${u.email}`);
-      }
+    for (const email of [OPERATOR_EMAIL, ADMIN_EMAIL]) {
+      const user = await findUser(admin, email);
+      if (!user) continue;
+      await admin.auth.admin.deleteUser(user.id);
+      console.log(`Deleted auth user ${email}`);
     }
   } catch (e) {
     console.log(`Skipped user purge: ${e.message}`);

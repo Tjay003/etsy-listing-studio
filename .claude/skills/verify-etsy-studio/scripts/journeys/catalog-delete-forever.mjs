@@ -3,11 +3,12 @@
 // needs nothing first. The deleted product is gone on purpose; the second one stays live.
 import fs from "node:fs";
 import path from "node:path";
-import { listFiles } from "../lib.mjs";
+import { harvestProduct, listFiles } from "../lib.mjs";
 
-export default async function ({ page, admin, shot, fact, photo, assert, stamp, ROOT }) {
-  const doomed = await harvestProduct("Verify delete forever", { r: 150, g: 60, b: 60 });
-  const kept = await harvestProduct("Verify keep me", { r: 60, g: 150, b: 60 });
+export default async function (ctx) {
+  const { page, admin, shot, fact, assert, ROOT } = ctx;
+  const doomed = await harvestProduct(ctx, "Verify delete forever", { r: 150, g: 60, b: 60 });
+  const kept = await harvestProduct(ctx, "Verify keep me", { r: 60, g: 150, b: 60 });
   fact("products", { doomed, kept });
   assert.equal(storedFiles(doomed).length, 1, "the product to delete has one stored photo");
   assert.equal(storedFiles(kept).length, 1, "the product to keep has one stored photo");
@@ -83,23 +84,6 @@ export default async function ({ page, admin, shot, fact, photo, assert, stamp, 
   await page.getByRole("row").filter({ hasText: kept.title }).waitFor();
   assert.equal(await row.count(), 0, "the deleted product does not come back after a reload");
   await shot("after-reload");
-
-  async function harvestProduct(name, rgb) {
-    const title = `${name} ${stamp.slice(0, 19)}`;
-    await page.goto("/harvest");
-    await page.getByRole("heading", { name: "Add Products" }).waitFor();
-    await page
-      .locator('#dropzone input[type="file"]')
-      .setInputFiles([await photo(`${name.replaceAll(" ", "-").toLowerCase()}.jpg`, rgb)]);
-    await page.getByPlaceholder("Hand-poured candle tin, amber glass").fill(title);
-    await page.getByRole("button", { name: /^Create product/ }).click();
-    const openInStudio = page.getByRole("link", { name: "Open in Studio →" });
-    await openInStudio.waitFor({ timeout: 90_000 });
-    const id = (await openInStudio.getAttribute("href")).split("/").pop();
-    const { data, error } = await admin.from("source_products").select("workspace_id").eq("id", id).single();
-    assert.ifError(error);
-    return { id, title, workspaceId: data.workspace_id };
-  }
 
   async function productRow(id) {
     const { data, error } = await admin.from("source_products").select("id,trashed_at").eq("id", id).maybeSingle();

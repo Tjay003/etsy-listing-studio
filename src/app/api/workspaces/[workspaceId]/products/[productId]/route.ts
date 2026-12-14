@@ -6,6 +6,12 @@ import {
   softDeleteProduct,
   setReferenceImage,
 } from "@/services/ingest-service";
+import {
+  markSheetRowStale,
+  normalizeSheetPrice,
+  readSheetSyncState,
+  shouldResyncSheetRow,
+} from "@/services/google-sheets-sync-service";
 import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
@@ -52,6 +58,12 @@ export async function PATCH(
       );
     }
 
+    // A price change on a listing already in the sheet re-sends its row.
+    const priceSent = body.quotation_price !== undefined;
+    const before = priceSent
+      ? await readSheetSyncState(authCtx.client, params.workspaceId, params.productId)
+      : null;
+
     const updated = await updateProduct(
       authCtx.client,
       params.workspaceId,
@@ -59,7 +71,19 @@ export async function PATCH(
       body
     );
 
-    return NextResponse.json({ ok: true, product: updated });
+    let sheetResync = false;
+    if (before && normalizeSheetPrice(updated.quotation_price) !== before.quotationPrice) {
+      sheetResync = shouldResyncSheetRow({
+        wasSynced: Boolean(before.lastSyncedAt),
+        hasApprovedDraft: before.hasApprovedDraft,
+        change: "price",
+      });
+      if (sheetResync) {
+        await markSheetRowStale(authCtx.client, params.workspaceId, params.productId);
+      }
+    }
+
+    return NextResponse.json({ ok: true, product: updated, sheetResync });
   } catch (err: unknown) {
     return toHttpError(err);
   }

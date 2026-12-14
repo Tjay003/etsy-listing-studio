@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   RotateCcw,
   ExternalLink,
@@ -17,6 +18,28 @@ import {
 import type { ShopProfile } from "@/services/shop-profile-service";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 import { updateShopWebhookAction } from "../actions";
+
+interface SheetsDraft {
+  id: string;
+  version: number;
+  title: string;
+  category: string;
+  description: string;
+  tags: string[];
+  review_status: string;
+}
+
+/** The draft shown in the table: approved copy first, else the latest. */
+function draftOf(p: EnrichedProductRow): SheetsDraft | null {
+  return p.approvedDraft ?? p.latestDraft ?? null;
+}
+
+type RowStatus = "Published" | "Approved" | "Needs approval";
+
+function rowStatus(p: EnrichedProductRow): RowStatus {
+  if (p.status === "published") return "Published";
+  return p.sheetEligible ? "Approved" : "Needs approval";
+}
 
 export interface EnrichedProductRow {
   id: string;
@@ -36,15 +59,12 @@ export interface EnrichedProductRow {
     shop_name: string;
     google_sheets_webhook_url: string;
   };
-  draft?: {
-    id: string;
-    version: number;
-    title: string;
-    category: string;
-    description: string;
-    tags: string[];
-    review_status: string;
-  } | null;
+  /** Latest approved Listing Draft: the only copy a sync sends. */
+  approvedDraft?: SheetsDraft | null;
+  /** Latest Listing Draft of any status: shown in the table only. */
+  latestDraft?: SheetsDraft | null;
+  /** An approved draft with a title exists, so the row may go to the sheet. */
+  sheetEligible: boolean;
   scenes?: Array<{
     id: string;
     approved: boolean;
@@ -69,6 +89,7 @@ export function SheetsClientView({
   products,
   scriptTemplate,
 }: SheetsClientViewProps) {
+  const router = useRouter();
   const activeShop = shopProfiles.find((s) => s.id === initialActiveShopId) || shopProfiles[0];
   const [webhookUrlInput, setWebhookUrlInput] = useState<string>(
     () => activeShop?.google_sheets_webhook_url || ""
@@ -101,15 +122,10 @@ export function SheetsClientView({
     (p) => p.shop_profile_id === activeShop.id
   );
 
-  // Calculate metrics
-  const pendingRows = shopProducts.filter((p) => {
-    if (!p.last_synced_at) return true;
-    return false;
-  });
-
-  const approvedProducts = shopProducts.filter(
-    (p) => p.status === "approved" || p.draft?.review_status === "approved"
-  );
+  // Only approved listings may go to the sheet; "pending" means approved and
+  // not yet in the sheet (or marked stale by a re-approve or price change).
+  const approvedProducts = shopProducts.filter((p) => p.sheetEligible);
+  const pendingRows = approvedProducts.filter((p) => !p.last_synced_at);
 
   const totalCleanImages = shopProducts.reduce(
     (sum, p) => sum + (p.approvedScenesCount || 0),
@@ -179,6 +195,7 @@ export function SheetsClientView({
       const data = await res.json();
       if (data.ok) {
         showToast(`Synced item to Google Sheets tab "${data.sheetName || activeShop.shop_name}"!`);
+        router.refresh();
       } else {
         showToast(`Sync failed: ${data.error || "Unknown error"}`);
       }
@@ -200,7 +217,11 @@ export function SheetsClientView({
     try {
       const idsToSync = pendingRows.length > 0
         ? pendingRows.map((p) => p.id)
-        : shopProducts.map((p) => p.id);
+        : approvedProducts.map((p) => p.id);
+      if (idsToSync.length === 0) {
+        showToast("No approved listings to sync. Approve a listing in Studio first.");
+        return;
+      }
 
       const res = await fetch(`/api/workspaces/${workspaceId}/export/sheets`, {
         method: "POST",
@@ -212,7 +233,13 @@ export function SheetsClientView({
       });
       const data = await res.json();
       if (data.ok) {
-        showToast(`Successfully synced ${data.count} items to Google Sheets!`);
+        const skipped = Array.isArray(data.skipped) ? data.skipped.length : 0;
+        showToast(
+          skipped > 0
+            ? `Synced ${data.count} · ${skipped} not approved`
+            : `Synced ${data.count} to Google Sheets`
+        );
+        router.refresh();
       } else {
         showToast(`Batch sync failed: ${data.error || "Unknown error"}`);
       }
@@ -300,15 +327,16 @@ export function SheetsClientView({
         <button
           type="button"
           onClick={handleSyncPending}
-          disabled={syncingAll || shopProducts.length === 0}
+          disabled={syncingAll || approvedProducts.length === 0}
+          title={approvedProducts.length === 0 ? "Approve a listing in Studio first" : undefined}
           className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap h-11 px-5 bg-accent text-accent-on font-display text-sm font-bold rounded-control border-2 border-line shadow-hard-md hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer"
         >
           <RotateCcw size={16} className={syncingAll ? "animate-spin" : ""} />
           {syncingAll
             ? "Syncing..."
-            : pendingRows.length > 0
-            ? `Sync ${pendingRows.length} pending rows`
-            : `Sync all ${shopProducts.length} rows`}
+            : pendingRows.length > 0 || approvedProducts.length === 0
+            ? `Sync ${pendingRows.length} approved ${pendingRows.length === 1 ? "row" : "rows"}`
+            : `Re-sync all ${approvedProducts.length} approved ${approvedProducts.length === 1 ? "row" : "rows"}`}
         </button>
       </div>
 
@@ -549,12 +577,7 @@ export function SheetsClientView({
               const photosReady = Boolean(
                 p.edited_photos_ready || (p.approvedScenesCount || 0) > 0
               );
-              const statusLabel =
-                p.status === "published"
-                  ? "Published"
-                  : p.draft?.review_status === "approved" || p.status === "approved"
-                  ? "Approved"
-                  : "Draft";
+              const statusLabel = rowStatus(p);
 
               return (
                 <div
@@ -590,7 +613,7 @@ export function SheetsClientView({
                         </span>
                       </div>
                       <span className="line-clamp-2 text-sm font-semibold text-ink">
-                        {p.draft?.title || p.title}
+                        {draftOf(p)?.title || p.title}
                       </span>
                     </div>
 
@@ -598,9 +621,9 @@ export function SheetsClientView({
                       <button
                         type="button"
                         onClick={() => handleSyncSingle(p.id)}
-                        disabled={isSyncingThis}
+                        disabled={isSyncingThis || !p.sheetEligible}
                         className="h-8 px-2.5 bg-card text-ink rounded border border-line font-display text-xs font-bold hover:bg-bg-2 shadow-hard-xs disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
-                        title="Sync this row to Google Sheets"
+                        title={p.sheetEligible ? "Sync this row to Google Sheets" : "Needs approval: approve this listing in Studio first"}
                       >
                         <SheetIcon size={13} />
                         {isSyncingThis ? "Syncing..." : "Sync"}
@@ -624,8 +647,8 @@ export function SheetsClientView({
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3 lg:grid-cols-5">
                     <div className="min-w-0">
                       <span className="block font-mono text-[10px] text-muted">CATEGORY</span>
-                      <span className="block truncate text-ink" title={p.draft?.category || ""}>
-                        {p.draft?.category || "—"}
+                      <span className="block truncate text-ink" title={draftOf(p)?.category || ""}>
+                        {draftOf(p)?.category || "—"}
                       </span>
                     </div>
                     <div className="min-w-0">
@@ -654,7 +677,11 @@ export function SheetsClientView({
                             minute: "2-digit",
                           })
                         ) : (
+                          p.sheetEligible ? (
                           <span className="text-accent-text font-bold">Pending</span>
+                        ) : (
+                          <span className="text-muted">Not sent</span>
+                        )
                         )}
                       </span>
                     </div>
@@ -749,12 +776,7 @@ export function SheetsClientView({
                   const photosReady = Boolean(
                     p.edited_photos_ready || (p.approvedScenesCount || 0) > 0
                   );
-                  const statusLabel =
-                    p.status === "published"
-                      ? "Published"
-                      : p.draft?.review_status === "approved" || p.status === "approved"
-                      ? "Approved"
-                      : "Draft";
+                  const statusLabel = rowStatus(p);
 
                   return (
                     <tr
@@ -775,8 +797,8 @@ export function SheetsClientView({
                       </td>
 
                       {/* B. Title */}
-                      <td className="p-2.5 border-r border-hair max-w-[240px] truncate" title={p.draft?.title || p.title}>
-                        {showAllColumns ? p.title : (p.draft?.title || p.title)}
+                      <td className="p-2.5 border-r border-hair max-w-[240px] truncate" title={draftOf(p)?.title || p.title}>
+                        {showAllColumns ? p.title : (draftOf(p)?.title || p.title)}
                       </td>
 
                       {/* C. Link */}
@@ -825,23 +847,23 @@ export function SheetsClientView({
                       {showAllColumns && (
                         <>
                           {/* F. Category */}
-                          <td className="p-2.5 border-r border-hair max-w-[160px] truncate text-muted" title={p.draft?.category || ""}>
-                            {p.draft?.category || "—"}
+                          <td className="p-2.5 border-r border-hair max-w-[160px] truncate text-muted" title={draftOf(p)?.category || ""}>
+                            {draftOf(p)?.category || "—"}
                           </td>
 
                           {/* G. Etsy Title */}
-                          <td className="p-2.5 border-r border-hair max-w-[220px] truncate" title={p.draft?.title || p.title}>
-                            {p.draft?.title || p.title}
+                          <td className="p-2.5 border-r border-hair max-w-[220px] truncate" title={draftOf(p)?.title || p.title}>
+                            {draftOf(p)?.title || p.title}
                           </td>
 
                           {/* H. Description */}
-                          <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={p.draft?.description || p.description_text}>
-                            {p.draft?.description || p.description_text || "—"}
+                          <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={draftOf(p)?.description || p.description_text}>
+                            {draftOf(p)?.description || p.description_text || "—"}
                           </td>
 
                           {/* I. Tags */}
-                          <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={(p.draft?.tags || []).join(", ")}>
-                            {(p.draft?.tags || []).join(", ") || "—"}
+                          <td className="p-2.5 border-r border-hair max-w-[180px] truncate text-muted" title={(draftOf(p)?.tags || []).join(", ")}>
+                            {(draftOf(p)?.tags || []).join(", ") || "—"}
                           </td>
 
                           {/* J. Supplier $ */}
@@ -873,7 +895,11 @@ export function SheetsClientView({
                             minute: "2-digit",
                           })
                         ) : (
+                          p.sheetEligible ? (
                           <span className="text-accent-text font-bold">Pending</span>
+                        ) : (
+                          <span className="text-muted">Not sent</span>
+                        )
                         )}
                       </td>
 
@@ -883,9 +909,9 @@ export function SheetsClientView({
                           <button
                             type="button"
                             onClick={() => handleSyncSingle(p.id)}
-                            disabled={isSyncingThis}
+                            disabled={isSyncingThis || !p.sheetEligible}
                             className="h-7 px-2 bg-card text-ink rounded border border-line font-display text-[11px] font-bold hover:bg-bg-2 shadow-hard-xs disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
-                            title="Sync this row to Google Sheets"
+                            title={p.sheetEligible ? "Sync this row to Google Sheets" : "Needs approval: approve this listing in Studio first"}
                           >
                             <SheetIcon size={12} />
                             {isSyncingThis ? "Syncing..." : "Sync"}

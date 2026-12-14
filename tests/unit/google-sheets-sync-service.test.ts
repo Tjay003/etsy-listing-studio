@@ -1,13 +1,23 @@
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, describe, it, expect, vi } from "vitest";
 import {
   build13ColumnPayload,
+  formatAltTextCell,
   testWebhookConnection,
   syncProductToGoogleSheets,
   syncBatchToGoogleSheets,
   isSheetEligible,
   shouldResyncSheetRow,
 } from "@/services/google-sheets-sync-service";
+import { listingGalleryPhotos } from "@/services/listing-pack-export-service";
+import { verifyStorageSignature } from "@/lib/storage-links";
 import { ValidationError } from "@/services/errors";
+
+const SECRET = "test-storage-link-secret-0123456789abcdef";
+const ORIGIN = "https://studio.test";
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe("GoogleSheetsSyncService (Seam B)", () => {
   const mockShopProfile = {
@@ -145,7 +155,100 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
     });
   });
 
+  describe("photos and alt texts in the payload", () => {
+    const scene = (id: string, position: number, extra: Record<string, unknown> = {}) => ({
+      id,
+      approved: true,
+      position,
+      preset_key: "external_i2i_upload",
+      format: "jpeg",
+      r2_key: `workspaces/ws-1/products/prod-1/scenes/${id}.jpg`,
+      alt_text: null,
+      ...extra,
+    });
+    const scenes = [
+      scene("c", 3, { alt_text: "" }),
+      scene("a", 1, { alt_text: "Case on marble" }),
+      scene("b", 2, { preset_key: "desk_flat_lay" }),
+      scene("x", 4, { approved: false }),
+    ];
+    const build = (extra: Record<string, unknown> = {}) =>
+      build13ColumnPayload({
+        product: mockProduct,
+        shopProfile: mockShopProfile,
+        draft: { ...mockDraft, title: "Marble Case" },
+        scenes,
+        origin: ORIGIN,
+        ...extra,
+      });
+    const ALT_CELL = "01: Case on marble\n02: Marble Case – Desk flat-lay\n03: ";
+
+    it("with signing on, sends signed photos in Gallery Order with the ZIP's file names", () => {
+      vi.stubEnv("STORAGE_LINK_SECRET", SECRET);
+      const row = build();
+
+      expect(row.payload_version).toBe(4);
+      expect(row.photo_folder).toBe("042-marble-swirl-case");
+      expect(row.photos?.map(({ url: _url, ...rest }) => rest)).toEqual([
+        { position: 1, file_name: "01-main.jpg", variant_id: "a", alt_text: "Case on marble" },
+        { position: 2, file_name: "02-desk-flat-lay.jpg", variant_id: "b", alt_text: "Marble Case – Desk flat-lay" },
+        { position: 3, file_name: "03-photo.jpg", variant_id: "c", alt_text: "" },
+      ]);
+      const url = new URL(row.photos![0].url);
+      expect(url.origin).toBe(ORIGIN);
+      expect(
+        verifyStorageSignature(
+          url.pathname.replace("/api/storage/", ""),
+          url.searchParams.get("exp"),
+          url.searchParams.get("sig")
+        )
+      ).toBe(true);
+      expect(row.alt_texts).toBe(ALT_CELL);
+    });
+
+    it("with signing off, leaves photos out but still sends alt texts", () => {
+      vi.stubEnv("STORAGE_LINK_SECRET", "");
+      const row = build();
+      expect(row).not.toHaveProperty("photos");
+      expect(row.alt_texts).toBe(ALT_CELL);
+    });
+
+    it("leaves photos out when the scenes or the origin are unknown, so Drive is not emptied", () => {
+      vi.stubEnv("STORAGE_LINK_SECRET", SECRET);
+      expect(build({ scenes: null })).not.toHaveProperty("photos");
+      expect(build({ origin: undefined })).not.toHaveProperty("photos");
+      expect(build({ scenes: [] }).photos).toEqual([]);
+    });
+
+    it("formatAltTextCell keeps one line per photo", () => {
+      expect(formatAltTextCell([])).toBe("");
+      expect(
+        formatAltTextCell(listingGalleryPhotos([scene("m", 1, { alt_text: "two\nlines" })], "T"))
+      ).toBe("01: two lines");
+    });
+  });
+
   describe("testWebhookConnection", () => {
+    it.each([
+      [4, 4],
+      ["x", undefined],
+      [0, undefined],
+      [4.5, undefined],
+      [100, undefined],
+      [undefined, undefined],
+    ])("reads script version %s as %s", async (version, expected) => {
+      const fetchFn = vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ status: "online", version }),
+      });
+      const res = await testWebhookConnection("https://script.google.com/macros/s/AKfycbx_test/exec", {
+        fetchFn: fetchFn as any,
+      });
+      expect(res.success).toBe(true);
+      expect(res.scriptVersion).toBe(expected);
+    });
+
     it("returns success when webhook endpoint responds with status 200", async () => {
       const mockFetch = vi.fn().mockResolvedValue({
         ok: true,
@@ -366,6 +469,93 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
       expect(body.count).toBe(1);
       expect(body.items.map((r: { etsy_title: string }) => r.etsy_title)).toEqual(["prod-a v1"]);
       for (const row of body.items) expect(row.etsy_title.trim()).not.toBe("");
+    });
+
+    describe("in chunks", () => {
+      function batchDb(count: number) {
+        const rows = Array.from({ length: count }, (_, i) => ({
+          ...product(`p${i + 1}`, i + 1),
+          approved_draft: [draft(`p${i + 1}`, 1, "approved")],
+          latest_draft: [],
+          scene_variants: [{ ...mockScenes[0], id: `s${i + 1}` }],
+        }));
+        const marked: string[][] = [];
+        const from = () => {
+          let updating = false;
+          const chain: any = {
+            then: (resolve: (v: unknown) => unknown) =>
+              Promise.resolve({ data: updating ? null : rows, error: null }).then(resolve),
+          };
+          for (const m of ["select", "is", "order", "limit", "eq"]) chain[m] = () => chain;
+          chain.update = () => ((updating = true), chain);
+          chain.in = (_col: string, ids: string[]) => {
+            if (updating) marked.push(ids);
+            return chain;
+          };
+          return chain;
+        };
+        return { db: { from } as any, marked };
+      }
+      const ids = (from: number, to: number) =>
+        Array.from({ length: to - from + 1 }, (_, i) => `p${from + i}`);
+      const sizes = (fn: ReturnType<typeof vi.fn>) => fn.mock.calls.map((c) => JSON.parse(c[1].body).items.length);
+
+      it("sends at most 5 products per request when photos are included", async () => {
+        vi.stubEnv("STORAGE_LINK_SECRET", SECRET);
+        const { db, marked } = batchDb(12);
+        const webhookFetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+        const res = await syncBatchToGoogleSheets(db, "ws-1", { origin: ORIGIN, webhookFetch: webhookFetch as any });
+        expect(sizes(webhookFetch)).toEqual([5, 5, 2]);
+        expect(marked).toEqual([ids(1, 5), ids(6, 10), ids(11, 12)]);
+        expect(res).toMatchObject({ success: true, count: 12 });
+      });
+
+      it("keeps one request when photos are not included", async () => {
+        vi.stubEnv("STORAGE_LINK_SECRET", "");
+        const webhookFetch = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+        await syncBatchToGoogleSheets(batchDb(12).db, "ws-1", { origin: ORIGIN, webhookFetch: webhookFetch as any });
+        expect(sizes(webhookFetch)).toEqual([12]);
+      });
+
+      it.each([
+        ["an HTTP error", { ok: false, status: 500 }],
+        ["a script error", { ok: true, status: 200, json: async () => ({ success: false, error: "Server busy" }) }],
+      ])("stops at a chunk that fails with %s and reports what was sent", async (_label, bad) => {
+        vi.stubEnv("STORAGE_LINK_SECRET", SECRET);
+        const { db, marked } = batchDb(12);
+        const webhookFetch = vi.fn().mockResolvedValueOnce({ ok: true, status: 200 }).mockResolvedValue(bad);
+        const res = await syncBatchToGoogleSheets(db, "ws-1", { origin: ORIGIN, webhookFetch: webhookFetch as any });
+        expect(webhookFetch).toHaveBeenCalledTimes(2);
+        expect(res).toMatchObject({ success: false, count: 5, syncedIds: ids(1, 5) });
+        expect(res.error).toContain("Sent 5 of 12");
+        expect(marked).toEqual([ids(1, 5)]);
+      });
+
+      it("throws when the first chunk fails", async () => {
+        vi.stubEnv("STORAGE_LINK_SECRET", SECRET);
+        const webhookFetch = vi.fn().mockResolvedValue({ ok: false, status: 500 });
+        await expect(
+          syncBatchToGoogleSheets(batchDb(6).db, "ws-1", { origin: ORIGIN, webhookFetch: webhookFetch as any })
+        ).rejects.toBeInstanceOf(ValidationError);
+      });
+
+      it("stops before the route's time limit and keeps the rest pending", async () => {
+        vi.stubEnv("STORAGE_LINK_SECRET", SECRET);
+        vi.useFakeTimers({ toFake: ["Date"] });
+        try {
+          const { db, marked } = batchDb(15);
+          const webhookFetch = vi.fn(async () => {
+            vi.setSystemTime(Date.now() + 100_000);
+            return { ok: true, status: 200 };
+          });
+          const res = await syncBatchToGoogleSheets(db, "ws-1", { origin: ORIGIN, webhookFetch: webhookFetch as any });
+          expect(webhookFetch).toHaveBeenCalledTimes(2);
+          expect(res).toMatchObject({ success: false, count: 10 });
+          expect(marked).toHaveLength(2);
+        } finally {
+          vi.useRealTimers();
+        }
+      });
     });
 
     it("never calls the webhook when nothing is approved", async () => {

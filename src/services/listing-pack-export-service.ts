@@ -122,6 +122,38 @@ function photoExtension(format: string | null | undefined): string {
   return "jpg";
 }
 
+export interface ListingGalleryPhoto {
+  variantId: string;
+  /** 1-based Gallery Order position among the approved photos. */
+  position: number;
+  fileName: string;
+  r2Key: string;
+  altText: string;
+}
+
+/**
+ * The approved photos in Gallery Order with their file names and resolved Alt
+ * Text. The Listing Export ZIP and the Google Sheets / Drive sync both use it,
+ * so a photo has the same name and text in both places.
+ */
+export function listingGalleryPhotos(
+  sceneVariants: readonly ListingExportVariant[],
+  listingTitle: string
+): ListingGalleryPhoto[] {
+  return orderGalleryPhotos(sceneVariants)
+    .filter((v) => Boolean(v.r2_key))
+    .map((v, i) => {
+      const position = i + 1;
+      return {
+        variantId: v.id,
+        position,
+        fileName: galleryFileName(position, sceneLabel(v.preset_key, position), photoExtension(v.format)),
+        r2Key: String(v.r2_key).replace(/^\/+/, ""),
+        altText: resolveAltText(v.alt_text, { listingTitle, presetKey: v.preset_key, position }),
+      };
+    });
+}
+
 /**
  * JSON for the browser-built Listing Export: one row per product the caller
  * may see, in item-number order. Products and scenes are filtered by
@@ -159,18 +191,10 @@ export async function buildListingExportData(
   return products.map((product: any): ListingExportRow => {
     const { draft, sceneVariants } = bundles.get(product.id) || { draft: null, sceneVariants: [] };
     const title = draft?.title || product.title || "";
-    const photos = orderGalleryPhotos(sceneVariants)
-      .filter((v) => Boolean(v.r2_key))
-      .map((v, i) => {
-        const position = i + 1;
-        return {
-          variantId: v.id,
-          position,
-          fileName: galleryFileName(position, sceneLabel(v.preset_key, position), photoExtension(v.format)),
-          storagePath: `/api/storage/${String(v.r2_key).replace(/^\/+/, "")}`,
-          altText: resolveAltText(v.alt_text, { listingTitle: title, presetKey: v.preset_key, position }),
-        };
-      });
+    const photos = listingGalleryPhotos(sceneVariants, title).map(({ r2Key, ...photo }) => ({
+      ...photo,
+      storagePath: `/api/storage/${r2Key}`,
+    }));
 
     return {
       productId: product.id,

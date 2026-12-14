@@ -13,6 +13,7 @@ import { POST as sheetsSyncRoute } from "@/app/api/workspaces/[workspaceId]/expo
 import { POST as testConnectionRoute } from "@/app/api/workspaces/[workspaceId]/export/sheets/test/route";
 import { GET as downloadPackRoute } from "@/app/api/workspaces/[workspaceId]/products/[productId]/export/pack/route";
 import { POST as batchPackRoute } from "@/app/api/workspaces/[workspaceId]/export/batch-pack/route";
+import { POST as listingDataRoute } from "@/app/api/workspaces/[workspaceId]/export/listing-data/route";
 
 describe("Export API Routes (Seam D)", () => {
   let memoryStorage: MemoryStorageService;
@@ -296,6 +297,119 @@ describe("Export API Routes (Seam D)", () => {
     const subfolderName = files[0].split("/")[0];
     expect(subfolderName).toContain("aliexpress-10050012345");
     expect(zip.file(`${subfolderName}/listing.txt`)).toBeTruthy();
+  });
+
+  async function listingDataRequest(op: Awaited<ReturnType<typeof createOperator>> | null, workspaceId: string, body: unknown) {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    headers.Authorization = op
+      ? `Bearer ${(await op.client.auth.getSession()).data.session?.access_token}`
+      : "Bearer invalid-token";
+    const req = new Request(`http://localhost/api/workspaces/${workspaceId}/export/listing-data`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+    });
+    return listingDataRoute(req, { params: { workspaceId } });
+  }
+
+  it("POST /export/listing-data returns ordered photos with storagePath, file names and resolved alt text", async () => {
+    const { op, workspaceId, product, sceneVariant } = await createTestFixture();
+
+    // A drop-back photo placed first in Gallery Order with typed alt text; the
+    // fixture's scene keeps alt_text null (template default) at position 2.
+    const dropKey = `workspaces/${workspaceId}/products/${product.id}/scenes/drop-1.jpg`;
+    await memoryStorage.upload({ key: dropKey, body: testImageJpeg, contentType: "image/jpeg" });
+    const { data: drop } = await op.client
+      .from("scene_variants")
+      .insert({
+        workspace_id: workspaceId,
+        product_id: product.id,
+        provider: "openai-gpt-image",
+        model_id: "manual",
+        preset_key: "external_i2i_upload",
+        prompt: "drop-back",
+        r2_key: dropKey,
+        public_url: memoryStorage.getPublicUrl(dropKey),
+        format: "jpeg",
+        approved: true,
+        position: 1,
+        alt_text: "Cup on a linen napkin",
+      })
+      .select()
+      .single();
+    await op.client.from("scene_variants").update({ position: 2 }).eq("id", sceneVariant!.id);
+    // An unapproved scene is not part of the gallery.
+    await op.client.from("scene_variants").insert({
+      workspace_id: workspaceId,
+      product_id: product.id,
+      provider: "openai-gpt-image",
+      model_id: "manual",
+      prompt: "rejected",
+      r2_key: `workspaces/${workspaceId}/products/${product.id}/scenes/rejected.jpg`,
+      public_url: `/api/storage/workspaces/${workspaceId}/products/${product.id}/scenes/rejected.jpg`,
+      format: "jpeg",
+      approved: false,
+    });
+
+    const res = await listingDataRequest(op, workspaceId, { productIds: [product.id] });
+    expect(res.status).toBe(200);
+    const { rows } = await res.json();
+    expect(rows).toHaveLength(1);
+    const row = rows[0];
+    expect(row).toMatchObject({
+      productId: product.id,
+      title: "Rustic Ceramic Espresso Cup | 4oz Hand-Thrown Stoneware",
+      tags: ["espresso cup", "stoneware mug", "ceramic drinkware", "handmade pottery"],
+      price: "28.00",
+      category: "Home & Living > Drinkware > Espresso Cups",
+      copyApproved: true,
+      shopName: "Export Test Shop",
+    });
+    expect(row.folderName).toMatch(/^\d{3}-aliexpress-10050012345$/);
+    expect(row.photos).toEqual([
+      {
+        variantId: drop!.id,
+        position: 1,
+        fileName: "01-main.jpg",
+        storagePath: `/api/storage/${dropKey}`,
+        altText: "Cup on a linen napkin",
+      },
+      {
+        variantId: sceneVariant!.id,
+        position: 2,
+        fileName: "02-photo.jpg",
+        storagePath: `/api/storage/${sceneVariant!.r2_key}`,
+        altText: "Rustic Ceramic Espresso Cup | 4oz Hand-Thrown Stoneware – photo 2",
+      },
+    ]);
+  });
+
+  it("POST /export/listing-data rejects 0 or 51 ids with 400", async () => {
+    const { op, workspaceId } = await createTestFixture();
+    expect((await listingDataRequest(op, workspaceId, { productIds: [] })).status).toBe(400);
+    const many = Array.from({ length: 51 }, () => crypto.randomUUID());
+    expect((await listingDataRequest(op, workspaceId, { productIds: many })).status).toBe(400);
+    expect((await listingDataRequest(op, workspaceId, {})).status).toBe(400);
+  });
+
+  it("POST /export/listing-data leaves out another workspace's product", async () => {
+    const { op, workspaceId, product } = await createTestFixture();
+    const other = await createTestFixture();
+
+    const res = await listingDataRequest(op, workspaceId, { productIds: [product.id, other.product.id] });
+    expect(res.status).toBe(200);
+    const { rows } = await res.json();
+    expect(rows.map((r: { productId: string }) => r.productId)).toEqual([product.id]);
+
+    // The other operator cannot read this workspace at all.
+    const denied = await listingDataRequest(other.op, workspaceId, { productIds: [product.id] });
+    expect([401, 403, 404]).toContain(denied.status);
+  });
+
+  it("POST /export/listing-data without a session is 401", async () => {
+    const { workspaceId, product } = await createTestFixture();
+    const res = await listingDataRequest(null, workspaceId, { productIds: [product.id] });
+    expect(res.status).toBe(401);
   });
 
   it("enforces tenant isolation across all export routes", async () => {

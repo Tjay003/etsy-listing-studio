@@ -93,3 +93,7 @@ _Avoid_: Overlay mode, cutout paste
 **Sanitized Asset**:
 An exported image file stripped of all EXIF, XMP, IPTC, C2PA/JUMBF provenance manifests, and generator text chunks via clean pixel re-encoding.
 _Avoid_: Cleaned photo, scrubbed file
+
+**Listing Export**:
+The browser-built ZIP of `listing.xlsx` plus Sanitized Asset photos in Gallery Order; replaces the server listing pack.
+_Avoid_: Listing pack, export bundle

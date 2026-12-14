@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Verify-skill findings](../spec.md)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Estimated Effort:** Small
 
 ## Problem
@@ -26,3 +26,9 @@ In `src/app/(app)/catalog/catalog-client.tsx`:
 ## Acceptance Criteria
 - Every select control in the Catalog has an accessible name and exposes checked state.
 - `node .claude/skills/verify-etsy-studio/scripts/drive.mjs catalog-details-and-trash` still passes. Optionally extend it to select a row via `getByRole("checkbox", { name: /^Select #/ })`.
+
+## Resolution
+- New `src/components/select-checkbox.tsx`, used by the desktop and mobile row and select-all toggles.
+- The batch bar's "Select all (N)" stays a plain button. It only shows while nothing is selected and goes away when clicked, so it has no checked state to expose.
+- Also fixed: select-all compared counts only, so two selected rows plus a search showing two other rows looked fully ticked.
+- Tests: `tests/unit/select-checkbox.test.ts`. The repo has no DOM test setup, so click and Space are covered by the `catalog-details-and-trash` journey.

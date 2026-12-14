@@ -33,5 +33,5 @@ Preconditions:
 - Trash is optimistic: the row may stay dimmed under `All` before the server confirms. Poll the DB, not the DOM.
 - `Delete forever` is covered by [catalog-delete-forever](./catalog-delete-forever.md), not here.
 - The `Move to Trash` name appears twice once the dialog is open (the row button and the dialog's confirm). Scope to the dialog.
-- The desktop table's select checkboxes have no accessible name (the mobile list's do: `Select #NNN`). Select rows by text, not by checkbox name.
+- Row and select-all toggles have role `checkbox` (`Select #NNN`, `Select all products`; on the mobile list, `Select all (N)`). Select-all is `aria-checked="mixed"` when only some visible rows are ticked. The batch bar's `Select all (N)` is a plain button: it only shows while nothing is selected.
 - `Reset Built` uses the same confirm dialog with title `Reset built records?`; it is not covered yet.

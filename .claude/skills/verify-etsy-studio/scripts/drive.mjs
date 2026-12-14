@@ -61,9 +61,13 @@ let n = 0;
 const facts = {};
 const ctx = {
   page, admin, sb, email, dir, stamp, assert, sharp, ROOT,
-  /** Screenshot named NN-<name>.png in the run folder (full page unless { fullPage: false }). */
+  /**
+   * Screenshot named NN-<name>.png in the run folder (full page unless { fullPage: false }).
+   * `caret: "initial"`: the default writes an inline style on every input, and a shot taken before
+   * hydration then makes React report a mismatch that real users never get.
+   */
   shot: async (name, { fullPage = true } = {}) =>
-    page.screenshot({ path: path.join(dir, `${String(++n).padStart(2, "0")}-${name}.png`), fullPage }),
+    page.screenshot({ path: path.join(dir, `${String(++n).padStart(2, "0")}-${name}.png`), fullPage, caret: "initial" }),
   /** Record an observed side effect for result.json. */
   fact: (key, value) => { facts[key] = value; console.log(`  fact ${key}: ${JSON.stringify(value)}`); },
   /** JPEG with EXIF (Make/Model/GPS-free) written to inputs/, returned as a path. */

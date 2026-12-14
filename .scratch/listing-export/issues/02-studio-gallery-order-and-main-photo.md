@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decisions B2–B6)
 **Blocked by:** 01
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `studio`, `ui`, `api`
 **Estimated Effort:** Medium (2–3 h)
 

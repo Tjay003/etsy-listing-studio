@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Storage Quota](../spec.md) (P22; user story 6)
 **Blocked by:** 01 (reads `workspace_storage_usage`; numbers are only real after 05's first reconcile has run in that environment)
-**Status:** `done` (branch `feat/sq07-admin-storage`)
+**Status:** `resolved`
 **Labels:** `admin`, `ui`, `storage`
 **Estimated Effort:** Low (1–2 h)
 

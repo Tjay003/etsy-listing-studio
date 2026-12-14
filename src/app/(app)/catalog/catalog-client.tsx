@@ -2170,11 +2170,15 @@ export function CatalogClientView({
                     key={p.id}
                     className={`flex flex-col gap-3 p-3.5 sm:p-4 transition ${
                       isSelected ? "bg-accent-soft" : "hover:bg-bg/40"
-                    } ${isTrashed ? "opacity-60" : ""}`}
+                    }`}
                   >
                     {/* Top Row: Checkbox + #ITEM + Thumbnail + Title + Source + Actions */}
                     <div className="flex flex-wrap items-start justify-between gap-2.5">
-                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                      <div
+                        className={`flex min-w-0 flex-1 items-start gap-2.5 ${
+                          isTrashed ? "basis-full opacity-60 sm:basis-0" : ""
+                        }`}
+                      >
                         <button
                           type="button"
                           onClick={() => toggleSelect(p.id)}
@@ -2224,7 +2228,7 @@ export function CatalogClientView({
                       </div>
 
                       {/* Compact Action Buttons */}
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="ml-auto flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => setDetailsProductId(p.id)}
@@ -2250,12 +2254,20 @@ export function CatalogClientView({
                               ? void handleToggleTrash(p)
                               : setConfirmState({ kind: "trash", product: p })
                           }
-                          className="btn-secondary min-h-[30px] shrink-0 p-1.5 text-muted hover:text-danger-fg"
+                          disabled={isTrashed && pendingTrashIds.has(p.id)}
+                          className={`btn-secondary min-h-[30px] ${
+                            isTrashed
+                              ? "whitespace-nowrap px-2 py-1 text-xs"
+                              : "shrink-0 p-1.5 text-muted hover:text-danger-fg"
+                          }`}
                           title={isTrashed ? "Restore" : "Move to Trash"}
                           aria-label={isTrashed ? "Restore" : "Move to Trash"}
                         >
                           {isTrashed ? (
-                            <RotateCcw size={14} />
+                            <>
+                              <RotateCcw size={13} />
+                              <span>Restore</span>
+                            </>
                           ) : (
                             <Trash2 size={14} />
                           )}
@@ -2278,7 +2290,11 @@ export function CatalogClientView({
                     </div>
 
                     {/* Bottom Metadata Row */}
-                    <div className="flex flex-wrap items-center gap-2 pl-6 text-xs">
+                    <div
+                      className={`flex flex-wrap items-center gap-2 pl-6 text-xs ${
+                        isTrashed ? "opacity-60" : ""
+                      }`}
+                    >
                       <span className="chip border bg-bg-2 font-mono text-[11px] whitespace-nowrap">
                         {(() => {
                           const totalPhotos =
@@ -2403,7 +2419,7 @@ export function CatalogClientView({
                       key={p.id}
                       className={`border-b border-hair transition hover:bg-card ${
                         isSelected ? "bg-accent-soft" : ""
-                      } ${isTrashed ? "opacity-60" : ""}`}
+                      } ${isTrashed ? "[&>td:not(:last-child)]:opacity-60" : ""}`}
                     >
                       {/* Checkbox */}
                       <td className="px-2 py-2.5 text-center">
@@ -2428,7 +2444,7 @@ export function CatalogClientView({
                       </td>
 
                       {/* Title + Thumbnail + Source */}
-                      <td className="px-2 py-2.5 min-w-0">
+                      <td className={`px-2 py-2.5 ${isTrashed ? "w-full max-w-0" : "min-w-0"}`}>
                         <div className="flex min-w-0 items-center gap-2.5">
                           {p.thumbnailUrl ? (
                             <SupplierImage
@@ -2567,12 +2583,20 @@ export function CatalogClientView({
                                 ? void handleToggleTrash(p)
                                 : setConfirmState({ kind: "trash", product: p })
                             }
-                            className="btn-secondary min-h-[30px] shrink-0 p-1.5 text-muted hover:text-danger-fg"
+                            disabled={isTrashed && pendingTrashIds.has(p.id)}
+                            className={`btn-secondary min-h-[30px] ${
+                              isTrashed
+                                ? "whitespace-nowrap px-2 py-1 text-xs"
+                                : "shrink-0 p-1.5 text-muted hover:text-danger-fg"
+                            }`}
                             title={isTrashed ? "Restore" : "Move to Trash"}
                             aria-label={isTrashed ? "Restore" : "Move to Trash"}
                           >
                             {isTrashed ? (
-                              <RotateCcw size={14} />
+                              <>
+                                <RotateCcw size={13} />
+                                <span>Restore</span>
+                              </>
                             ) : (
                               <Trash2 size={14} />
                             )}

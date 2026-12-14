@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Storage Quota](../spec.md) (P22; decisions 1, 2, 4–7)
 **Blocked by:** 01
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Labels:** `storage`, `api`, `quota`
 **Estimated Effort:** High (about 3 h)
 

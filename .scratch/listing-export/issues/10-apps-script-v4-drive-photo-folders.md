@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decisions C1–C7)
 **Blocked by:** 02 (Gallery Order + file names), 09 (signed links), 07 (both edit `sheets-client.tsx`); after 05/06 (same sync service file)
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `sheets`, `apps-script`, `drive`
 **Estimated Effort:** High (3 h; the last acceptance step needs the owner's Google account)
 

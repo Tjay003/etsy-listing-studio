@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decisions A2, A3, A9)
 **Blocked by:** 04 (builder and data route); also after 06 (`catalog-client.tsx`) and 05 (`sheets-client.tsx`), which 04 already implies
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `export`, `catalog`, `sheets`
 **Estimated Effort:** Medium (2 h)
 

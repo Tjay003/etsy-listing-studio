@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decisions A1–A9)
 **Blocked by:** 03 (alt text + Gallery Order helpers, same journey), 06 (both edit `copywriter-pane.tsx`)
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `export`, `studio`, `dependency`
 **Estimated Effort:** High (3 h)
 

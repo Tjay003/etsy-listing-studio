@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decision C2)
 **Blocked by:** none (touches only the storage route and a new lib; can run in parallel with 01 and 05)
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `security`, `storage`
 **Estimated Effort:** Medium (1.5–2 h)
 

@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decisions F1–F4)
 **Blocked by:** 01, 02 (02 edits the same files: `scene-studio-pane.tsx`, `scene-generation-service.ts`; it also provides `sceneLabel`)
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `studio`, `ui`, `api`
 **Estimated Effort:** Medium (2 h)
 

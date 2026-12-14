@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decisions B1, F2)
 **Blocked by:** none
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `schema`, `migration`
 **Estimated Effort:** Low (about 1 h)
 

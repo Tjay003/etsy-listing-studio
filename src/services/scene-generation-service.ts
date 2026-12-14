@@ -21,6 +21,8 @@ import { fetchImageBuffer } from "@/lib/image-fetch";
 import { estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import { buildCloudScenePrompt } from "@/lib/scene-flow-agent";
 import type { ScenePromptAnalysis } from "@/lib/domain/contracts";
+import { ALT_TEXT_MAX } from "@/lib/domain/alt-text";
+import { planMissingGalleryPositions } from "@/lib/domain/photo-order";
 import {
   sanitizeImageBuffer,
   type ScrubAudit,
@@ -417,9 +419,26 @@ export async function setVariantApproval(
 ): Promise<SceneVariantRecord> {
   const { workspaceId, productId, variantId, approved } = params;
 
+  // Approving appends to the end of the Gallery Order; un-approving leaves it.
+  // An already-approved row keeps its position.
+  let position: number | null = null;
+  if (approved) {
+    const { data: current } = await db
+      .from("scene_variants")
+      .select("approved,position")
+      .eq("id", variantId)
+      .eq("workspace_id", workspaceId)
+      .eq("product_id", productId)
+      .maybeSingle();
+    position =
+      current?.approved && current.position != null
+        ? current.position
+        : (await maxGalleryPosition(db, workspaceId, productId)) + 1;
+  }
+
   const { data: updated, error } = await db
     .from("scene_variants")
-    .update({ approved })
+    .update({ approved, position })
     .eq("id", variantId)
     .eq("workspace_id", workspaceId)
     .eq("product_id", productId)
@@ -444,6 +463,175 @@ export async function setVariantApproval(
     .update({ edited_photos_ready: editedPhotosReady })
     .eq("id", productId)
     .eq("workspace_id", workspaceId);
+
+  return updated as unknown as SceneVariantRecord;
+}
+
+/**
+ * Highest Gallery Order position among the product's approved Scene Variants
+ * (0 when none). About 20 rows per product, so it is computed in memory.
+ */
+/**
+ * Numbers the product's approved Scene Variants that have no position yet onto
+ * the end of the Gallery Order (see `planMissingGalleryPositions`). Only rows
+ * still at `null` are written, so a reorder saved meanwhile is never undone.
+ * Returns the planned position for each numbered id.
+ */
+export async function assignMissingGalleryPositions(
+  db: Db,
+  workspaceId: string,
+  productId: string
+): Promise<Map<string, number>> {
+  const { data, error } = await db
+    .from("scene_variants")
+    .select("id, approved, position, created_at")
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .eq("approved", true);
+
+  if (error) {
+    throw new Error(`Failed to read gallery positions: ${error.message}`);
+  }
+
+  const plan = planMissingGalleryPositions(data || []);
+  for (const { id, position } of plan) {
+    const { error: updateErr } = await db
+      .from("scene_variants")
+      .update({ position })
+      .eq("workspace_id", workspaceId)
+      .eq("id", id)
+      .is("position", null);
+    if (updateErr) {
+      throw new Error(`Failed to set gallery position: ${updateErr.message}`);
+    }
+  }
+  return new Map(plan.map(({ id, position }) => [id, position]));
+}
+
+export async function maxGalleryPosition(
+  db: Db,
+  workspaceId: string,
+  productId: string
+): Promise<number> {
+  const { data, error } = await db
+    .from("scene_variants")
+    .select("position")
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .eq("approved", true);
+
+  if (error) {
+    throw new Error(`Failed to read gallery positions: ${error.message}`);
+  }
+
+  return (data || []).reduce(
+    (max: number, row: { position: number | null }) =>
+      row.position != null && row.position > max ? row.position : max,
+    0
+  );
+}
+
+export interface SetGalleryOrderParams {
+  workspaceId: string;
+  productId: string;
+  /** The product's approved Scene Variant ids, Main Photo first. */
+  orderedIds: string[];
+}
+
+/**
+ * Rewrites the Gallery Order. `orderedIds` must be exactly the product's
+ * approved ids (same set, no duplicates); then each gets `position = index + 1`.
+ */
+export async function setGalleryOrder(
+  db: Db,
+  params: SetGalleryOrderParams
+): Promise<SceneVariantRecord[]> {
+  const { workspaceId, productId, orderedIds } = params;
+
+  const { data: product } = await db
+    .from("source_products")
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .eq("id", productId)
+    .maybeSingle();
+  if (!product) {
+    throw new NotFoundError("Product");
+  }
+
+  const { data: approvedRows, error } = await db
+    .from("scene_variants")
+    .select("id")
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .eq("approved", true);
+  if (error) {
+    throw new Error(`Failed to read approved scenes: ${error.message}`);
+  }
+
+  const approvedIds = new Set((approvedRows || []).map((r: { id: string }) => r.id));
+  const given = new Set(orderedIds);
+  const sameSet =
+    given.size === orderedIds.length &&
+    given.size === approvedIds.size &&
+    orderedIds.every((id) => approvedIds.has(id));
+  if (!sameSet) {
+    throw new ValidationError(
+      "orderedIds must list each approved photo of this product exactly once"
+    );
+  }
+
+  const updated: SceneVariantRecord[] = [];
+  for (const [index, id] of orderedIds.entries()) {
+    const { data, error: updateErr } = await db
+      .from("scene_variants")
+      .update({ position: index + 1 })
+      .eq("id", id)
+      .eq("workspace_id", workspaceId)
+      .eq("product_id", productId)
+      .select("*")
+      .single();
+    if (updateErr || !data) {
+      throw new Error(`Failed to save gallery order: ${updateErr?.message}`);
+    }
+    updated.push(data as unknown as SceneVariantRecord);
+  }
+
+  return updated;
+}
+
+export interface SetVariantAltTextParams {
+  workspaceId: string;
+  productId: string;
+  variantId: string;
+  /** `null` resets to the template default; `""` lets Etsy write its own. */
+  altText: string | null;
+}
+
+export async function setVariantAltText(
+  db: Db,
+  params: SetVariantAltTextParams
+): Promise<SceneVariantRecord> {
+  const { workspaceId, productId, variantId } = params;
+  const altText = params.altText === null ? null : params.altText.trim();
+  if (altText !== null && altText.length > ALT_TEXT_MAX) {
+    throw new ValidationError(`Alt text must be ${ALT_TEXT_MAX} characters or fewer`);
+  }
+
+  const { data: updated, error } = await db
+    .from("scene_variants")
+    .update({ alt_text: altText })
+    .eq("id", variantId)
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .select("*")
+    .maybeSingle();
+
+  if (error) {
+    throw new Error(`Failed to save alt text: ${error.message}`);
+  }
+  if (!updated) {
+    throw new NotFoundError("SceneVariant");
+  }
 
   return updated as unknown as SceneVariantRecord;
 }

@@ -1,5 +1,6 @@
 import JSZip from "jszip";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
+import { orderGalleryPhotos } from "@/lib/domain/photo-order";
 import { sanitizeImageBuffer } from "@/services/image-metadata-scrubber";
 import { fetchImageBuffer } from "@/lib/image-fetch";
 
@@ -45,6 +46,7 @@ export interface ListingExportVariant {
   scrub_audit?: unknown | null;
   position?: number | null;
   alt_text?: string | null;
+  created_at?: string | null;
 }
 
 export interface CreateListingPackOptions {
@@ -194,8 +196,7 @@ export function formatListingJson(options: {
       description: draft?.description || product.description_text || "",
     },
     evidence: draft?.evidence || [],
-    scenes: (sceneVariants || [])
-      .filter((v) => Boolean(v.approved))
+    scenes: orderGalleryPhotos(sceneVariants || [])
       .map((v) => ({
         id: v.id,
         preset_key: v.preset_key || null,
@@ -227,7 +228,7 @@ export async function createListingPackZip(options: CreateListingPackOptions): P
   zip.file("listing.json", jsonContent);
 
   // 2. Add approved scene variants
-  const approvedVariants = (sceneVariants || []).filter((v) => Boolean(v.approved));
+  const approvedVariants = orderGalleryPhotos(sceneVariants || []);
   let imageIndex = 1;
 
   for (const variant of approvedVariants) {
@@ -325,7 +326,7 @@ export async function createBatchListingPacksZip(options: CreateBatchListingPack
     zip.file(`${folderName}/description.txt`, descStr);
     zip.file(`${folderName}/tags.txt`, tagsStr);
 
-    const approved = (sceneVariants || []).filter((v) => Boolean(v.approved));
+    const approved = orderGalleryPhotos(sceneVariants || []);
     let imgIdx = 1;
 
     for (const variant of approved) {

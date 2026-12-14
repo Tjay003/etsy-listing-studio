@@ -24,7 +24,7 @@ import {
 } from "@/lib/ai-usage-pricing";
 import { prepareEvidenceSheet, type EvidenceSheetResult } from "./evidence-sheet";
 import { sanitizeImageBuffer } from "./image-metadata-scrubber";
-import type { SceneVariantRecord } from "./scene-generation-service";
+import { assignMissingGalleryPositions, type SceneVariantRecord } from "./scene-generation-service";
 import { getStorageService } from "./storage-service";
 import { providerDeadline } from "@/lib/provider-timeout";
 import { fetchImageBuffer } from "@/lib/image-fetch";
@@ -458,7 +458,10 @@ export async function uploadScrubbedScenesBatch(
 
   const storage = getStorageService();
   const savedVariants: SceneVariantRecord[] = [];
-
+  // Drop-backs are inserted approved with no position, then numbered onto the
+  // end of the Gallery Order once inserted. Studio uploads files one request
+  // each, two at a time, so reading `max + 1` up front would hand both the
+  // same position.
   for (const file of files) {
     const variantId = crypto.randomUUID();
     const sanitized = await sanitizeImageBuffer(file.buffer, {
@@ -490,6 +493,7 @@ export async function uploadScrubbedScenesBatch(
       format: "jpeg" as const,
       scrub_audit: sanitized.audit as unknown as NonNullable<Json>,
       approved: true,
+      position: null,
     };
 
     const { data: inserted, error: insertErr } = await db
@@ -503,6 +507,12 @@ export async function uploadScrubbedScenesBatch(
     }
 
     savedVariants.push(inserted as unknown as SceneVariantRecord);
+  }
+
+  const assigned = await assignMissingGalleryPositions(db, workspaceId, productId);
+  for (const variant of savedVariants) {
+    const position = assigned.get(variant.id);
+    if (position !== undefined) variant.position = position;
   }
 
   const { error: prodUpdateErr } = await db

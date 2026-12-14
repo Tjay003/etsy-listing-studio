@@ -177,10 +177,15 @@ export function listFiles(dir) {
   });
 }
 
+/** Finds a user by email. Not listUsers: the local DB holds thousands of test users and it returns 1,000 at most. */
+export async function findUser(admin, email) {
+  const { data } = await admin.auth.admin.generateLink({ type: "recovery", email });
+  return data?.user ?? null;
+}
+
 /** Workspace owned by a verify user (provisioned on their first authenticated page load). */
 export async function workspaceIdFor(admin, email) {
-  const { data } = await admin.auth.admin.listUsers({ perPage: 1000 });
-  const user = data?.users?.find((u) => u.email === email);
+  const user = await findUser(admin, email);
   if (!user) throw new Error(`No auth user ${email}`);
   const { data: ws, error } = await admin.from("workspaces").select("id").eq("owner_id", user.id).limit(1).maybeSingle();
   if (error || !ws) throw new Error(`No workspace for ${email} (load any app page as that user first)`);

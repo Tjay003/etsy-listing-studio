@@ -17,26 +17,7 @@ A seller creates a product from a supplier photo, drops generated scenes into St
 - Sidebar `Harvest` → drop a photo in the dropzone, type a title, `Create product` → `Open in Studio →`.
 - In `/studio/<productId>`, the `Batch Drop Generated Scenes` card is shown when cloud scene generation is off (always under the harness).
 - The `Gallery order` strip sits at the top of the `Scene variants` card once at least one scene is approved.
-- The bottom bar of the `Vision copywriter` pane holds the `Price # Studio approve and export
-
-A seller creates a product from a supplier photo, drops generated scenes into Studio, puts them in Gallery Order (Main Photo first), edits one photo's alt text, types a price, approves the draft and downloads the Listing Export, then exports the same listing again from a Catalog selection. The browser builds the ZIP: `listing.xlsx` plus `images/01-main.jpg`, `images/02-photo.jpg` in Gallery Order (batch: `images/<NNN>-<slug>/…`). The photos carry no EXIF, and the sheet row holds the approved draft's title, description, tags, category, the typed price, a relative `HYPERLINK` per photo, an "Open images folder" link and each photo's alt text.
-
-## Sub-features
-
-- `scene-batch-drop` saves dropped images as scrubbed, approved scene variants with a `Scrubbed & saved N clean scenes` message. They join the end of the Gallery Order (`position` 1, 2).
-- `gallery-order` shows a `Gallery order` strip of approved photos. #1 carries a `Main photo` badge. `Move photo N earlier` / `Move photo N later` (and drag on the thumbnail) save `position` through `PUT …/scenes/order`. The order survives a reload.
-- `alt-text` gives each strip photo an `Alt text` box (label `Alt text for photo N`), prefilled with the template default `<listing title> – <scene label>` and marked `default`. It saves on blur through `PATCH …/scenes/<id>` `{ alt_text }`. No AI request.
-- `approve-with-price` marks the draft and the product `approved` and saves the typed `quotation_price`, with a `Version vN approved!` toast.
-- `pack-export` downloads `listing-<NNN>-<slug>.zip` from the `Pack (.zip)` button. The browser builds it: one `POST …/export/listing-data` (JSON) plus one `GET /api/storage/<key>` per photo, no `/export/pack`. The button shows `Adding photo N of M` while it runs.
-- `pack-contents` holds exactly `listing.xlsx`, `images/01-main.jpg`, `images/02-photo.jpg`. The photos are the stored Sanitized Assets byte for byte (no EXIF). `listing.xlsx` row 2 carries the draft copy, price `18.50`, `=HYPERLINK("images/01-main.jpg",…)` and the alt text.
-- `catalog-batch-export` ticks the product in `/catalog` and clicks `Export listings (.zip)` in the batch bar. It downloads `listings-<shop-slug>-<YYYY-MM-DD>.zip` with `images/<NNN>-<slug>/01-main.jpg`, `…/02-photo.jpg` and `listing.xlsx`, whose row 2 matches the Studio export and links inside the product's folder. The toast says `Exported 1 listing` and the selection stays.
-
-## How to get to it (user POV)
-
-- Sidebar `Harvest` → drop a photo in the dropzone, type a title, `Create product` → `Open in Studio →`.
-- In `/studio/<productId>`, the `Batch Drop Generated Scenes` card is shown when cloud scene generation is off (always under the harness).
-- The `Gallery order` strip sits at the top of the `Scene variants` card once at least one scene is approved.
- field, `Approve vN` and `Pack (.zip)`.
+- The bottom bar of the `Vision copywriter` pane holds the `Price $` field, `Approve vN` and `Pack (.zip)`.
 - Sidebar `Catalog` → tick a row's `Select #NNN` box → `Export listings (.zip)` in the dark batch bar (enabled for 1–50 selected rows; above 50 it is disabled with the title `Select up to 50 listings per export`).
 
 ## Driving it with drive.mjs

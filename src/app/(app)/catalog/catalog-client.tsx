@@ -11,7 +11,6 @@ import {
   Search,
   ExternalLink,
   CheckSquare,
-  Square,
   Loader2,
   Eye,
   AlertTriangle,
@@ -36,6 +35,7 @@ import {
   type CloudAutoBuildItemState,
 } from "@/components/studio/batch-queue-modal";
 import { BatchSceneUploadModal } from "@/components/studio/batch-scene-upload-modal";
+import { SelectCheckbox, selectAllState } from "@/components/select-checkbox";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { CatalogActivityToast, useActivityToast } from "@/components/activity-toast";
 import { OneShotGuide, type OneShotMode } from "@/components/one-shot-guide";
@@ -577,8 +577,13 @@ export function CatalogClientView({
     syncSearchUrl(search);
   }
 
+  const allSelected = selectAllState(
+    filteredProducts.map((p) => p.id),
+    selectedIds
+  );
+
   function toggleSelectAll() {
-    if (selectedIds.length === filteredProducts.length) {
+    if (allSelected === true) {
       setSelectedIds([]);
     } else {
       setSelectedIds(filteredProducts.map((p) => p.id));
@@ -2134,18 +2139,13 @@ export function CatalogClientView({
         <div className="xl:hidden">
           {filteredProducts.length > 0 && (
             <div className="flex items-center justify-between border-b-2 border-line bg-bg-2 px-3.5 py-2.5 text-xs font-semibold text-muted">
-              <button
-                type="button"
-                onClick={toggleSelectAll}
-                className="flex cursor-pointer items-center gap-2 text-ink"
+              <SelectCheckbox
+                checked={allSelected}
+                onToggle={toggleSelectAll}
+                className="flex items-center gap-2"
               >
-                {selectedIds.length === filteredProducts.length ? (
-                  <CheckSquare size={16} />
-                ) : (
-                  <Square size={16} />
-                )}
                 <span>Select all ({filteredProducts.length})</span>
-              </button>
+              </SelectCheckbox>
               {selectedCount > 0 && (
                 <span className="font-mono text-xs font-bold text-ink">
                   {selectedCount} selected
@@ -2179,18 +2179,12 @@ export function CatalogClientView({
                           isTrashed ? "basis-full opacity-60 sm:basis-0" : ""
                         }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => toggleSelect(p.id)}
-                          aria-label={`Select ${p.itemNumberFormatted}`}
-                          className="mt-1 shrink-0 cursor-pointer text-ink"
-                        >
-                          {isSelected ? (
-                            <CheckSquare size={16} />
-                          ) : (
-                            <Square size={16} />
-                          )}
-                        </button>
+                        <SelectCheckbox
+                          checked={isSelected}
+                          onToggle={() => toggleSelect(p.id)}
+                          label={`Select ${p.itemNumberFormatted}`}
+                          className="mt-1 shrink-0"
+                        />
 
                         {p.thumbnailUrl ? (
                           <SupplierImage
@@ -2379,18 +2373,12 @@ export function CatalogClientView({
             <thead>
               <tr className="border-b-2 border-line bg-bg-2 text-xs font-semibold text-muted">
                 <th className="w-9 px-2 py-2.5 text-center">
-                  <button
-                    onClick={toggleSelectAll}
-                    className="cursor-pointer text-ink"
+                  <SelectCheckbox
+                    checked={allSelected}
+                    onToggle={toggleSelectAll}
+                    label="Select all products"
                     title="Select All"
-                  >
-                    {selectedIds.length === filteredProducts.length &&
-                    filteredProducts.length > 0 ? (
-                      <CheckSquare size={16} />
-                    ) : (
-                      <Square size={16} />
-                    )}
-                  </button>
+                  />
                 </th>
                 <th className="px-2 py-2.5 font-mono whitespace-nowrap">#ITEM</th>
                 <th className="px-2 py-2.5 min-w-0">PRODUCT / SOURCE</th>
@@ -2423,19 +2411,11 @@ export function CatalogClientView({
                     >
                       {/* Checkbox */}
                       <td className="px-2 py-2.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => toggleSelect(p.id)}
-                          aria-label={`Select ${p.itemNumberFormatted}`}
-                          aria-pressed={isSelected}
-                          className="cursor-pointer text-ink"
-                        >
-                          {isSelected ? (
-                            <CheckSquare size={16} />
-                          ) : (
-                            <Square size={16} />
-                          )}
-                        </button>
+                        <SelectCheckbox
+                          checked={isSelected}
+                          onToggle={() => toggleSelect(p.id)}
+                          label={`Select ${p.itemNumberFormatted}`}
+                        />
                       </td>
 
                       {/* Item # */}

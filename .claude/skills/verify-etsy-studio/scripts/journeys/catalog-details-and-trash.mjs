@@ -14,6 +14,20 @@ export default async function ({ page, admin, shot, fact, assert }) {
   await row.waitFor();
   await shot("catalog-row");
 
+  // Select checkboxes: named, and they expose checked / mixed / unchecked.
+  const all = page.getByRole("checkbox", { name: "Select all products" });
+  const box = row.getByRole("checkbox", { name: /^Select #/ });
+  const rows = await page.getByRole("checkbox", { name: /^Select #/ }).count();
+  assert.equal(await box.getAttribute("aria-checked"), "false");
+  await box.click();
+  assert.equal(await box.getAttribute("aria-checked"), "true");
+  const partial = await all.getAttribute("aria-checked");
+  assert.equal(partial, rows > 1 ? "mixed" : "true", "select-all shows a partial selection");
+  fact("select-all with one row ticked", `${partial} (${rows} rows)`);
+  await shot("one-row-selected");
+  await box.press("Space");
+  assert.equal(await box.getAttribute("aria-checked"), "false", "Space unticks the row");
+
   await row.getByRole("button", { name: "Details" }).click();
   const details = page.getByRole("dialog", { name: "Scraped details inspector" });
   await details.waitFor();

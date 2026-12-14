@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Verify-skill findings](../spec.md)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Type:** diagnose then fix
 **Estimated Effort:** Small (cause unknown)
 
@@ -35,3 +35,8 @@ Not yet known: whether this happens in a normal browser or only under Playwright
 - Cause named in a comment on this ticket.
 - `harvest-photo-drop`, `catalog-details-and-trash`, `studio-copywriter-queue`, `scrubber` and `admin-credit-grant` journeys report no `Extra attributes from the server` entries in `result.json` `problems`.
 - If harness-only: the harness is fixed, or the Gotcha documents it and the journeys filter that exact message.
+
+## Resolution
+- **Cause: the verify harness, not the app.** Playwright's `page.screenshot` hides the text cursor by default. It writes `caret-color: transparent` as an inline style on every `input` and `textarea`. A shot taken before React hydrated made React report a mismatch.
+- Proof on `/harvest`, `/catalog` and `/scrubber`: no warning without an early screenshot, none with `caret: "initial"`, a warning with the default. A `MutationObserver` recorded the inline style writes.
+- Fix: `shot()` in `drive.mjs` passes `caret: "initial"`. No app code changed. The five journeys above, plus `sheets-approved-resync` and `studio-approve-price`, report no hydration messages.

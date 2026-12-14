@@ -2355,7 +2355,10 @@ export function CatalogClientView({
                       {/* Checkbox */}
                       <td className="px-2 py-2.5 text-center">
                         <button
+                          type="button"
                           onClick={() => toggleSelect(p.id)}
+                          aria-label={`Select ${p.itemNumberFormatted}`}
+                          aria-pressed={isSelected}
                           className="cursor-pointer text-ink"
                         >
                           {isSelected ? (

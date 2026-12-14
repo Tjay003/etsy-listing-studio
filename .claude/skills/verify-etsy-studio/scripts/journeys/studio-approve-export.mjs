@@ -96,8 +96,8 @@ export default async function ({ page, admin, shot, fact, photo, assert, sharp, 
   const strip = page.locator('section[aria-labelledby="gallery-order-heading"]');
   await strip.waitFor();
   const stripItem = (n) => strip.locator(`li[data-gallery-position="${n}"]`);
-  assert.ok(await stripItem(1).getByText("Main photo").isVisible(), "photo #1 shows Main photo");
-  assert.equal(await stripItem(2).getByText("Main photo").count(), 0, "only #1 is Main photo");
+  assert.ok(await stripItem(1).getByText("Main photo", { exact: true }).isVisible(), "photo #1 shows Main photo");
+  assert.equal(await stripItem(2).getByText("Main photo", { exact: true }).count(), 0, "only #1 is Main photo");
   await page.getByRole("button", { name: "Move photo 2 earlier" }).click();
 
   let order = null;
@@ -116,7 +116,7 @@ export default async function ({ page, admin, shot, fact, photo, assert, sharp, 
   await strip.waitFor({ timeout: 60_000 });
   const mainSrc = await stripItem(1).locator("img").getAttribute("src");
   assert.ok(mainSrc.includes(movedRow.r2_key), "after reload, the moved photo is #1");
-  assert.ok(await stripItem(1).getByText("Main photo").isVisible(), "moved photo shows Main photo");
+  assert.ok(await stripItem(1).getByText("Main photo", { exact: true }).isVisible(), "moved photo shows Main photo");
   await shot("gallery-reordered");
 
   // 3c. Alt text: type into photo 1, leave photo 2 on its template default. No AI request may fire.
@@ -131,8 +131,8 @@ export default async function ({ page, admin, shot, fact, photo, assert, sharp, 
   };
   page.on("request", onRequest);
   const ALT = "Brass lamp on oak desk";
-  const alt1 = page.getByLabel("Alt text for photo 1");
-  const alt2 = page.getByLabel("Alt text for photo 2");
+  const alt1 = page.getByRole("textbox", { name: "Alt text for photo 1", exact: true });
+  const alt2 = page.getByRole("textbox", { name: "Alt text for photo 2", exact: true });
   const defaultAlt2 = `${draft.title} – photo 2`;
   assert.equal(await alt2.inputValue(), defaultAlt2, "photo 2 shows the template default");
   assert.ok(await stripItem(2).getByText("default", { exact: true }).isVisible(), "photo 2 is marked default");

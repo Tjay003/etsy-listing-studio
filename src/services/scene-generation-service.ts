@@ -22,6 +22,7 @@ import { estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import { buildCloudScenePrompt } from "@/lib/scene-flow-agent";
 import type { ScenePromptAnalysis } from "@/lib/domain/contracts";
 import { ALT_TEXT_MAX } from "@/lib/domain/alt-text";
+import { planMissingGalleryPositions } from "@/lib/domain/photo-order";
 import {
   sanitizeImageBuffer,
   type ScrubAudit,
@@ -470,6 +471,43 @@ export async function setVariantApproval(
  * Highest Gallery Order position among the product's approved Scene Variants
  * (0 when none). About 20 rows per product, so it is computed in memory.
  */
+/**
+ * Numbers the product's approved Scene Variants that have no position yet onto
+ * the end of the Gallery Order (see `planMissingGalleryPositions`). Only rows
+ * still at `null` are written, so a reorder saved meanwhile is never undone.
+ * Returns the planned position for each numbered id.
+ */
+export async function assignMissingGalleryPositions(
+  db: Db,
+  workspaceId: string,
+  productId: string
+): Promise<Map<string, number>> {
+  const { data, error } = await db
+    .from("scene_variants")
+    .select("id, approved, position, created_at")
+    .eq("workspace_id", workspaceId)
+    .eq("product_id", productId)
+    .eq("approved", true);
+
+  if (error) {
+    throw new Error(`Failed to read gallery positions: ${error.message}`);
+  }
+
+  const plan = planMissingGalleryPositions(data || []);
+  for (const { id, position } of plan) {
+    const { error: updateErr } = await db
+      .from("scene_variants")
+      .update({ position })
+      .eq("workspace_id", workspaceId)
+      .eq("id", id)
+      .is("position", null);
+    if (updateErr) {
+      throw new Error(`Failed to set gallery position: ${updateErr.message}`);
+    }
+  }
+  return new Map(plan.map(({ id, position }) => [id, position]));
+}
+
 export async function maxGalleryPosition(
   db: Db,
   workspaceId: string,

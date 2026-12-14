@@ -41,6 +41,20 @@ export function orderGalleryPhotos<T extends GalleryOrderable>(variants: readonl
 }
 
 /**
+ * Positions for approved photos that have none yet, appended after the current
+ * maximum in `created_at`, then `id` order. The plan depends only on the rows,
+ * not on the order they arrive in, so two uploads that finish at the same time
+ * compute the same numbers instead of both taking `max + 1`.
+ */
+export function planMissingGalleryPositions(
+  variants: readonly GalleryOrderable[]
+): Array<{ id: string; position: number }> {
+  const approved = variants.filter((v) => Boolean(v.approved));
+  let next = approved.reduce((max, v) => (v.position != null && v.position > max ? v.position : max), 0) + 1;
+  return orderGalleryPhotos(approved.filter((v) => v.position == null)).map((v) => ({ id: v.id, position: next++ }));
+}
+
+/**
  * The Scene Preset name for a photo, or a generic label for drop-backs and
  * unknown presets: `main photo` at position 1, `photo` after that.
  */

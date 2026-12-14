@@ -85,3 +85,38 @@ describe("sceneLabel", () => {
     expect(sceneLabel(null, 2)).toBe("photo");
   });
 });
+
+describe("planMissingGalleryPositions", () => {
+  it("numbers approved rows without a position after the current max, by created_at then id", async () => {
+    const { planMissingGalleryPositions } = await import("@/lib/domain/photo-order");
+    const plan = planMissingGalleryPositions([
+      { id: "a", approved: true, position: 1, created_at: "2026-01-01T00:00:00Z" },
+      { id: "c", approved: true, position: null, created_at: "2026-01-03T00:00:00Z" },
+      { id: "b", approved: true, position: null, created_at: "2026-01-02T00:00:00Z" },
+      { id: "x", approved: false, position: null, created_at: "2026-01-01T00:00:00Z" },
+      { id: "d", approved: true, position: 4, created_at: "2026-01-01T00:00:00Z" },
+    ]);
+    expect(plan).toEqual([
+      { id: "b", position: 5 },
+      { id: "c", position: 6 },
+    ]);
+  });
+
+  it("gives the same plan whichever order the rows arrive in, so concurrent uploads agree", async () => {
+    const { planMissingGalleryPositions } = await import("@/lib/domain/photo-order");
+    const rows = [
+      { id: "p", approved: true, position: null, created_at: "2026-01-01T00:00:00Z" },
+      { id: "q", approved: true, position: null, created_at: "2026-01-01T00:00:00Z" },
+    ];
+    expect(planMissingGalleryPositions(rows)).toEqual(planMissingGalleryPositions([...rows].reverse()));
+    expect(planMissingGalleryPositions(rows)).toEqual([
+      { id: "p", position: 1 },
+      { id: "q", position: 2 },
+    ]);
+  });
+
+  it("returns nothing when every approved row has a position", async () => {
+    const { planMissingGalleryPositions } = await import("@/lib/domain/photo-order");
+    expect(planMissingGalleryPositions([{ id: "a", approved: true, position: 1 }])).toEqual([]);
+  });
+});

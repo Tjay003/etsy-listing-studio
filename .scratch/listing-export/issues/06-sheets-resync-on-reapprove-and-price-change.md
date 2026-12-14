@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decisions D4–D5)
 **Blocked by:** 05 (same service file and eligibility rule)
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `sheets`, `studio`, `catalog`
 **Estimated Effort:** Medium (2 h)
 

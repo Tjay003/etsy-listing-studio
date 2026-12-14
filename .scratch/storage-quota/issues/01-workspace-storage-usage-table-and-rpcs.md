@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Storage Quota](../spec.md) (P22; decisions 1–3)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Labels:** `schema`, `migration`, `storage`
 **Estimated Effort:** Medium (2–3 h)
 

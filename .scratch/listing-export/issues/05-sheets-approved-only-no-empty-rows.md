@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decisions D1–D3)
 **Blocked by:** none (no schema change; can run in parallel with 01 and 09)
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `sheets`, `bug`
 **Estimated Effort:** Medium (2 h)
 

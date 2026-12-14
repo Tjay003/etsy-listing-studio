@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Storage Quota](../spec.md) (P22; decisions 8, 10, 11, 13)
 **Blocked by:** 02, 05
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Labels:** `storage`, `cron`, `irreversible-delete`
 **Estimated Effort:** Medium (2–3 h)
 

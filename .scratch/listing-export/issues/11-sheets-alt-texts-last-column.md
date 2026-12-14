@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decision F5)
 **Blocked by:** 03 (alt text data + `resolveAltText`), 10 (same template and service files; column 14 must exist so alt text lands last)
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `sheets`, `apps-script`
 **Estimated Effort:** Low (1–1.5 h)
 

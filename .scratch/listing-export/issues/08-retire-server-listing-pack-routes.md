@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Listing Export](../spec.md) (decision A10)
 **Blocked by:** 07, plus a human gate: the owner has done one real export on production with the browser builder
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** `ready-for-agent`, `export`, `cleanup`
 **Estimated Effort:** Low (1 h)
 

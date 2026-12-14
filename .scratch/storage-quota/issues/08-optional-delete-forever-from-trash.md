@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Storage Quota](../spec.md) (P22; user story 8)
 **Blocked by:** 06
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Labels:** `ui`, `storage`, `irreversible-delete`, `optional`
 **Estimated Effort:** Low (1–2 h)
 

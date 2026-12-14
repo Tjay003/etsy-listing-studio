@@ -33,6 +33,6 @@ Preconditions:
 ## Gotchas
 
 - The banner's `#NNN` is the workspace's next item number, so it grows with each run in the shared verify workspace. Assert on the product id from the link, not on the number.
-- Uploaded raw photos keep their EXIF (`hasExif: true`). Metadata stripping applies to scenes and the Cleaner, not raw uploads.
+- Uploaded photos are cleaned before they are stored: no metadata (`hasExif: false`), upright, same pixel size. AVIF and GIF are stored as WebP. HEIC is refused with a message that says to save it as JPEG or PNG. Photos stored before 2026-12-15 keep their metadata.
 - If R2 env vars ever reached the server, `r2_key` files would not appear on local disk, and the on-disk assertion catches that.
 - The bulk AliExpress URL harvest on the same page needs the Chrome extension (`Browser extension not detected`), which is not covered here.

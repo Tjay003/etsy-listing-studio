@@ -7,7 +7,7 @@ import { MAX_UPLOAD_BYTES, OVERSIZE_UPLOAD_MESSAGE } from "@/lib/single-file-upl
  */
 
 export const UNSUPPORTED_IMAGE_MESSAGE =
-  "Unsupported file type. Use JPEG, PNG, WebP, AVIF, GIF or HEIC.";
+  "Unsupported file type. Use JPEG, PNG, WebP, AVIF or GIF.";
 
 const HEIC_BRANDS = new Set(["heic", "heix", "hevc", "hevx", "heim", "heis", "hevm", "hevs", "mif1", "msf1"]);
 const AVIF_BRANDS = new Set(["avif", "avis"]);

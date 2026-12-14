@@ -1,6 +1,8 @@
 import sharp, { type Metadata, type OutputInfo, type SharpOptions } from 'sharp';
 import { ValidationError } from './errors';
 import { parseJpegSegments } from '@/lib/jpeg-metadata';
+import { sniffImageType } from '@/lib/uploaded-image';
+import { MAX_UPLOAD_BYTES, OVERSIZE_UPLOAD_MESSAGE } from '@/lib/single-file-upload';
 export * from './image-metadata-types';
 import {
   type SupportedImageFormat,
@@ -11,6 +13,7 @@ import {
   type ScrubAudit,
   type SanitizedImageResult,
   formatBytes,
+  mimeTypeForFormat,
 } from './image-metadata-types';
 
 /**
@@ -365,6 +368,42 @@ export async function sanitizeImageBuffer(
     sanitized_buffer,
     audit,
   };
+}
+
+export const HEIC_UPLOAD_MESSAGE =
+  'HEIC photos are not supported. Save the photo as JPEG or PNG, then upload it again.';
+
+/**
+ * Cleans a photo an Operator uploaded, before it is stored: no GPS, camera or other
+ * metadata, turned upright, same pixel size. JPEG, PNG and WebP keep their format;
+ * anything else becomes WebP, which keeps transparency.
+ */
+export async function cleanUploadedPhoto(
+  input: Buffer | Uint8Array,
+): Promise<{ buffer: Buffer; contentType: string; ext: string }> {
+  const buffer = Buffer.isBuffer(input) ? input : Buffer.from(input);
+  const type = sniffImageType(buffer);
+  // sharp cannot decode HEIC, so its GPS data could not be removed.
+  if (type === 'image/heic') throw new ValidationError(HEIC_UPLOAD_MESSAGE);
+
+  const keep: SupportedImageFormat = type === 'image/jpeg' ? 'jpeg' : type === 'image/png' ? 'png' : 'webp';
+  // Saving again can grow a file past what one response can serve, so fall back to smaller WebP.
+  const attempts = [
+    { format: keep, quality: 92 },
+    { format: 'webp', quality: 80 },
+    { format: 'webp', quality: 60 },
+  ] as const;
+  for (const { format, quality } of attempts) {
+    const { sanitized_buffer } = await sanitizeImageBuffer(buffer, { format, quality });
+    if (sanitized_buffer.length <= MAX_UPLOAD_BYTES) {
+      return {
+        buffer: sanitized_buffer,
+        contentType: mimeTypeForFormat(format),
+        ext: format === 'jpeg' ? 'jpg' : format,
+      };
+    }
+  }
+  throw new ValidationError(OVERSIZE_UPLOAD_MESSAGE);
 }
 
 /**

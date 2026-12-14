@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import { createOperator } from "../helpers/operators";
+import { createBaseJpeg, createBasePng, createGpsJpeg } from "../helpers/synthetic-images";
+import { ValidationError } from "@/services/errors";
+import { assertZeroMetadataAndC2PA } from "@/services/image-metadata-scrubber";
 import { ensureWorkspace } from "@/services/workspace-service";
 import { listShopProfiles } from "@/services/shop-profile-service";
 import {
@@ -133,12 +136,12 @@ describe("IngestService (Seam B)", () => {
     const files = [
       {
         filename: "candle_front.jpg",
-        buffer: Buffer.from("candle-front-raw-data"),
+        buffer: await createGpsJpeg(),
         contentType: "image/jpeg",
       },
       {
         filename: "candle_label.png",
-        buffer: Buffer.from("candle-label-raw-data"),
+        buffer: await createBasePng(),
         contentType: "image/png",
       },
     ];
@@ -167,9 +170,29 @@ describe("IngestService (Seam B)", () => {
     expect(images?.[0].storage_kind).toBe("r2");
     expect(images?.[0].r2_key).toBeTruthy();
 
-    // Verify raw file stored in storage service
-    const downloaded = await memoryStorage.download(images![0].r2_key!);
-    expect(downloaded.toString()).toBe("candle-front-raw-data");
+    // The stored photo carries no GPS or camera data, and still has its type.
+    await assertZeroMetadataAndC2PA(await memoryStorage.download(images![0].r2_key!));
+    expect(images?.map((i) => i.r2_key!.split("/").pop())).toEqual(["0_candle_front.jpg", "1_candle_label.png"]);
+  });
+
+  it("creates no product when a photo cannot be read", async () => {
+    const op = await createOperator();
+    const { workspaceId } = await ensureWorkspace(op.client);
+    const [shop] = await listShopProfiles(op.client, workspaceId);
+
+    await expect(
+      ingestManualProduct(op.client, {
+        workspaceId,
+        shopProfileId: shop.id,
+        files: [{ filename: "broken.jpg", buffer: Buffer.from("not an image") }],
+      })
+    ).rejects.toBeInstanceOf(ValidationError);
+
+    const { count } = await op.client
+      .from("source_products")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId);
+    expect(count).toBe(0);
   });
 
   it("adds raw photos one per call to an existing manual product and can move the reference", async () => {
@@ -181,7 +204,7 @@ describe("IngestService (Seam B)", () => {
       workspaceId,
       shopProfileId: shop.id,
       title: "Linen tote",
-      files: [{ filename: "front.jpg", buffer: Buffer.from("front"), contentType: "image/jpeg" }],
+      files: [{ filename: "front.jpg", buffer: await createBaseJpeg(), contentType: "image/jpeg" }],
     });
     const productId = created.product.id;
 
@@ -189,19 +212,21 @@ describe("IngestService (Seam B)", () => {
       workspaceId,
       productId,
       sortIndex: 1,
-      file: { filename: "side view.png", buffer: Buffer.from("side"), contentType: "image/png" },
+      file: { filename: "side view.png", buffer: await createGpsJpeg(), contentType: "image/png" },
     });
     // Without an explicit index the image is appended after the last one.
     const back = await addManualProductImage(op.client, {
       workspaceId,
       productId,
       setAsReference: true,
-      file: { filename: "back.jpg", buffer: Buffer.from("back"), contentType: "image/jpeg" },
+      file: { filename: "back.jpg", buffer: await createBaseJpeg(), contentType: "image/jpeg" },
     });
 
     expect(side.sort_index).toBe(1);
     expect(back.sort_index).toBe(2);
-    expect((await memoryStorage.download(side.r2_key!)).toString()).toBe("side");
+    // The extension follows the photo's real format, not its name.
+    expect(side.r2_key).toMatch(/\/1_side_view\.jpg$/);
+    await assertZeroMetadataAndC2PA(await memoryStorage.download(side.r2_key!));
 
     const { data: images } = await op.client
       .from("product_images")
@@ -226,7 +251,7 @@ describe("IngestService (Seam B)", () => {
     const created = await ingestManualProduct(owner.client, {
       workspaceId,
       shopProfileId: shop.id,
-      files: [{ filename: "a.jpg", buffer: Buffer.from("a") }],
+      files: [{ filename: "a.jpg", buffer: await createBaseJpeg() }],
     });
 
     const intruder = await createOperator();

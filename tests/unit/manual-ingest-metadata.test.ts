@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { ingestManualProduct } from "@/services/ingest-service";
+import { createBaseJpeg, createBasePng } from "../helpers/synthetic-images";
 
 const uploadMock = vi.fn().mockResolvedValue(undefined);
 
@@ -72,7 +73,7 @@ describe("ingestManualProduct universal metadata", () => {
       files: [
         {
           filename: "hero.jpg",
-          buffer: Buffer.from([0xff, 0xd8, 0xff, 0xe0]),
+          buffer: await createBaseJpeg(),
           contentType: "image/jpeg",
         },
       ],
@@ -99,7 +100,7 @@ describe("ingestManualProduct universal metadata", () => {
       files: [
         {
           filename: "photo.png",
-          buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+          buffer: await createBasePng(),
           contentType: "image/png",
         },
       ],

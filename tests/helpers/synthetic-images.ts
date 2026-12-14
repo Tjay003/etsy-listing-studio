@@ -214,3 +214,15 @@ export async function createSyntheticTaintedWebp(width = 48, height = 48): Promi
   out.writeUInt32LE(out.length - 8, 4);
   return out;
 }
+
+/** Phone-style JPEG: camera make and GPS in EXIF, stored sideways with orientation 6. */
+export async function createGpsJpeg(width = 60, height = 40): Promise<Buffer> {
+  return sharp({ create: { width, height, channels: 3, background: { r: 120, g: 90, b: 60 } } })
+    .withMetadata({ orientation: 6 })
+    .withExifMerge({
+      IFD0: { Make: 'PhoneCam' },
+      IFD3: { GPSLatitudeRef: 'N', GPSLatitude: '14/1 35/1 0/1' },
+    })
+    .jpeg()
+    .toBuffer();
+}

@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Verify-skill findings](../spec.md)
 **Blocked by:** none
-**Status:** `needs-triage`
+**Status:** `resolved`
 **Type:** grilling (owner decision)
 **Estimated Effort:** Small once decided
 
@@ -24,3 +24,12 @@ So EXIF never reaches an export. It does sit in storage, and it reaches whatever
 - In `ingestManualProduct` and `addManualProductImage` (`:648`), pass each buffer through `sanitizeImageBuffer` before `storage.upload`, keeping pixel dimensions.
 - Integration test: upload a JPEG with GPS EXIF, read the stored object back, and assert there is no EXIF and the width is unchanged.
 - Verify: `harvest-photo-drop` journey asserts the stored file has no EXIF.
+
+## Resolution
+- Owner decision: strip all metadata at upload, turn the photo upright first, keep the pixel size.
+- `cleanUploadedPhoto` (`src/services/image-metadata-scrubber.ts`) runs in `ingestManualProduct` and `addManualProductImage`, before any insert, so an unreadable photo leaves no empty product. The shop slot-template upload uses it too, and no longer trusts the browser's file type.
+- JPEG, PNG and WebP keep their format. AVIF and GIF become WebP. The key's extension follows the real format.
+- Saving again can grow a file, and one response can serve at most 4.5 MB. A result over 4 MB is saved as a smaller WebP.
+- HEIC is refused with a message. `sharp` cannot decode it, so its GPS could not be removed. Chrome and the AI contact sheet could not read stored HEIC files either.
+- Not covered: photos stored before this change, and supplier photos linked by URL (never copied here).
+- Tests: `clean-uploaded-photo`, `slot-template-upload`, `ingest-service`, and the `harvest-photo-drop` journey.

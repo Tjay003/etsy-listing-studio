@@ -174,10 +174,10 @@ describe("deleteProductObjects without keys (prefix listing mode)", () => {
 
     expect(listSpy).toHaveBeenCalledWith(`workspaces/${WS_A}/products/${P1}/`);
     expect(deleteSpy.mock.calls.map((c) => c[0]).sort()).toEqual([...p1Keys].sort());
-    expect(result).toEqual({ deleted: 2, skipped: 0, failed: 0, dryRun: false });
+    expect(result).toEqual({ deleted: 2, bytes: 20, skipped: 0, failed: 0, dryRun: false });
     for (const key of otherKeys) expect(await storage.stat(key)).not.toBeNull();
     expect(String(logSpy.mock.calls.at(-1)?.[0])).toBe(
-      `[storage-delete] ws=${WS_A} product=${P1} keys=2 skipped=0 failed=0 dryRun=false reason=trash-purge`
+      `[storage-delete] ws=${WS_A} product=${P1} keys=2 bytes=20 skipped=0 failed=0 dryRun=false reason=trash-purge`
     );
   });
 
@@ -204,7 +204,7 @@ describe("deleteProductObjects without keys (prefix listing mode)", () => {
       dryRun: true,
     });
     expect(deleteSpy).not.toHaveBeenCalled();
-    expect(result).toEqual({ deleted: 2, skipped: 0, failed: 0, dryRun: true });
-    expect(String(logSpy.mock.calls.at(-1)?.[0])).toContain("keys=2 skipped=0 failed=0 dryRun=true");
+    expect(result).toEqual({ deleted: 2, bytes: 20, skipped: 0, failed: 0, dryRun: true });
+    expect(String(logSpy.mock.calls.at(-1)?.[0])).toContain("keys=2 bytes=20 skipped=0 failed=0 dryRun=true");
   });
 });

@@ -13,6 +13,10 @@ import {
   shouldResyncSheetRow,
 } from "@/services/google-sheets-sync-service";
 import { toHttpError } from "@/lib/http-errors";
+import { createServiceRoleClient } from "@/lib/supabase/service-role";
+import { ConflictError } from "@/services/errors";
+import { getStorageService } from "@/services/storage-service";
+import { purgeProductForever } from "@/services/trash-purge-service";
 
 export async function GET(
   request: Request,
@@ -84,6 +88,52 @@ export async function PATCH(
     }
 
     return NextResponse.json({ ok: true, product: updated, sheetResync });
+  } catch (err: unknown) {
+    return toHttpError(err);
+  }
+}
+
+/** Delete forever: permanently removes a product that is already in Trash, with its stored images. */
+export async function DELETE(
+  request: Request,
+  { params }: { params: { workspaceId: string; productId: string } }
+) {
+  try {
+    const authCtx = await getApiAuthContext(request, params.workspaceId);
+    // Read as the Operator (RLS), so the service_role client below only ever
+    // sees a product this caller owns.
+    const product = await getSourceProduct(
+      authCtx.client,
+      authCtx.workspaceId,
+      params.productId
+    );
+    if (!product.trashed_at) {
+      throw new ConflictError("Move the product to Trash before deleting it forever");
+    }
+
+    const result = await purgeProductForever(createServiceRoleClient(), getStorageService(), {
+      workspaceId: authCtx.workspaceId,
+      productId: product.id,
+      cutoffIso: null,
+      reason: "delete-forever",
+    });
+    if (result.outcome === "restored") {
+      throw new ConflictError("This product is no longer in Trash");
+    }
+    if (result.outcome === "dry-run") {
+      throw new ConflictError("Permanent delete is switched off right now. Nothing was deleted.");
+    }
+    if (result.outcome === "failed") {
+      return NextResponse.json(
+        { error: "Some photos could not be deleted. The product is still in Trash, so please try again." },
+        { status: 502 }
+      );
+    }
+    return NextResponse.json({
+      ok: true,
+      objectsDeleted: result.objectsDeleted,
+      bytesDeleted: result.bytesDeleted,
+    });
   } catch (err: unknown) {
     return toHttpError(err);
   }

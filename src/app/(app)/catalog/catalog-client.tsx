@@ -55,6 +55,7 @@ import {
 import { buildRetryRequest } from "@/lib/job-retry";
 import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
 import { runPool } from "@/lib/run-pool";
+import { TRASH_RETENTION_DAYS } from "@/lib/trash-retention";
 import { ensureOk, summarizeBatch } from "@/lib/batch-summary";
 import { LISTING_EXPORT_MAX_ROWS, listingExportToast } from "@/lib/export/listing-export";
 
@@ -147,10 +148,11 @@ export function CatalogClientView({
   const flowModeTabRef = useRef<HTMLButtonElement>(null);
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [confirmState, setConfirmState] = useState<
-    | { kind: "trash"; product: ProductWithDetails }
+    | { kind: "trash" | "delete-forever"; product: ProductWithDetails }
     | { kind: "reset"; scopeLabel: string }
     | null
   >(null);
+  const [isDeletingForever, setIsDeletingForever] = useState(false);
   const [isClearingHistory, setIsClearingHistory] = useState(false);
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [priceInput, setPriceInput] = useState("");
@@ -614,7 +616,7 @@ export function CatalogClientView({
       showToast({
         tone: "ok",
         title: `Moved ${product.itemNumberFormatted} to Trash`,
-        detail: "You can restore it anytime from the Trash tab.",
+        detail: `You can restore it from the Trash tab for ${TRASH_RETENTION_DAYS} days.`,
         actionLabel: isUndo ? undefined : "Undo",
         onAction: isUndo
           ? undefined
@@ -667,6 +669,43 @@ export function CatalogClientView({
         next.delete(product.id);
         return next;
       });
+    }
+  }
+
+  async function handleDeleteForever(product: ProductWithDetails) {
+    setIsDeletingForever(true);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}`,
+        { method: "DELETE" }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast({
+          tone: "error",
+          title: `Failed to delete ${product.itemNumberFormatted}`,
+          detail: data.error || "Please try again.",
+        });
+        return;
+      }
+      setProducts((prev) => prev.filter((item) => item.id !== product.id));
+      setSelectedIds((prev) => prev.filter((id) => id !== product.id));
+      showToast({
+        tone: "ok",
+        title: `Deleted ${product.itemNumberFormatted} forever`,
+      });
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Delete forever failed:", err);
+      showToast({
+        tone: "error",
+        title: `Failed to delete ${product.itemNumberFormatted}`,
+        detail: "Please try again.",
+      });
+    } finally {
+      setIsDeletingForever(false);
     }
   }
 
@@ -2221,6 +2260,20 @@ export function CatalogClientView({
                             <Trash2 size={14} />
                           )}
                         </button>
+                        {isTrashed && (
+                          <button
+                            type="button"
+                            disabled={pendingTrashIds.has(p.id)}
+                            onClick={() =>
+                              setConfirmState({ kind: "delete-forever", product: p })
+                            }
+                            className="btn-secondary min-h-[30px] shrink-0 p-1.5 text-muted hover:text-danger-fg"
+                            title="Delete forever"
+                            aria-label="Delete forever"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -2524,6 +2577,20 @@ export function CatalogClientView({
                               <Trash2 size={14} />
                             )}
                           </button>
+                          {isTrashed && (
+                            <button
+                              type="button"
+                              disabled={pendingTrashIds.has(p.id)}
+                              onClick={() =>
+                                setConfirmState({ kind: "delete-forever", product: p })
+                              }
+                              className="btn-secondary min-h-[30px] shrink-0 p-1.5 text-muted hover:text-danger-fg"
+                              title="Delete forever"
+                              aria-label="Delete forever"
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -2653,18 +2720,26 @@ export function CatalogClientView({
         title={
           confirmState?.kind === "reset"
             ? "Reset built records?"
-            : "Move listing to Trash?"
+            : confirmState?.kind === "delete-forever"
+              ? "Delete forever?"
+              : "Move listing to Trash?"
         }
         description={
           confirmState?.kind === "reset"
-            ? `Reset built drafts/versions, jobs, and scenes for ${confirmState.scopeLabel}? Scraped products and supplier photos will be preserved.`
-            : `Move "${(confirmState?.product.title || "this listing").slice(0, 72)}" to Trash? You can restore it anytime from the Trash tab.`
+            ? `Reset built drafts/versions, jobs, and scenes for ${confirmState.scopeLabel}? Scene images are deleted permanently. Scraped products and supplier photos are kept.`
+            : confirmState?.kind === "delete-forever"
+              ? `Permanently delete "${(confirmState.product.title || "this listing").slice(0, 72)}" and all its photos and scenes? This can't be undone.`
+              : `Move "${(confirmState?.product.title || "this listing").slice(0, 72)}" to Trash? You can restore it for ${TRASH_RETENTION_DAYS} days. After that it is deleted for good, with its photos.`
         }
         confirmLabel={
-          confirmState?.kind === "reset" ? "Reset Built" : "Move to Trash"
+          confirmState?.kind === "reset"
+            ? "Reset Built"
+            : confirmState?.kind === "delete-forever"
+              ? "Delete forever"
+              : "Move to Trash"
         }
         tone="danger"
-        pending={confirmState?.kind === "reset" ? isResetting : false}
+        pending={isResetting || isDeletingForever}
         onCancel={() => setConfirmState(null)}
         onConfirm={async () => {
           if (!confirmState) return;
@@ -2674,7 +2749,11 @@ export function CatalogClientView({
             void handleToggleTrash(target);
             return;
           }
-          await executeResetBuilt();
+          if (confirmState.kind === "delete-forever") {
+            await handleDeleteForever(confirmState.product);
+          } else {
+            await executeResetBuilt();
+          }
           setConfirmState(null);
         }}
       />

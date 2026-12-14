@@ -53,3 +53,5 @@ New journey `catalog-delete-forever` (needs a product; run `harvest-photo-drop` 
 - This journey changes data on purpose; note that in its feature file.
 
 ## Comments
+
+**2026-12-14, builder (branch `feat/sq06-08-trash-purge`).** Built as written. Two answers the ticket left open: with `STORAGE_DELETE_DRY_RUN=true` the route returns 409 "Nothing was deleted", so the UI never claims a delete that didn't happen; if a photo can't be deleted it returns 502 and the product stays in Trash. Journey: `catalog-delete-forever`.

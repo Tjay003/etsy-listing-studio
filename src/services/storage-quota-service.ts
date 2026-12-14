@@ -79,6 +79,8 @@ export interface StorageUsageReconcileStore {
 }
 
 const RECONCILE_PAGE = 500;
+/** Ids go in the request URL, so keep each lookup well under URL length limits. */
+const ID_LOOKUP_CHUNK = 100;
 
 /**
  * Counter in Postgres (`workspace_storage_usage`). Uploads and deletes change it
@@ -168,8 +170,8 @@ export class SupabaseStorageUsageStore implements StorageUsageStore, StorageUsag
 
   async existingWorkspaceIds(ids: string[]): Promise<Set<string>> {
     const found = new Set<string>();
-    for (let i = 0; i < ids.length; i += RECONCILE_PAGE) {
-      const chunk = ids.slice(i, i + RECONCILE_PAGE);
+    for (let i = 0; i < ids.length; i += ID_LOOKUP_CHUNK) {
+      const chunk = ids.slice(i, i + ID_LOOKUP_CHUNK);
       const { data, error } = await this.db().from("workspaces").select("id").in("id", chunk);
       if (error) throw new Error(`Workspace lookup failed: ${error.message}`);
       for (const r of (data ?? []) as Array<{ id: string }>) found.add(r.id);

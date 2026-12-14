@@ -1,7 +1,9 @@
 // /harvest photo drop -> /studio/<id>: drop scenes, reorder the gallery, edit alt text, approve with a typed
-// price, export the listing pack ZIP.
-// Proves Gallery Order (positions, Main Photo, reload, pack scene-01), Alt Text saved per photo with no AI call,
-// the approved product row, the price in the pack, EXIF-free scene photos and copy that matches the draft.
+// price, download the browser-built Listing Export from Studio, then the batch export from the /catalog selection.
+// Proves Gallery Order (positions, Main Photo, reload, images/01-main.jpg), Alt Text saved per photo with no AI call,
+// the approved product row, listing.xlsx (copy, price, HYPERLINK cells, alt text), EXIF-free photos, that the
+// ZIP is built in the browser (one JSON request + one /api/storage request per photo, no /export/pack), and the
+// Catalog batch layout images/<NNN>-<slug>/.
 import fs from "node:fs";
 import path from "node:path";
 import JSZip from "jszip";
@@ -177,28 +179,51 @@ export default async function ({ page, admin, shot, fact, photo, assert, sharp, 
   assert.equal(after.quotation_price, PRICE, "typed price saved");
   assert.equal(approvedDraft.review_status, "approved");
 
-  // 5. Export the listing pack from the UI.
-  const [download] = await Promise.all([
-    page.waitForEvent("download", { timeout: 60_000 }),
-    page.getByRole("button", { name: "Pack (.zip)" }).click(),
-  ]);
+  // 5. Listing Export from Studio: built in the browser from JSON + same-origin photo fetches.
   const downloads = path.join(dir, "downloads");
   fs.mkdirSync(downloads, { recursive: true });
+  const exportRequests = [];
+  const onExportRequest = (req) => {
+    const url = new URL(req.url());
+    // Only script requests: the gallery's <img> tags also read /api/storage, but they are not the export.
+    if (/\/export\//.test(url.pathname) || (url.pathname.startsWith("/api/storage/") && req.resourceType() === "fetch")) {
+      exportRequests.push(`${req.method()} ${url.pathname}`);
+    }
+  };
+  page.on("request", onExportRequest);
+  const [download] = await Promise.all([
+    page.waitForEvent("download", { timeout: 90_000 }),
+    page.getByRole("button", { name: "Pack (.zip)" }).click(),
+  ]);
   const zipPath = path.join(downloads, download.suggestedFilename());
   await download.saveAs(zipPath);
+  page.off("request", onExportRequest);
   await shot("pack-downloaded");
 
-  const zip = await JSZip.loadAsync(fs.readFileSync(zipPath));
-  const names = Object.keys(zip.files).sort();
-  fact("zip", { file: path.basename(zipPath), bytes: fs.statSync(zipPath).size, entries: names });
-  assert.deepEqual(names, [
-    "listing.json",
-    "listing.txt",
-    "scene-01-external_i2i_upload.jpeg",
-    "scene-02-external_i2i_upload.jpeg",
-  ]);
+  fact("export requests", exportRequests);
+  const storageGets = exportRequests.filter((r) => r.startsWith("GET /api/storage/"));
+  assert.deepEqual(
+    exportRequests.filter((r) => r.includes("/export/")),
+    [`POST /api/workspaces/${product.workspace_id}/export/listing-data`],
+    "one JSON request, no /export/pack"
+  );
+  assert.deepEqual(
+    storageGets.sort(),
+    [`GET /api/storage/${movedRow.r2_key}`, `GET /api/storage/${firstRow.r2_key}`].sort(),
+    "one /api/storage request per photo"
+  );
 
-  for (const name of names.filter((n) => n.startsWith("scene-"))) {
+  const zipName = path.basename(zipPath);
+  const folderName = zipName.replace(/^listing-/, "").replace(/\.zip$/, "");
+  assert.match(zipName, /^listing-\d{3}-[a-z0-9_-]+\.zip$/, "single export is named listing-<NNN>-<slug>.zip");
+  assert.ok(folderName.startsWith(String(product.item_number).padStart(3, "0")), "ZIP name carries the item number");
+
+  const zip = await JSZip.loadAsync(fs.readFileSync(zipPath));
+  const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir).sort();
+  fact("zip", { file: zipName, bytes: fs.statSync(zipPath).size, entries: names });
+  assert.deepEqual(names, ["images/01-main.jpg", "images/02-photo.jpg", "listing.xlsx"]);
+
+  for (const name of names.filter((n) => n.startsWith("images/"))) {
     const buf = await zip.file(name).async("nodebuffer");
     const meta = await sharp(buf).metadata();
     fact(`zip:${name}`, { bytes: buf.length, format: meta.format, width: meta.width, hasExif: Boolean(meta.exif) });
@@ -206,37 +231,108 @@ export default async function ({ page, admin, shot, fact, photo, assert, sharp, 
     assert.ok(!meta.exif, `${name} carries no EXIF`);
   }
 
-  // scene-01 is the Main Photo (the one moved earlier), not the first row the DB returns.
-  // The pack re-encodes, so compare mean colour rather than bytes.
-  const packMean = await meanRgb(await zip.file("scene-01-external_i2i_upload.jpeg").async("nodebuffer"));
-  fact("pack scene-01 color", packMean);
-  assert.ok(close(packMean, movedMean), "pack scene-01 is the moved Main Photo");
-  assert.ok(!close(packMean, firstMean), "pack scene-01 is not the former first photo");
+  // 01-main.jpg is the Main Photo (the one moved earlier). The browser zips the stored bytes as they are.
+  const mainBytes = await zip.file("images/01-main.jpg").async("nodebuffer");
+  const storedMain = await (await page.request.get(`/api/storage/${movedRow.r2_key}`)).body();
+  assert.ok(mainBytes.equals(storedMain), "01-main.jpg is the stored moved photo, byte for byte");
+  assert.ok(close(await meanRgb(mainBytes), movedMean), "01-main.jpg is the moved Main Photo");
+  assert.ok(!close(await meanRgb(mainBytes), firstMean), "01-main.jpg is not the former first photo");
 
-  // Copy files match the approved draft and the typed price.
-  const json = JSON.parse(await zip.file("listing.json").async("string"));
-  fact("listing.json listing", json.listing);
-  assert.equal(json.product.id, productId);
-  assert.equal(json.product.status, "approved");
-  assert.equal(json.product.quotation_price, PRICE);
-  assert.deepEqual(json.listing, {
-    title: draft.title,
-    category: draft.category,
-    price: PRICE,
-    tags: draft.tags,
-    description: draft.description,
-  });
-  assert.equal(json.scenes.length, 2, "listing.json lists both approved scenes");
+  const single = await readSheet(zip);
+  fact("listing.xlsx row 2", single.row(2));
+  const r2 = single.row(2);
+  assert.deepEqual(single.row(1).slice(0, 11), [
+    "Item", "Etsy Title", "Description", "Tags", "Price", "Category", "Photos folder",
+    "Photo 1 (main)", "Alt text 1", "Photo 2", "Alt text 2",
+  ]);
+  assert.equal(r2[0], `#${String(product.item_number).padStart(3, "0")}`);
+  assert.equal(r2[1], draft.title, "Etsy Title is the draft title");
+  assert.equal(r2[2], draft.description);
+  assert.equal(r2[3], draft.tags.join(", "));
+  assert.equal(r2[4], PRICE, "price is the typed 18.50");
+  assert.equal(r2[5], draft.category);
+  assert.equal(r2[6], '=HYPERLINK("images/","Open images folder")');
+  assert.ok(r2[7].startsWith('=HYPERLINK("images/01-main.jpg"'), "Photo 1 links images/01-main.jpg");
+  assert.equal(r2[8], ALT, "Alt text 1 is the typed alt text");
+  assert.ok(r2[9].startsWith('=HYPERLINK("images/02-photo.jpg"'), "Photo 2 links images/02-photo.jpg");
+  assert.equal(r2[10], defaultAlt2, "Alt text 2 is the template default");
 
-  const txt = await zip.file("listing.txt").async("string");
-  fact("listing.txt", txt);
-  for (const expected of [
-    `TITLE:\n${draft.title}\n`,
-    `CATEGORY:\n${draft.category}\n`,
-    `PRICE:\n$${PRICE}\n`,
-    `TAGS:\n${draft.tags.join(", ")}\n`,
-    `DESCRIPTION:\n${draft.description}\n`,
-  ]) {
-    assert.ok(txt.includes(expected), `listing.txt contains ${JSON.stringify(expected)}`);
+  // 6. Batch Listing Export from the Catalog selection.
+  await page.goto("/catalog");
+  await page.getByRole("heading", { name: "Catalog & Ingest" }).waitFor();
+  const row = page.getByRole("row").filter({ hasText: title });
+  await row.waitFor();
+  await row.getByRole("button", { name: `Select #${String(product.item_number).padStart(3, "0")}` }).click();
+  const toolbar = page.getByTestId("catalog-oneshot-toolbar");
+  await toolbar.getByText("1 selected").waitFor();
+  const exportButton = toolbar.getByRole("button", { name: "Export listings (.zip)" });
+  assert.ok(await exportButton.isEnabled(), "Export listings is enabled for 1 selected row");
+  await shot("catalog-selected");
+
+  const catalogRequests = [];
+  const onCatalogRequest = (req) => {
+    const url = new URL(req.url());
+    if (/\/export\//.test(url.pathname)) catalogRequests.push(`${req.method()} ${url.pathname}`);
+  };
+  page.on("request", onCatalogRequest);
+  const [batchDownload] = await Promise.all([page.waitForEvent("download", { timeout: 90_000 }), exportButton.click()]);
+  const batchPath = path.join(downloads, batchDownload.suggestedFilename());
+  await batchDownload.saveAs(batchPath);
+  page.off("request", onCatalogRequest);
+  await page.getByText("Exported 1 listing").first().waitFor({ timeout: 30_000 });
+  await shot("catalog-exported");
+
+  fact("catalog export requests", catalogRequests);
+  assert.deepEqual(catalogRequests, [`POST /api/workspaces/${product.workspace_id}/export/listing-data`]);
+  assert.match(path.basename(batchPath), /^listings-[a-z0-9-]+-\d{4}-\d{2}-\d{2}\.zip$/, "batch ZIP name");
+  assert.ok(await toolbar.getByText("1 selected").isVisible(), "the selection stays after the export");
+
+  const batchZip = await JSZip.loadAsync(fs.readFileSync(batchPath));
+  const batchNames = Object.keys(batchZip.files).filter((n) => !batchZip.files[n].dir).sort();
+  fact("batch zip", { file: path.basename(batchPath), bytes: fs.statSync(batchPath).size, entries: batchNames });
+  assert.deepEqual(batchNames, [`images/${folderName}/01-main.jpg`, `images/${folderName}/02-photo.jpg`, "listing.xlsx"]);
+
+  const batch = await readSheet(batchZip);
+  const b2 = batch.row(2);
+  fact("batch listing.xlsx row 2", b2);
+  assert.equal(batch.rowCount, 2, "header + one listing row");
+  assert.deepEqual(b2.slice(0, 6), r2.slice(0, 6), "batch row 2 copy matches the Studio export");
+  assert.deepEqual([b2[8], b2[10]], [r2[8], r2[10]], "batch alt text matches the Studio export");
+  assert.equal(b2[6], `=HYPERLINK("images/${folderName}/","Open images folder")`);
+  assert.ok(b2[7].startsWith(`=HYPERLINK("images/${folderName}/01-main.jpg"`), "batch Photo 1 links inside the folder");
+}
+
+const XML_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+const unescapeXml = (s) =>
+  s.replace(/&(amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);/gi, (_, e) =>
+    e[0] === "#"
+      ? String.fromCodePoint(e[1].toLowerCase() === "x" ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10))
+      : XML_ENTITIES[e]
+  );
+
+/** Reads listing.xlsx from a ZIP: text cells resolved through sharedStrings, formula cells as "=<formula>". */
+async function readSheet(zip) {
+  const xlsx = await JSZip.loadAsync(await zip.file("listing.xlsx").async("nodebuffer"));
+  const sheet = await xlsx.file("xl/worksheets/sheet1.xml").async("string");
+  const sharedXml = (await xlsx.file("xl/sharedStrings.xml")?.async("string")) ?? "";
+  const shared = [...sharedXml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) =>
+    unescapeXml([...m[1].matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((t) => t[1]).join(""))
+  );
+  const rows = new Map();
+  for (const rowMatch of sheet.matchAll(/<row [^>]*r="(\d+)"[^>]*>([\s\S]*?)<\/row>/g)) {
+    const cells = [];
+    for (const c of rowMatch[2].matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+      const col = [...c[1]].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) - 1;
+      const body = c[3] ?? "";
+      const f = body.match(/<f>([\s\S]*?)<\/f>/);
+      const v = body.match(/<v>([\s\S]*?)<\/v>/);
+      const t = body.match(/<is>[\s\S]*?<t[^>]*>([\s\S]*?)<\/t>/);
+      if (f) cells[col] = `=${unescapeXml(f[1])}`;
+      else if (/t="s"/.test(c[2]) && v) cells[col] = shared[Number(v[1])];
+      else if (t) cells[col] = unescapeXml(t[1]);
+      else if (v) cells[col] = unescapeXml(v[1]);
+    }
+    rows.set(Number(rowMatch[1]), cells);
   }
+  return { row: (n) => rows.get(n) ?? [], rowCount: rows.size };
 }

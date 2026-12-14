@@ -38,6 +38,7 @@ import type {
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import { buildRetryRequest } from "@/lib/job-retry";
 import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
+import { listingExportToast } from "@/lib/export/listing-export";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 
@@ -123,6 +124,8 @@ export function CopywriterPane({
     () => new Set()
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  /** Listing Export progress text; non-null while an export runs. */
+  const [packProgress, setPackProgress] = useState<string | null>(null);
   const [creditsExhaustedBanner, setCreditsExhaustedBanner] = useState<string | null>(
     null
   );
@@ -675,16 +678,25 @@ export function CopywriterPane({
     }
   };
 
-  // Handler: Download listing pack (.zip)
-  const handleDownloadPack = () => {
-    const packUrl = `/api/workspaces/${workspaceId}/products/${productId}/export/pack`;
-    const link = document.createElement("a");
-    link.href = packUrl;
-    link.download = "";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast("Downloading listing pack (.zip)...");
+  // Handler: Listing Export (.zip), built in the browser from JSON + stored photos
+  const handleDownloadPack = async () => {
+    if (packProgress !== null) return;
+    setPackProgress("Preparing export...");
+    try {
+      const { runListingExport } = await import("@/lib/export/listing-export-client");
+      const result = await runListingExport({
+        workspaceId,
+        productIds: [productId],
+        mode: "single",
+        onProgress: ({ done, total }) =>
+          setPackProgress(total > 0 ? `Adding photo ${Math.min(done + 1, total)} of ${total}` : "Writing listing.xlsx..."),
+      });
+      showToast(listingExportToast(result, "single").title);
+    } catch (e: any) {
+      showToast(`Export failed: ${e?.message || "unknown error"}`);
+    } finally {
+      setPackProgress(null);
+    }
   };
 
   // Filtered evidence items
@@ -1544,12 +1556,14 @@ export function CopywriterPane({
 
         <button
           type="button"
-          onClick={handleDownloadPack}
+          onClick={() => void handleDownloadPack()}
+          disabled={packProgress !== null}
+          aria-busy={packProgress !== null}
           className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 h-10 px-3 bg-card text-ink font-display text-xs font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
-          title="Download sanitized listing pack (.zip)"
+          title="Download listing.xlsx and the gallery photos (.zip)"
         >
           <Download size={14} />
-          Pack (.zip)
+          {packProgress ?? "Pack (.zip)"}
         </button>
       </div>
 

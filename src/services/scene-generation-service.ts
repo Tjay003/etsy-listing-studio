@@ -17,6 +17,7 @@ import {
   type GeneratedVariantResult,
 } from "./image-provider-adapter";
 import { getStorageService } from "./storage-service";
+import { deleteProductObjects } from "./storage-delete";
 import { fetchImageBuffer } from "@/lib/image-fetch";
 import { estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import { buildCloudScenePrompt } from "@/lib/scene-flow-agent";
@@ -657,13 +658,14 @@ export async function deleteSceneVariant(
     throw new NotFoundError("SceneVariant");
   }
 
-  // 1. Delete from storage
-  const storage = getStorageService();
-  try {
-    await storage.delete(variant.r2_key);
-  } catch {
-    // Non-fatal if already deleted
-  }
+  // 1. Delete from storage through the scoped deleter (prefix-checked; a
+  //    failed delete is logged and counted, never thrown).
+  await deleteProductObjects(getStorageService(), {
+    workspaceId,
+    productId,
+    keys: [variant.r2_key],
+    reason: "variant",
+  });
 
   // 2. Delete from database
   await db

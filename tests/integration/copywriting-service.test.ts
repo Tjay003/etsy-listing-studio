@@ -4,6 +4,7 @@ import { ensureWorkspace, setCopywritingMode } from "@/services/workspace-servic
 import { listShopProfiles } from "@/services/shop-profile-service";
 import { ingestAliExpressProduct } from "@/services/ingest-service";
 import { getWallet } from "@/services/credit-wallet-service";
+import { MemoryStorageService, setStorageServiceForTesting } from "@/services/storage-service";
 import {
   enqueueCopywritingJob,
   claimNextJob,
@@ -335,15 +336,23 @@ describe("CopywritingService (Seam 1)", () => {
     });
     await approveDraft(op.client, workspaceId, draft.id, "Approved");
 
-    // Seed a scene_variant and mark edited_photos_ready / last_synced_at
-    await adminClient().from("scene_variants").insert({
-      product_id: product.id,
-      workspace_id: workspaceId,
-      provider: "openai-gpt-image",
-      model_id: "gpt-image-1",
-      r2_key: "test/scene.png",
-      public_url: "https://example.com/scene.png",
-    });
+    // Seed two scene_variants with stored objects and mark edited_photos_ready / last_synced_at
+    const storage = new MemoryStorageService();
+    setStorageServiceForTesting(storage);
+    const sceneKeys = [1, 2].map(
+      (n) => `workspaces/${workspaceId}/products/${product.id}/scenes/seed-${n}.jpg`
+    );
+    for (const key of sceneKeys) {
+      await storage.upload({ key, body: Buffer.from("scene"), contentType: "image/jpeg" });
+      await adminClient().from("scene_variants").insert({
+        product_id: product.id,
+        workspace_id: workspaceId,
+        provider: "openai-gpt-image",
+        model_id: "gpt-image-1",
+        r2_key: key,
+        public_url: `https://example.com/${key}`,
+      });
+    }
     await adminClient().from("scene_prompt_packs").insert({
       product_id: product.id,
       workspace_id: workspaceId,
@@ -358,17 +367,26 @@ describe("CopywritingService (Seam 1)", () => {
       .eq("id", product.id);
 
     // Reset built records
-    const result = await resetBuiltRecords(op.client, workspaceId, {
-      productIds: [product.id],
-    });
+    let result;
+    try {
+      result = await resetBuiltRecords(op.client, workspaceId, {
+        productIds: [product.id],
+      });
+    } finally {
+      setStorageServiceForTesting(null);
+    }
 
     expect(result).toEqual({
       resetProductCount: 1,
       deletedDrafts: 1,
       deletedJobs: 1,
-      deletedScenes: 1,
+      deletedScenes: 2,
       deletedPromptPacks: 1,
+      deletedSceneObjects: 2,
     });
+    for (const key of sceneKeys) {
+      await expect(storage.download(key)).rejects.toThrow();
+    }
 
     const { data: packsAfter } = await adminClient()
       .from("scene_prompt_packs")

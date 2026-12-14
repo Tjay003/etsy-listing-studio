@@ -8,6 +8,7 @@ A platform admin (an email listed in `PLATFORM_ADMIN_EMAILS`) opens the Platform
 - `admin-search` filters the Workspaces table by email, Discord name or workspace.
 - `admin-grant` uses `Grant / Adjust` → `Grant or adjust credits` dialog (presets, delta, reason) → `Apply Adjustment`.
 - `admin-ledger` (not driven) opens a workspace's `Ledger` drawer.
+- `admin-storage` shows a `Storage` column (`<used> / 2 GB` plus a percentage; `text-warn-fg` at 90%+, `text-danger-fg` at 100%+) and a `Bucket Storage` summary card (GB used / 8 GB, objects / 25,000, `progressbar` `Bucket storage used`, `Last reconciled …` or `Not reconciled yet`). Data comes from `workspace_storage_usage`.
 
 ## How to get to it (user POV)
 
@@ -21,9 +22,10 @@ Preconditions:
 - `launch.mjs` set `PLATFORM_ADMIN_EMAILS=verify-admin@studio.local`; the journey signs in as that user.
 - The verify operator's workspace exists (the doctor's authenticated check provisions it).
 
-- **Open.** `page.goto("/admin")`, heading `Platform Admin`.
+- **Seed storage.** Before navigating, upsert the operator's `workspace_storage_usage.bytes_used` to `1.5 * 1024 ** 3`. The previous row (or its absence) is restored in a `finally`.
+- **Open.** `page.goto("/admin")`, heading `Platform Admin`. `getByTestId("admin-bucket-storage")` shows `Bucket Storage` and the `progressbar` `Bucket storage used`.
 - **Pages.** With more than 25 workspaces, `tbody tr` count is 25 and `navigation` `Workspaces pagination` shows `Page 1 / M`. `Next` shows `Page 2 / M`.
-- **Search.** `getByRole("searchbox", { name: "Search workspaces" }).fill("verify-operator@studio.local")`. The table jumps back to page 1 and shows exactly the matching `row`.
+- **Search.** `getByRole("searchbox", { name: "Search workspaces" }).fill("verify-operator@studio.local")`. The table jumps back to page 1 and shows exactly the matching `row`. Its `getByTestId("admin-storage-cell")` reads `1.5 / 2 GB` (fact `admin storage column`, shot `admin-storage`).
 - **Grant.** Click the row's `Grant / Adjust`. In `[aria-label="Grant or adjust credits"]`, fill the `spinbutton` with `500`, fill placeholder `e.g. Beta tester starter grant` with a reason, then click `Apply Adjustment`. The dialog closes.
 - **Side effect.** `credit_wallets.topup_credits_balance` for the operator workspace grows by 500. The newest `credit_ledger` row has `credits_delta` 500, `action_type` `admin_adjustment`, and `metadata` `{ reason, admin_email, requested_delta }`.
 - **Run it.** `node .claude/skills/verify-etsy-studio/scripts/drive.mjs admin-credit-grant`.

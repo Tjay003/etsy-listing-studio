@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Storage Quota](../spec.md) (P22; user story 6)
 **Blocked by:** 01 (reads `workspace_storage_usage`; numbers are only real after 05's first reconcile has run in that environment)
-**Status:** `ready-for-agent`
+**Status:** `done` (branch `feat/sq07-admin-storage`)
 **Labels:** `admin`, `ui`, `storage`
 **Estimated Effort:** Low (1–2 h)
 
@@ -52,3 +52,4 @@ Extend `admin-credit-grant` (runs as `ADMIN_EMAIL`):
 - `shot("admin-storage")`. Restore the row afterwards.
 
 ## Comments
+- 2026-12-14 (builder): 03 was not merged, so the limits come from a new tiny helper `src/lib/storage-limits.ts` (`getWorkspaceQuotaBytes()`, `getBucketLimits()`; same env vars and defaults as `S3StorageService`). Ticket 03 should reuse it rather than add a second copy. `src/lib/storage-format.ts` added here (`formatStorage`, `formatGb`, `storagePercent`). Storage usage is read in pages of 1000 (PostgREST `max_rows`), so the bucket sum stays correct past 1000 Workspaces.

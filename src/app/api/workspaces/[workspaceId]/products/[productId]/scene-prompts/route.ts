@@ -15,8 +15,9 @@ export const maxDuration = 300;
 
 export async function GET(
   request: Request,
-  { params }: { params: { workspaceId: string; productId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const [pack, { data: latestJob, error: jobErr }] = await Promise.all([
@@ -56,8 +57,9 @@ export async function GET(
 
 export async function POST(
   request: Request,
-  { params }: { params: { workspaceId: string; productId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const body = await request.json().catch(() => ({}));
@@ -91,8 +93,9 @@ export async function POST(
 
 export async function PATCH(
   request: Request,
-  { params }: { params: { workspaceId: string; productId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const body = await request.json();

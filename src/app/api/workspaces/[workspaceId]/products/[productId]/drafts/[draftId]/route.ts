@@ -14,12 +14,11 @@ const DraftEditSchema = DraftFieldsSchema.refine((patch) => Object.keys(patch).l
 
 export async function PATCH(
   request: Request,
-  {
-    params,
-  }: {
-    params: { workspaceId: string; productId: string; draftId: string };
+  props: {
+    params: Promise<{ workspaceId: string; productId: string; draftId: string }>;
   }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const parsed = DraftEditSchema.safeParse(await request.json().catch(() => null));

@@ -39,8 +39,9 @@ function resolveMimeType(file: File): string {
 
 export async function POST(
   request: Request,
-  { params }: { params: { workspaceId: string; shopId: string } }
+  props: { params: Promise<{ workspaceId: string; shopId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     await getShopProfile(authCtx.client, params.workspaceId, params.shopId);

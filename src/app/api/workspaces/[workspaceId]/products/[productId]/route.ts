@@ -20,8 +20,9 @@ import { purgeProductForever } from "@/services/trash-purge-service";
 
 export async function GET(
   request: Request,
-  { params }: { params: { workspaceId: string; productId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const product = await getSourceProduct(
@@ -37,8 +38,9 @@ export async function GET(
 
 export async function PATCH(
   request: Request,
-  { params }: { params: { workspaceId: string; productId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const body = await request.json();
@@ -96,8 +98,9 @@ export async function PATCH(
 /** Delete forever: permanently removes a product that is already in Trash, with its stored images. */
 export async function DELETE(
   request: Request,
-  { params }: { params: { workspaceId: string; productId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     // Read as the Operator (RLS), so the service_role client below only ever

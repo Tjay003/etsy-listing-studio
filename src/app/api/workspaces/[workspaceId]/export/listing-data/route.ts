@@ -14,7 +14,8 @@ const BodySchema = z.object({
  * plus photos). Returns no image bytes; the browser fetches each photo from
  * `/api/storage/<key>`, so no response here comes near the 4.5 MB limit.
  */
-export async function POST(request: Request, { params }: { params: { workspaceId: string } }) {
+export async function POST(request: Request, props: { params: Promise<{ workspaceId: string }> }) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const parsed = BodySchema.safeParse(await request.json().catch(() => null));

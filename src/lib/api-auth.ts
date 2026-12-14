@@ -47,7 +47,7 @@ export async function getVerifiedSessionClient(request: Request): Promise<Supaba
     return client;
   }
 
-  const db = createSupabaseServerClient();
+  const db = await createSupabaseServerClient();
   const { data, error } = await db.auth.getClaims();
   if (error || !data?.claims?.sub) throw new UnauthorizedError("Authentication required");
   return db;
@@ -135,7 +135,7 @@ export async function getApiAuthContext(
   }
 
   // Cookie-based authentication fallback
-  const db = createSupabaseServerClient();
+  const db = await createSupabaseServerClient();
   const { data, error } = await db.auth.getUser();
 
   if (error || !data.user) {
@@ -147,7 +147,7 @@ export async function getApiAuthContext(
     throw new ForbiddenError("Unauthorized workspace access");
   }
 
-  const cookieId = cookies().get(ACTIVE_SHOP_COOKIE)?.value;
+  const cookieId = (await cookies()).get(ACTIVE_SHOP_COOKIE)?.value;
   const activeShop =
     ctx.shopProfiles.find((s) => s.id === cookieId) || ctx.shopProfiles[0];
 

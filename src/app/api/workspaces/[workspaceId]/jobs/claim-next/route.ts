@@ -17,10 +17,8 @@ function isWorkerTokenRequest(request: Request): boolean {
   );
 }
 
-export async function POST(
-  request: Request,
-  { params }: { params: { workspaceId: string } }
-) {
+export async function POST(request: Request, props: { params: Promise<{ workspaceId: string }> }) {
+  const params = await props.params;
   try {
     // Older downloaded workers run agy with every permission check off; they
     // get no jobs until the Operator downloads the sandboxed worker. Refuse them

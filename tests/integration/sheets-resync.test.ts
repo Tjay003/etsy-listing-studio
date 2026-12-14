@@ -55,8 +55,8 @@ describe("Sheets re-sync on re-approve and price change", () => {
 
     const token = (await op.client.auth.getSession()).data.session?.access_token;
     const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
-    const productParams = { params: { workspaceId, productId: product.id } };
-    const draftParams = { params: { workspaceId, productId: product.id, draftId: draft.id } };
+    const productParams = { params: Promise.resolve({ workspaceId, productId: product.id }) };
+    const draftParams = { params: Promise.resolve({ workspaceId, productId: product.id, draftId: draft.id }) };
     const base = `http://localhost/api/workspaces/${workspaceId}/products/${product.id}`;
 
     const patchPrice = async (price: string) => {
@@ -94,7 +94,7 @@ describe("Sheets re-sync on re-approve and price change", () => {
           headers,
           body: JSON.stringify({ productId: product.id }),
         }),
-        { params: { workspaceId } }
+        { params: Promise.resolve({ workspaceId }) }
       );
     return { patchPrice, approve, editTitle, lastSyncedAt, syncRow };
   }

@@ -58,7 +58,7 @@ describe("Worker Tokens API routes", () => {
       vi.mocked(listWorkerTokens).mockResolvedValue(tokens);
 
       const req = new Request(`http://localhost/api/workspaces/${WORKSPACE_ID}/worker-tokens`);
-      const res = await GET(req, { params: { workspaceId: WORKSPACE_ID } });
+      const res = await GET(req, { params: Promise.resolve({ workspaceId: WORKSPACE_ID }) });
       const data = await res.json();
 
       expect(res.status).toBe(200);
@@ -73,7 +73,7 @@ describe("Worker Tokens API routes", () => {
       );
 
       const req = new Request(`http://localhost/api/workspaces/${WORKSPACE_ID}/worker-tokens`);
-      const res = await GET(req, { params: { workspaceId: WORKSPACE_ID } });
+      const res = await GET(req, { params: Promise.resolve({ workspaceId: WORKSPACE_ID }) });
       expect(res.status).toBe(401);
     });
 
@@ -83,7 +83,7 @@ describe("Worker Tokens API routes", () => {
       );
 
       const req = new Request("http://localhost/api/workspaces/other-ws/worker-tokens");
-      const res = await GET(req, { params: { workspaceId: "other-ws" } });
+      const res = await GET(req, { params: Promise.resolve({ workspaceId: "other-ws" }) });
       expect(res.status).toBe(403);
     });
   });
@@ -108,7 +108,7 @@ describe("Worker Tokens API routes", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ label: "Studio Desktop" }),
       });
-      const res = await POST(req, { params: { workspaceId: WORKSPACE_ID } });
+      const res = await POST(req, { params: Promise.resolve({ workspaceId: WORKSPACE_ID }) });
       const data = await res.json();
 
       expect(res.status).toBe(201);
@@ -142,7 +142,7 @@ describe("Worker Tokens API routes", () => {
         method: "POST",
         body: JSON.stringify({}),
       });
-      const res = await POST(req, { params: { workspaceId: WORKSPACE_ID } });
+      const res = await POST(req, { params: Promise.resolve({ workspaceId: WORKSPACE_ID }) });
 
       expect(res.status).toBe(201);
       expect(createWorkerToken).toHaveBeenCalledWith(
@@ -161,7 +161,7 @@ describe("Worker Tokens API routes", () => {
         method: "POST",
         body: JSON.stringify({ label: "Test" }),
       });
-      const res = await POST(req, { params: { workspaceId: "other-ws" } });
+      const res = await POST(req, { params: Promise.resolve({ workspaceId: "other-ws" }) });
       expect(res.status).toBe(403);
     });
   });
@@ -182,7 +182,7 @@ describe("Worker Tokens API routes", () => {
         { method: "DELETE" }
       );
       const res = await DELETE(req, {
-        params: { workspaceId: WORKSPACE_ID, tokenId: TOKEN_ID },
+        params: Promise.resolve({ workspaceId: WORKSPACE_ID, tokenId: TOKEN_ID }),
       });
       const data = await res.json();
 
@@ -205,7 +205,7 @@ describe("Worker Tokens API routes", () => {
         { method: "DELETE" }
       );
       const res = await DELETE(req, {
-        params: { workspaceId: WORKSPACE_ID, tokenId: TOKEN_ID },
+        params: Promise.resolve({ workspaceId: WORKSPACE_ID, tokenId: TOKEN_ID }),
       });
       expect(res.status).toBe(404);
     });
@@ -220,7 +220,7 @@ describe("Worker Tokens API routes", () => {
         { method: "DELETE" }
       );
       const res = await DELETE(req, {
-        params: { workspaceId: "other-ws", tokenId: TOKEN_ID },
+        params: Promise.resolve({ workspaceId: "other-ws", tokenId: TOKEN_ID }),
       });
       expect(res.status).toBe(403);
     });

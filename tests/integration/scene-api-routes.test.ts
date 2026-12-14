@@ -117,7 +117,7 @@ describe("Scene API Routes (Seam 3)", () => {
     );
 
     const postRes = await generateScenesRoute(postReq, {
-      params: { workspaceId, productId: product.id },
+      params: Promise.resolve({ workspaceId, productId: product.id }),
     });
 
     expect(postRes.status).toBe(200);
@@ -139,7 +139,7 @@ describe("Scene API Routes (Seam 3)", () => {
     );
 
     const getRes = await listScenesRoute(getReq, {
-      params: { workspaceId, productId: product.id },
+      params: Promise.resolve({ workspaceId, productId: product.id }),
     });
 
     expect(getRes.status).toBe(200);
@@ -164,7 +164,7 @@ describe("Scene API Routes (Seam 3)", () => {
       }
     );
     const postRes = await generateScenesRoute(postReq, {
-      params: { workspaceId, productId: product.id },
+      params: Promise.resolve({ workspaceId, productId: product.id }),
     });
     const postData = await postRes.json();
     const variantId = postData.variants[0].id;
@@ -182,7 +182,7 @@ describe("Scene API Routes (Seam 3)", () => {
       }
     );
     const patchRes = await patchSceneRoute(patchReq, {
-      params: { workspaceId, productId: product.id, variantId },
+      params: Promise.resolve({ workspaceId, productId: product.id, variantId }),
     });
     expect(patchRes.status).toBe(200);
     const patchData = await patchRes.json();
@@ -200,7 +200,7 @@ describe("Scene API Routes (Seam 3)", () => {
       }
     );
     const delRes = await deleteSceneRoute(delReq, {
-      params: { workspaceId, productId: product.id, variantId },
+      params: Promise.resolve({ workspaceId, productId: product.id, variantId }),
     });
     expect(delRes.status).toBe(200);
     const delData = await delRes.json();
@@ -223,7 +223,7 @@ describe("Scene API Routes (Seam 3)", () => {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ count }),
       }),
-      { params: { workspaceId, productId } }
+      { params: Promise.resolve({ workspaceId, productId }) }
     );
     expect(res.status).toBe(200);
     const data = await res.json();
@@ -243,7 +243,7 @@ describe("Scene API Routes (Seam 3)", () => {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify(body),
       }),
-      { params: { workspaceId, productId, variantId } }
+      { params: Promise.resolve({ workspaceId, productId, variantId }) }
     );
   }
 
@@ -259,7 +259,7 @@ describe("Scene API Routes (Seam 3)", () => {
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
         body: JSON.stringify({ orderedIds }),
       }),
-      { params: { workspaceId, productId } }
+      { params: Promise.resolve({ workspaceId, productId }) }
     );
   }
 
@@ -302,7 +302,7 @@ describe("Scene API Routes (Seam 3)", () => {
       new Request(sceneUrl(workspaceId, product.id), {
         headers: { Authorization: `Bearer ${token}` },
       }),
-      { params: { workspaceId, productId: product.id } }
+      { params: Promise.resolve({ workspaceId, productId: product.id }) }
     );
     const listed = (await getRes.json()).variants as Array<{ id: string; position: number }>;
     expect(listed.find((v) => v.id === b)?.position).toBe(1);
@@ -428,7 +428,7 @@ describe("Scene API Routes (Seam 3)", () => {
     );
 
     const postRes = await generateScenesRoute(postReq, {
-      params: { workspaceId, productId: product.id },
+      params: Promise.resolve({ workspaceId, productId: product.id }),
     });
 
     expect(postRes.status).toBe(503);

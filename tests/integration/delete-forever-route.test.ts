@@ -56,7 +56,7 @@ describe("DELETE /products/[productId] (delete forever, local Supabase)", () => 
         method: "DELETE",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       }),
-      { params: { workspaceId, productId } }
+      { params: Promise.resolve({ workspaceId, productId }) }
     );
 
   async function rowExists(id: string) {

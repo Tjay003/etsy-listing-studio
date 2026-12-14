@@ -5,11 +5,12 @@ import { loadStudioProductView } from "./_lib/load-studio-view";
 
 export const dynamic = "force-dynamic";
 
-export default async function StudioIndexPage({
-  searchParams,
-}: {
-  searchParams?: { product?: string };
-}) {
+export default async function StudioIndexPage(
+  props: {
+    searchParams?: Promise<{ product?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const { db, workspace, activeShop } = await requireAppSession();
 
   let targetProductId = searchParams?.product;

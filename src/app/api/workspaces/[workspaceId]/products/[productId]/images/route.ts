@@ -10,8 +10,9 @@ import { readUploadedImage } from "@/lib/uploaded-image";
  */
 export async function POST(
   request: Request,
-  { params }: { params: { workspaceId: string; productId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const formData = await request.formData();

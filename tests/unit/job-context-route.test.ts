@@ -53,7 +53,7 @@ describe("GET /api/workspaces/[workspaceId]/jobs/[jobId]/context", () => {
 
     const req = new Request("http://localhost/api/workspaces/ws-1/jobs/job-1/context");
     const res = await getJobContextRoute(req, {
-      params: { workspaceId: "ws-1", jobId: "job-1" },
+      params: Promise.resolve({ workspaceId: "ws-1", jobId: "job-1" }),
     });
     const data = await res.json();
 

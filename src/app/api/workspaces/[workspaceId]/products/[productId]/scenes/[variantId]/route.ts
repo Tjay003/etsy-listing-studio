@@ -22,12 +22,11 @@ const PatchSchema = z.object({
 
 export async function PATCH(
   request: Request,
-  {
-    params,
-  }: {
-    params: { workspaceId: string; productId: string; variantId: string };
+  props: {
+    params: Promise<{ workspaceId: string; productId: string; variantId: string }>;
   }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const parsed = PatchSchema.safeParse(await request.json().catch(() => null));
@@ -72,12 +71,11 @@ export async function PATCH(
 
 export async function DELETE(
   request: Request,
-  {
-    params,
-  }: {
-    params: { workspaceId: string; productId: string; variantId: string };
+  props: {
+    params: Promise<{ workspaceId: string; productId: string; variantId: string }>;
   }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
 

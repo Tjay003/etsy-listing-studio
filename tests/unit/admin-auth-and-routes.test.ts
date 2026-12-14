@@ -270,7 +270,7 @@ describe("platform admin auth and routes", () => {
         method: "POST",
         body: JSON.stringify({ creditsDelta: 0, reason: "test" }),
       }),
-      { params: { workspaceId: "ws-1" } }
+      { params: Promise.resolve({ workspaceId: "ws-1" }) }
     );
     expect(badDelta.status).toBe(400);
 
@@ -279,7 +279,7 @@ describe("platform admin auth and routes", () => {
         method: "POST",
         body: JSON.stringify({ creditsDelta: 1000, reason: "   " }),
       }),
-      { params: { workspaceId: "ws-1" } }
+      { params: Promise.resolve({ workspaceId: "ws-1" }) }
     );
     expect(missingReason.status).toBe(400);
 
@@ -300,7 +300,7 @@ describe("platform admin auth and routes", () => {
         method: "POST",
         body: JSON.stringify({ creditsDelta: 1000, reason: "Beta tester $1 grant" }),
       }),
-      { params: { workspaceId: "ws-1" } }
+      { params: Promise.resolve({ workspaceId: "ws-1" }) }
     );
     expect(ok.status).toBe(200);
     const okJson = await ok.json();
@@ -347,7 +347,7 @@ describe("platform admin auth and routes", () => {
 
     const res = await getLedger(
       new Request("https://app.local/api/admin/workspaces/ws-1/ledger"),
-      { params: { workspaceId: "ws-1" } }
+      { params: Promise.resolve({ workspaceId: "ws-1" }) }
     );
     expect(res.status).toBe(200);
     const json = await res.json();

@@ -9,7 +9,7 @@ import { POST } from "@/app/api/workspaces/[workspaceId]/jobs/claim-next/route";
 import { WORKER_PROTOCOL_VERSION, WORKER_VERSION_HEADER } from "@/lib/cli-sandbox";
 
 const WS = "ws-1";
-const params = { params: { workspaceId: WS } };
+const params = { params: Promise.resolve({ workspaceId: WS }) };
 const auth = (authMethod: "session" | "worker_token") =>
   vi.mocked(getApiAuthContext).mockResolvedValue({
     client: {} as never,

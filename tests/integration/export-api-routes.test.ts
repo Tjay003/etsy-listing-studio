@@ -141,7 +141,7 @@ describe("Export API Routes (Seam D)", () => {
       }
     );
 
-    const res = await sheetsSyncRoute(req, { params: { workspaceId } });
+    const res = await sheetsSyncRoute(req, { params: Promise.resolve({ workspaceId }) });
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.ok).toBe(true);
@@ -189,7 +189,7 @@ describe("Export API Routes (Seam D)", () => {
       body: JSON.stringify({ productId: product.id }),
     });
 
-    const res = await sheetsSyncRoute(req, { params: { workspaceId } });
+    const res = await sheetsSyncRoute(req, { params: Promise.resolve({ workspaceId }) });
     expect(res.status).toBe(422);
     const json = await res.json();
     expect(json.error).toBe("Approve this listing in Studio before sending it to Google Sheets.");
@@ -224,7 +224,7 @@ describe("Export API Routes (Seam D)", () => {
       }
     );
 
-    const res = await testConnectionRoute(req, { params: { workspaceId } });
+    const res = await testConnectionRoute(req, { params: Promise.resolve({ workspaceId }) });
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.ok).toBe(true);
@@ -241,7 +241,7 @@ describe("Export API Routes (Seam D)", () => {
       headers,
       body: JSON.stringify(body),
     });
-    return listingDataRoute(req, { params: { workspaceId } });
+    return listingDataRoute(req, { params: Promise.resolve({ workspaceId }) });
   }
 
   it("POST /export/listing-data returns ordered photos with storagePath, file names and resolved alt text", async () => {
@@ -362,7 +362,7 @@ describe("Export API Routes (Seam D)", () => {
         body: JSON.stringify({ productId: product.id }),
       }
     );
-    const sheetsRes = await sheetsSyncRoute(sheetsReq, { params: { workspaceId } });
+    const sheetsRes = await sheetsSyncRoute(sheetsReq, { params: Promise.resolve({ workspaceId }) });
     expect([401, 403, 404]).toContain(sheetsRes.status);
 
     // 2. Listing Export data: the other operator's own workspace id with this

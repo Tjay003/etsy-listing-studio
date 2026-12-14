@@ -8,10 +8,9 @@ export const maxDuration = 120;
 
 export async function POST(
   request: Request,
-  {
-    params,
-  }: { params: { workspaceId: string; productId: string; draftId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string; draftId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const result = await auditAndPolishListingDraft(

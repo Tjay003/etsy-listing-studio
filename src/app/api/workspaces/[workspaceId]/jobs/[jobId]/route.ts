@@ -5,8 +5,9 @@ import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
   request: Request,
-  { params }: { params: { workspaceId: string; jobId: string } }
+  props: { params: Promise<{ workspaceId: string; jobId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const url = new URL(request.url);

@@ -48,7 +48,7 @@ describe("Product API Routes (Seam C)", () => {
       }
     );
 
-    const res = await ingestRoute(request, { params: { workspaceId } });
+    const res = await ingestRoute(request, { params: Promise.resolve({ workspaceId }) });
     expect(res.status).toBe(200);
     const data = await res.json();
 
@@ -73,7 +73,7 @@ describe("Product API Routes (Seam C)", () => {
       }
     );
 
-    const res = await ingestRoute(request, { params: { workspaceId: fakeWsId } });
+    const res = await ingestRoute(request, { params: Promise.resolve({ workspaceId: fakeWsId }) });
     expect(res.status).toBe(401);
   });
 
@@ -104,7 +104,7 @@ describe("Product API Routes (Seam C)", () => {
         }),
       }
     );
-    const ingestRes = await ingestRoute(ingestReq, { params: { workspaceId } });
+    const ingestRes = await ingestRoute(ingestReq, { params: Promise.resolve({ workspaceId }) });
     const { product } = await ingestRes.json();
 
     // List products
@@ -116,7 +116,7 @@ describe("Product API Routes (Seam C)", () => {
         },
       }
     );
-    const listRes = await listRoute(listReq, { params: { workspaceId } });
+    const listRes = await listRoute(listReq, { params: Promise.resolve({ workspaceId }) });
     expect(listRes.status).toBe(200);
     const listData = await listRes.json();
     expect(listData.products).toHaveLength(1);
@@ -137,7 +137,7 @@ describe("Product API Routes (Seam C)", () => {
       }
     );
     const patchRes = await patchRoute(patchReq, {
-      params: { workspaceId, productId: product.id },
+      params: Promise.resolve({ workspaceId, productId: product.id }),
     });
     expect(patchRes.status).toBe(200);
     const patchData = await patchRes.json();
@@ -176,7 +176,7 @@ describe("Product API Routes (Seam C)", () => {
     );
 
     const uploadRes = await uploadRoute(uploadReq, {
-      params: { workspaceId },
+      params: Promise.resolve({ workspaceId }),
     });
     expect(uploadRes.status).toBe(200);
     const uploadData = await uploadRes.json();

@@ -10,10 +10,8 @@ import { toHttpError } from "@/lib/http-errors";
 export const maxDuration = 300;
 export const runtime = "nodejs";
 
-export async function POST(
-  request: Request,
-  { params }: { params: { workspaceId: string } }
-) {
+export async function POST(request: Request, props: { params: Promise<{ workspaceId: string }> }) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const body = await request.json().catch(() => ({}));

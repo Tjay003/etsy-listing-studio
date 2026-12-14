@@ -17,10 +17,8 @@ function parseSpecsJson(raw: FormDataEntryValue | null): Record<string, unknown>
   }
 }
 
-export async function POST(
-  request: Request,
-  { params }: { params: { workspaceId: string } }
-) {
+export async function POST(request: Request, props: { params: Promise<{ workspaceId: string }> }) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const formData = await request.formData();

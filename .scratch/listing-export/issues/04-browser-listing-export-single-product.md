@@ -89,3 +89,9 @@ The export ZIP is built on the server and returned in one function response (`sr
 
 ## Verification
 Local Supabase only (the verify app on `127.0.0.1:3099` uses local disk storage). Never use `.env.local`. Run `corepack pnpm check`, the integration file, and `node .claude/skills/verify-etsy-studio/scripts/drive.mjs studio-approve-export`. Production needs ticket 01 pushed before this merges.
+
+## Comments
+
+- **2026-12-14, bundle size (`write-excel-file` 4.1.13).** One `next build` was run, after the change (RAM is tight, so there is no separate "before" build). The writer is imported as `write-excel-file/universal-single-thread` (no Web Worker) and loaded with `import()` only when an export starts, so it is not part of First Load JS. Its async chunk is 71.4 KB raw / **19.6 KB gzipped**. The static code added to Studio/Catalog/Sheets (`listing-export.ts` + `jpeg-metadata.ts` + helpers) is about 2.4 KB gzipped. JSZip (27.8 KB gzipped) was already a dependency and is now also loaded on demand. After the build: `/studio/[productId]` First Load JS 175 kB, `/catalog` 162 kB, `/sheets` 108 kB. Below the ~50 KB threshold, so the SpreadsheetML fallback was not needed.
+- **Formula cells.** `write-excel-file` writes `<f>` as given, so the adapter strips the leading `=` (SpreadsheetML stores formulas without it). The sheet XML holds `<f>HYPERLINK("images/01-main.jpg","01-main.jpg")</f>`.
+- **Manual Excel/LibreOffice link check: not done yet.** Needs a person to unzip a real export and click Photo 1 and the folder link.

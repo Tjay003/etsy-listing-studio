@@ -53,3 +53,9 @@ Sequential: ticket 10 edits `sheets-client.tsx` after this one.
 
 ## Verification
 Local Supabase only. Never use `.env.local`. Run `corepack pnpm check` and `node .claude/skills/verify-etsy-studio/scripts/drive.mjs studio-approve-export`.
+
+## Comments
+
+- **2026-12-14, old route callers (for ticket 08).** `grep -rn "export/pack\|batch-pack" src --include=*.ts --include=*.tsx`, excluding `src/app/api`: no matches. Nothing in the UI calls `/export/pack` or `/export/batch-pack`. The routes themselves, `createListingPackZip`, `createBatchListingPacksZip` and their tests are still there for ticket 08 to remove.
+- **Sheets batch** exports the active shop's approved listings (`sheetEligible`), first 50 by item number; when there are more, the toast tells the Operator to select the rest in Catalog.
+- **Manual 3-product Excel/LibreOffice check: not done yet.**

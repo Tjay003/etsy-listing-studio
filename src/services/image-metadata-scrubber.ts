@@ -1,5 +1,6 @@
 import sharp, { type Metadata, type OutputInfo, type SharpOptions } from 'sharp';
 import { ValidationError } from './errors';
+import { parseJpegSegments } from '@/lib/jpeg-metadata';
 export * from './image-metadata-types';
 import {
   type SupportedImageFormat,
@@ -73,7 +74,7 @@ export async function inspectImageMetadata(buffer: Buffer): Promise<DetailedImag
         detected_chunks.push('C2PA APP11');
       } else if (seg.marker === 0xe1) {
         // APP1 EXIF or XMP
-        const str = seg.data.toString('latin1');
+        const str = Buffer.from(seg.data.buffer, seg.data.byteOffset, seg.data.byteLength).toString('latin1');
         if (str.startsWith('Exif\x00\x00')) {
           hasExif = true;
           detected_chunks.push('EXIF');
@@ -400,50 +401,6 @@ function detectContainerFormat(
     return sharpFormat;
   }
   return 'unknown';
-}
-
-interface JpegSegment {
-  marker: number;
-  length: number;
-  data: Buffer;
-}
-
-function parseJpegSegments(buf: Buffer): JpegSegment[] {
-  const segments: JpegSegment[] = [];
-  let offset = 2; // skip SOI (0xFFD8)
-
-  while (offset + 4 <= buf.length) {
-    if (buf[offset] !== 0xff) {
-      offset++;
-      continue;
-    }
-
-    const marker = buf[offset + 1];
-    if (marker === 0xda || marker === 0xd9) {
-      // SOS (Start of Scan) or EOI (End of Image)
-      break;
-    }
-
-    if (marker === 0x00 || (marker >= 0xd0 && marker <= 0xd7)) {
-      // Restart markers or stuffed byte
-      offset += 2;
-      continue;
-    }
-
-    const len = buf.readUInt16BE(offset + 2);
-    const dataEnd = offset + 2 + len;
-    if (dataEnd > buf.length) break;
-
-    segments.push({
-      marker,
-      length: len + 2,
-      data: buf.subarray(offset + 4, dataEnd),
-    });
-
-    offset = dataEnd;
-  }
-
-  return segments;
 }
 
 interface PngChunk {

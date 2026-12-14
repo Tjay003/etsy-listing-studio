@@ -1,6 +1,8 @@
 import JSZip from "jszip";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
-import { orderGalleryPhotos } from "@/lib/domain/photo-order";
+import { galleryFileName, orderGalleryPhotos, sceneLabel } from "@/lib/domain/photo-order";
+import { resolveAltText } from "@/lib/domain/alt-text";
+import type { ListingExportRow } from "@/lib/export/listing-export";
 import { sanitizeImageBuffer } from "@/services/image-metadata-scrubber";
 import { fetchImageBuffer } from "@/lib/image-fetch";
 
@@ -122,6 +124,85 @@ export async function fetchBatchProductExportBundles(
   }
 
   return map;
+}
+
+/** `<NNN>-<slug>`: the item number and source-key slug the listing packs use. */
+export function listingFolderName(product: Pick<ListingExportProduct, "item_number" | "source_key">): string {
+  const num = formatItemNumber(product.item_number ?? 0).replace("#", "");
+  const slug = (product.source_key || "item").replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase();
+  return `${num}-${slug}`;
+}
+
+function photoExtension(format: string | null | undefined): string {
+  if (format === "png") return "png";
+  if (format === "webp") return "webp";
+  return "jpg";
+}
+
+/**
+ * JSON for the browser-built Listing Export: one row per product the caller
+ * may see, in item-number order. Products and scenes are filtered by
+ * `workspace_id` and `trashed_at is null`; unknown or foreign ids are left
+ * out. Copy follows the export rule (approved draft, else the latest).
+ * Photos are the approved Scene Variants in Gallery Order, each with its
+ * same-origin `/api/storage/<key>` path and resolved Alt Text.
+ */
+export async function buildListingExportData(
+  client: any,
+  workspaceId: string,
+  productIds: string[]
+): Promise<ListingExportRow[]> {
+  if (productIds.length === 0) return [];
+
+  const { data: products, error } = await client
+    .from("source_products")
+    .select(
+      `id, item_number, source_key, title, description_text, quotation_price,
+       shop_profile:shop_profiles!source_products_shop_profile_id_fkey(shop_name)`
+    )
+    .eq("workspace_id", workspaceId)
+    .is("trashed_at", null)
+    .in("id", productIds)
+    .order("item_number", { ascending: true });
+  if (error) throw error;
+  if (!products || products.length === 0) return [];
+
+  const bundles = await fetchBatchProductExportBundles(
+    client,
+    workspaceId,
+    products.map((p: { id: string }) => p.id)
+  );
+
+  return products.map((product: any): ListingExportRow => {
+    const { draft, sceneVariants } = bundles.get(product.id) || { draft: null, sceneVariants: [] };
+    const title = draft?.title || product.title || "";
+    const photos = orderGalleryPhotos(sceneVariants)
+      .filter((v) => Boolean(v.r2_key))
+      .map((v, i) => {
+        const position = i + 1;
+        return {
+          variantId: v.id,
+          position,
+          fileName: galleryFileName(position, sceneLabel(v.preset_key, position), photoExtension(v.format)),
+          storagePath: `/api/storage/${String(v.r2_key).replace(/^\/+/, "")}`,
+          altText: resolveAltText(v.alt_text, { listingTitle: title, presetKey: v.preset_key, position }),
+        };
+      });
+
+    return {
+      productId: product.id,
+      itemNumber: product.item_number ?? 0,
+      folderName: listingFolderName(product),
+      title,
+      description: draft?.description || product.description_text || "",
+      tags: Array.isArray(draft?.tags) ? draft.tags : [],
+      price: product.quotation_price || "",
+      category: draft?.category || "",
+      copyApproved: draft?.review_status === "approved",
+      shopName: product.shop_profile?.shop_name || "",
+      photos,
+    };
+  });
 }
 
 export function formatListingText(options: {

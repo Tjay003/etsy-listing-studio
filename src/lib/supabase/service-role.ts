@@ -11,5 +11,8 @@ export function createServiceRoleClient(): SupabaseClient<Database> {
   }
   return createClient<Database>(supabaseUrl, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
+    // Next.js caches GET fetches in route handlers by default, which served stale
+    // storage counters to the maintenance job. Admin reads must always be current.
+    global: { fetch: (input, init) => fetch(input, { ...init, cache: "no-store" }) },
   });
 }

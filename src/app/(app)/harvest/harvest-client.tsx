@@ -27,11 +27,14 @@ import {
   type QueueItemView,
 } from "@/lib/harvest-queue-bridge";
 import {
+  NOT_UPLOADED_MESSAGE,
   OVERSIZE_UPLOAD_MESSAGE,
   findOversizedFile,
+  isStorageFullError,
   readJsonOrThrow,
   uploadFilesOneByOne,
 } from "@/lib/single-file-upload";
+import { StorageFullNotice } from "@/components/storage-full-notice";
 
 export function HarvestClientView({
   workspaceId,
@@ -109,6 +112,10 @@ export function HarvestClientView({
     productId?: string;
   } | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [storageFull, setStorageFull] = useState<{
+    message: string;
+    trashUrl: string | null;
+  } | null>(null);
   const [uploadProgress, setUploadProgress] = useState<{
     done: number;
     total: number;
@@ -142,6 +149,7 @@ export function HarvestClientView({
       });
       handleFilesSelected(named);
       setUploadError(null);
+      setStorageFull(null);
       document
         .getElementById("dropzone")
         ?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -170,6 +178,7 @@ export function HarvestClientView({
 
     setIsUploading(true);
     setUploadError(null);
+    setStorageFull(null);
     setUploadSuccess(null);
     setUploadProgress({ done: 0, total: droppedFiles.length });
 
@@ -222,8 +231,24 @@ export function HarvestClientView({
         }
       );
 
+      // Storage full: show the notice once, list the unsent photos as not uploaded.
+      const fullError = results.find(
+        (r) => !r.ok && isStorageFullError(r.error)
+      );
+      if (fullError && !fullError.ok && isStorageFullError(fullError.error)) {
+        setStorageFull({
+          message: fullError.error.message,
+          trashUrl: fullError.error.trashUrl,
+        });
+      }
       const failed = results
-        .map((r, i) => (r.ok ? null : `${rest[i].name}: ${r.error.message}`))
+        .map((r, i) =>
+          r.ok
+            ? null
+            : `${rest[i].name}: ${
+                isStorageFullError(r.error) ? NOT_UPLOADED_MESSAGE : r.error.message
+              }`
+        )
         .filter((m): m is string => m !== null);
       if (failed.length > 0) {
         setUploadError(
@@ -246,9 +271,14 @@ export function HarvestClientView({
         router.refresh();
       });
     } catch (err: unknown) {
-      setUploadError(
-        err instanceof Error ? err.message : "Failed to upload photos"
-      );
+      if (isStorageFullError(err)) {
+        // No product was created: the server checks the quota first.
+        setStorageFull({ message: err.message, trashUrl: err.trashUrl });
+      } else {
+        setUploadError(
+          err instanceof Error ? err.message : "Failed to upload photos"
+        );
+      }
     } finally {
       setIsUploading(false);
       setUploadProgress(null);
@@ -556,6 +586,13 @@ export function HarvestClientView({
               </Link>
             )}
           </div>
+        )}
+
+        {storageFull && (
+          <StorageFullNotice
+            message={storageFull.message}
+            trashUrl={storageFull.trashUrl}
+          />
         )}
 
         {uploadError && (

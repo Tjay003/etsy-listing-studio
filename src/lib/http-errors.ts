@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { AdminAuthError } from "@/lib/admin-auth";
+import { formatStorageFullMessage } from "@/lib/storage-format";
 import {
   ConflictError,
   DraftValidationError,
@@ -7,6 +8,7 @@ import {
   ImageProviderError,
   InsufficientCreditsError,
   NotFoundError,
+  StorageQuotaExceededError,
   UnauthorizedError,
   ValidationError,
 } from "@/services/errors";
@@ -40,6 +42,31 @@ export function toHttpError(err: unknown): NextResponse {
         settingsUrl: "/settings",
       },
       402
+    );
+  }
+  if (is(err, StorageQuotaExceededError, "StorageQuotaExceededError")) {
+    // 507, not 413: the client already reads 413 as "file over 4 MB".
+    const quota = err as Error & Partial<StorageQuotaExceededError>;
+    if (quota.reason === "bucket_ceiling") {
+      return json(
+        {
+          error: "Storage is temporarily full for all workspaces. Please try again later.",
+          code: "STORAGE_BUCKET_FULL",
+        },
+        507
+      );
+    }
+    const usedBytes = Number(quota.usedBytes) || 0;
+    const quotaBytes = Number(quota.quotaBytes) || 0;
+    return json(
+      {
+        error: formatStorageFullMessage(usedBytes, quotaBytes),
+        code: "STORAGE_FULL",
+        trashUrl: "/catalog?status=trashed",
+        usedBytes,
+        quotaBytes,
+      },
+      507
     );
   }
   if (is(err, AdminAuthError, "AdminAuthError")) {

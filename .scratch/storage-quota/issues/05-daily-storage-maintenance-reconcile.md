@@ -75,3 +75,14 @@ The repo has no scheduler: no `vercel.json`, no `pg_cron`/`pg_net` migration, no
 - `corepack pnpm check` passes.
 
 ## Comments
+
+**2026-12-14, builder (branch `feat/sq04-05-storage-full-reconcile`, stacked on `feat/sq02-03-reset-cleanup-quota`).** Built as written. Owner deploy steps:
+
+1. `npx supabase db push` (ticket 01) if not done yet.
+2. In Vercel → Project → Settings → Environment Variables (Production), set `CRON_SECRET` to 16+ random chars (e.g. `openssl rand -hex 24`). Optional: `WORKSPACE_STORAGE_QUOTA_BYTES` (defaults to 2 GB), `STORAGE_DELETE_DRY_RUN=true` for a cautious first week.
+3. Deploy 03 + 05 together. Check the deploy log and Vercel → Settings → Cron Jobs: it should list `/api/cron/storage-maintenance` at `0 3 * * *`. If Vercel warns or rejects `crons`, switch `vercel.json` to `"schedules": { "storage-maintenance": { "schedule": "0 3 * * *", "path": "/api/cron/storage-maintenance", "requestMethod": "GET" } }` (spec Open question 1).
+4. Right after that deploy, fill the counters by hand (until then every counter is 0 and the gate allows everything):
+   - `curl -H "Authorization: Bearer $CRON_SECRET" "https://<prod>/api/cron/storage-maintenance?dryRun=1"`: check `reconcile.totalBytes`, `unattributedBytes`, `orphanedBytes` and `changed`.
+   - The same without `?dryRun=1`. Vercel logs show one `[storage-reconcile] …` line.
+
+Notes: the reconcile lists the whole bucket once (`list("")`) so `unattributed` covers keys outside `workspaces/`. Objects under a `workspaces/<uuid>/` whose Workspace row is gone are reported as `orphanedBytes` (no counter row can exist for them; spec Resolved 2 parks deleting them).

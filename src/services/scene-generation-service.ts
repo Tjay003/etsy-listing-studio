@@ -17,6 +17,8 @@ import {
   type GeneratedVariantResult,
 } from "./image-provider-adapter";
 import { getStorageService } from "./storage-service";
+import { deleteProductObjects } from "./storage-delete";
+import { SCENE_BYTES_ESTIMATE, assertWorkspaceHasRoom } from "./storage-quota-service";
 import { fetchImageBuffer } from "@/lib/image-fetch";
 import { estimateSceneCredits } from "@/lib/ai-usage-pricing";
 import { buildCloudScenePrompt } from "@/lib/scene-flow-agent";
@@ -107,6 +109,10 @@ export async function generateScenesForProduct(
   if (prodErr || !product) {
     throw new NotFoundError("Product");
   }
+
+  // A full Workspace is refused before any image fetch, credit reservation or
+  // paid provider call, so it is never charged for scenes it can't save.
+  await assertWorkspaceHasRoom(getStorageService(), workspaceId, count * SCENE_BYTES_ESTIMATE);
 
   // 2. Best-effort load latest Scene Prompt Pack for multi-angle identity & analysis
   let latestPack: {
@@ -657,13 +663,14 @@ export async function deleteSceneVariant(
     throw new NotFoundError("SceneVariant");
   }
 
-  // 1. Delete from storage
-  const storage = getStorageService();
-  try {
-    await storage.delete(variant.r2_key);
-  } catch {
-    // Non-fatal if already deleted
-  }
+  // 1. Delete from storage through the scoped deleter (prefix-checked; a
+  //    failed delete is logged and counted, never thrown).
+  await deleteProductObjects(getStorageService(), {
+    workspaceId,
+    productId,
+    keys: [variant.r2_key],
+    reason: "variant",
+  });
 
   // 2. Delete from database
   await db

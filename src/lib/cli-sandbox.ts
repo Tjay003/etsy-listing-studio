@@ -5,7 +5,7 @@
  */
 
 /** Bumped when worker safety changes; the server refuses older workers. */
-export const WORKER_PROTOCOL_VERSION = 2;
+export const WORKER_PROTOCOL_VERSION = 3;
 export const WORKER_VERSION_HEADER = "X-ELS-Worker-Version";
 
 export function isSupportedWorkerVersion(header: string | null | undefined): boolean {
@@ -17,12 +17,18 @@ export const OUTDATED_WORKER_MESSAGE =
   "Your local worker is out of date and was blocked for safety. Download the new etsy-worker.mjs from Settings and restart it.";
 
 /**
- * Session-only agy settings: never touch files outside the job folder, never
- * run shell commands or MCP tools. Headless mode auto-denies anything else.
+ * Session-only agy settings: never touch files outside the job folder, and never run
+ * shell commands, write files, open URLs or use MCP tools. A job only reads.
+ * `agentMode: ""` is agy's Default mode. Without it, newer agy starts in Auto mode, which
+ * reads any file and creates new ones outside the job folder without asking (ticket 24).
  */
 export const AGY_SESSION_SETTINGS = JSON.stringify({
+  agentMode: "",
   allowNonWorkspaceAccess: false,
-  permissions: { allow: [], deny: ["command(*)", "mcp(*)"] },
+  permissions: {
+    allow: [],
+    deny: ["command(*)", "mcp(*)", "write_file(*)", "read_url(*)", "execute_url(*)"],
+  },
 });
 
 /** Flags that replace --dangerously-skip-permissions (ticket 22, flag set E). */
@@ -35,7 +41,27 @@ export const AGY_LOCKDOWN_FLAGS = [
   "600s",
 ];
 
-export const CLAUDE_DISALLOWED_TOOLS = "Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch";
+/**
+ * agy starts every MCP server and hook in the Operator's own ~/.gemini before any deny
+ * rule applies (ticket 24). Each job points it at an empty config folder next to the job
+ * folder instead. agy's sign-in is not kept in that folder. If agy ever drops this
+ * undocumented flag it exits with an error, so the job fails instead of running exposed.
+ */
+export const AGY_CONFIG_DIR_FLAG = "--gemini_dir=";
+export const AGY_CONFIG_DIR_SUFFIX = "-agy";
+
+/**
+ * claude may only read, and only inside the job folder: a bare "Read" would allow any file.
+ * The permission mode is set so the Operator's own default mode cannot loosen it.
+ */
+export const CLAUDE_LOCKDOWN_FLAGS = [
+  "--permission-mode",
+  "default",
+  "--allowedTools",
+  "Read(./**)",
+  "--disallowedTools",
+  "Bash,Write,Edit,NotebookEdit,WebFetch,WebSearch",
+];
 
 /** The CLI only ever gets these fixed instructions; untrusted text lives in files. */
 export const JOB_INSTRUCTION =

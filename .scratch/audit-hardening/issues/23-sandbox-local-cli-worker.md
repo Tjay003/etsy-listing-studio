@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 22
-**Status:** `in-review` (built; waiting on the Windows end-to-end check)
+**Status:** `resolved`
 **Audit ref:** C2, M6
 **Estimated Effort:** Medium
 
@@ -58,3 +58,4 @@ Whatever text the AI reads (supplier titles, descriptions, banned-phrase lists, 
 ## Comments
 - 2026-12-13: Implementation exists but is **not on `main`**. Branch `feat/ticket-23-sandbox-worker`, commit `9a4c0cf` (Dec 1): 10 files, about +566 lines, tests included. It now **conflicts with `main`**, because `src/cli/worker.ts` and `src/lib/copywriting/prompts.ts` changed after it was written. Next step: rebase onto `main`, resolve the conflicts, rerun `tests/cli-worker.test.ts` and do the manual Windows end-to-end check. Do not rewrite from scratch. Ticket 22 is resolved, so this ticket is unblocked.
 - 2026-12-14: Rebased onto `main` (after PRs #1 and #2). The conflict in `src/cli/worker.ts` was with the tile zoom-in feature: tiles and `contact-sheet.json` now go into the job jail folder, and the prompt points at `./tiles` and `./contact-sheet.jpg` (relative, since the CLI may only read inside the jail). The P23 poll backoff (`claimOrBackoff`) is kept.
+- 2026-12-15: Closed. The code is on `main` and the Windows end-to-end check passed; ticket 24 covers the MCP start-up it found.

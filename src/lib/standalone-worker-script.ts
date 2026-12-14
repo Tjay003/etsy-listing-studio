@@ -1,6 +1,8 @@
 import {
+  AGY_CONFIG_DIR_FLAG,
+  AGY_CONFIG_DIR_SUFFIX,
   AGY_LOCKDOWN_FLAGS,
-  CLAUDE_DISALLOWED_TOOLS,
+  CLAUDE_LOCKDOWN_FLAGS,
   JOB_INSTRUCTION,
   WORKER_PROTOCOL_VERSION,
   WORKER_VERSION_HEADER,
@@ -38,7 +40,7 @@ const DEFAULT_TOKEN = ${defaultToken};
 const WORKER_VERSION = ${JSON.stringify(String(WORKER_PROTOCOL_VERSION))};
 const WORKER_VERSION_HEADER = ${JSON.stringify(WORKER_VERSION_HEADER)};
 const AGY_LOCKDOWN_FLAGS = ${JSON.stringify(AGY_LOCKDOWN_FLAGS)};
-const CLAUDE_DISALLOWED_TOOLS = ${JSON.stringify(CLAUDE_DISALLOWED_TOOLS)};
+const CLAUDE_LOCKDOWN_FLAGS = ${JSON.stringify(CLAUDE_LOCKDOWN_FLAGS)};
 const JOB_INSTRUCTION = ${JSON.stringify(JOB_INSTRUCTION)};
 
 function normalizeApiUrl(value) {
@@ -81,10 +83,23 @@ function parseArgs(argv) {
   return opts;
 }
 
+// The model the Operator picked in agy. Jobs run without the Operator's config, so it is passed along.
+function operatorAgyModel() {
+  try {
+    const file = path.join(os.homedir(), ".gemini", "antigravity-cli", "settings.json");
+    const model = JSON.parse(fs.readFileSync(file, "utf8")).model;
+    return typeof model === "string" && model ? model : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// agy also gets an empty config folder, so none of the Operator's own MCP servers or hooks start.
 // Least privilege: agy gets no shell, no MCP and no files outside the job
 // folder; claude may only Read. Anything else is denied and the job fails.
 function buildProviderInvocation(provider, instruction, dirs) {
   if (provider === "agy") {
+    const model = operatorAgyModel();
     return {
       command: "agy",
       args: [
@@ -93,6 +108,8 @@ function buildProviderInvocation(provider, instruction, dirs) {
         "--output-format",
         "stream-json",
         ...AGY_LOCKDOWN_FLAGS,
+        "${AGY_CONFIG_DIR_FLAG}" + dirs[0] + "${AGY_CONFIG_DIR_SUFFIX}",
+        ...(model ? ["--model", model] : []),
         ...dirs.flatMap((d) => ["--add-dir", d]),
       ],
     };
@@ -105,10 +122,7 @@ function buildProviderInvocation(provider, instruction, dirs) {
       "--output-format",
       "stream-json",
       "--verbose",
-      "--allowedTools",
-      "Read",
-      "--disallowedTools",
-      CLAUDE_DISALLOWED_TOOLS,
+      ...CLAUDE_LOCKDOWN_FLAGS,
       ...dirs.flatMap((d) => ["--add-dir", d]),
     ],
   };
@@ -340,7 +354,10 @@ async function runWorker() {
 
     console.log(\`[\${new Date().toLocaleTimeString()}] Claimed job \${job.id} (\${job.kind})\`);
     // Fresh, empty jail folder per job: the CLI's cwd and only --add-dir.
-    const jobDir = fs.mkdtempSync(path.join(os.tmpdir(), "els-job-"));
+    // Full path: claude does not match Windows short names (TYRONE~1) against its allowed folder.
+    const jobDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "els-job-")));
+    // agy's empty config sits outside the job folder, so the model cannot read it.
+    fs.mkdirSync(jobDir + "${AGY_CONFIG_DIR_SUFFIX}", { mode: 0o700 });
 
     // Job lease heartbeat: the server reclaims a processing job after 15 min
     // without an update, so post progress every minute while the CLI runs.
@@ -478,6 +495,7 @@ async function runWorker() {
     } finally {
       clearInterval(heartbeat);
       try { fs.rmSync(jobDir, { recursive: true, force: true }); } catch {}
+      try { fs.rmSync(jobDir + "${AGY_CONFIG_DIR_SUFFIX}", { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch {}
     }
 
     if (opts.once) break;

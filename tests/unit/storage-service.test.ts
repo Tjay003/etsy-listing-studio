@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import type { S3Client } from "@aws-sdk/client-s3";
+import { ListObjectsV2Command, type S3Client } from "@aws-sdk/client-s3";
 import {
   MemoryStorageService,
   S3StorageService,
@@ -75,25 +75,59 @@ describe("StorageService", () => {
     expect(sendCalled).toBe(false);
   });
 
-  it("blocks S3 uploads when bucket usage + file size exceeds maxBucketBytes", async () => {
+  it("never lists the bucket on upload or delete", async () => {
+    const sent: unknown[] = [];
     const mockS3 = {
-      send: async () => ({
-        Contents: [{ Size: 90 }],
-        IsTruncated: false,
-      }),
+      send: async (cmd: unknown) => {
+        sent.push(cmd);
+        return {};
+      },
     } as unknown as S3Client;
 
     const r2 = new S3StorageService({
       accessKeyId: "k",
       secretAccessKey: "s",
       bucketName: "b",
-      maxBucketBytes: 100,
       s3Client: mockS3,
     });
 
-    await expect(
-      r2.upload({ key: "a.jpg", body: Buffer.alloc(20) })
-    ).rejects.toThrow("R2 free-tier safety limit");
+    await r2.upload({ key: "a.jpg", body: Buffer.alloc(20) });
+    await r2.upload({ key: "b.jpg", body: Buffer.alloc(20) });
+    await r2.delete("a.jpg");
+    await r2.upload({ key: "c.jpg", body: Buffer.alloc(20) });
+
+    expect(sent).toHaveLength(4);
+    expect(sent.some((cmd) => cmd instanceof ListObjectsV2Command)).toBe(false);
+  });
+
+  it("stats an S3 object via HeadObject and returns null on NotFound", async () => {
+    const mockS3 = {
+      send: async (cmd: { input: { Key: string } }) => {
+        if (cmd.input.Key === "missing.jpg") {
+          throw Object.assign(new Error("NotFound"), {
+            name: "NotFound",
+            $metadata: { httpStatusCode: 404 },
+          });
+        }
+        return { ContentLength: 42 };
+      },
+    } as unknown as S3Client;
+
+    const r2 = new S3StorageService({
+      accessKeyId: "k",
+      secretAccessKey: "s",
+      bucketName: "b",
+      s3Client: mockS3,
+    });
+
+    expect(await r2.stat("there.jpg")).toEqual({ size: 42 });
+    expect(await r2.stat("missing.jpg")).toBeNull();
+  });
+
+  it("stats MemoryStorageService objects by buffer length", async () => {
+    await storage.upload({ key: "k.txt", body: Buffer.from("hello") });
+    expect(await storage.stat("k.txt")).toEqual({ size: 5 });
+    expect(await storage.stat("nope.txt")).toBeNull();
   });
 
   it("defaults S3StorageService.getPublicUrl to /api/storage proxy when publicBaseUrl is unset", () => {

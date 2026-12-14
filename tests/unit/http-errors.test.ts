@@ -6,6 +6,7 @@ import {
   ImageProviderError,
   InsufficientCreditsError,
   NotFoundError,
+  StorageQuotaExceededError,
   UnauthorizedError,
   ValidationError,
 } from "@/services/errors";
@@ -66,6 +67,41 @@ describe("toHttpError", () => {
         error: "Insufficient credits",
         code: "INSUFFICIENT_CREDITS",
         settingsUrl: "/settings",
+      },
+    });
+  });
+
+  it("maps a full Workspace to 507 STORAGE_FULL with a Trash link", async () => {
+    const GB = 1024 ** 3;
+    expect(await read(new StorageQuotaExceededError(2 * GB, 2 * GB, "workspace_quota"))).toEqual({
+      status: 507,
+      body: {
+        error: "Storage full: 2.0 of 2 GB used. Empty Trash or delete old products",
+        code: "STORAGE_FULL",
+        trashUrl: "/catalog?status=trashed",
+        usedBytes: 2 * GB,
+        quotaBytes: 2 * GB,
+      },
+    });
+
+    const crossChunk = Object.assign(new Error("x"), {
+      name: "StorageQuotaExceededError",
+      usedBytes: GB,
+      quotaBytes: GB,
+      reason: "workspace_quota",
+    });
+    const byName = await read(crossChunk);
+    expect(byName.status).toBe(507);
+    expect(byName.body.code).toBe("STORAGE_FULL");
+    expect(byName.body.error).toBe("Storage full: 1.0 of 1 GB used. Empty Trash or delete old products");
+  });
+
+  it("maps a full bucket to 507 STORAGE_BUCKET_FULL with no Trash link", async () => {
+    expect(await read(new StorageQuotaExceededError(10, 100, "bucket_ceiling"))).toEqual({
+      status: 507,
+      body: {
+        error: "Storage is temporarily full for all workspaces. Please try again later.",
+        code: "STORAGE_BUCKET_FULL",
       },
     });
   });

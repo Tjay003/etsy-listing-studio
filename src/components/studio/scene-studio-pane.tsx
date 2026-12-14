@@ -48,12 +48,16 @@ import {
   type PromptPackExportMode,
 } from "@/lib/scene-flow-agent";
 import {
+  NOT_UPLOADED_MESSAGE,
   OVERSIZE_UPLOAD_MESSAGE,
+  errorFromResponse,
   errorMessageOf,
   findOversizedFile,
+  isStorageFullError,
   readJsonOrThrow,
   uploadFilesOneByOne,
 } from "@/lib/single-file-upload";
+import { StorageFullNotice } from "@/components/storage-full-notice";
 import { orderGalleryPhotos, SCENE_PRESET_NAMES } from "@/lib/domain/photo-order";
 import { GalleryOrderStrip } from "@/components/studio/gallery-order-strip";
 
@@ -272,6 +276,13 @@ export function SceneStudioPane({
   const [isUploadingBatch, setIsUploadingBatch] = useState<boolean>(false);
   const [batchUploadError, setBatchUploadError] = useState<string | null>(null);
   const [batchUploadSuccess, setBatchUploadSuccess] = useState<string | null>(null);
+  // Workspace storage quota hit (507 STORAGE_FULL): one notice per flow, not per file.
+  const [storageFull, setStorageFull] = useState<{
+    source: "cloud" | "batch";
+    message: string;
+    trashUrl: string | null;
+  } | null>(null);
+  const storageFullRef = useRef(false);
   const batchFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const isPromptJobActive = Boolean(
@@ -510,7 +521,7 @@ export function SceneStudioPane({
             "0 credits remaining in your Credit Wallet. Request a Credit Grant in Settings or use Flow Agent ($0)."
           );
         }
-        throw new Error(await errorMessageOf(res, "Cloud generation failed"));
+        throw await errorFromResponse(res, "Cloud generation failed");
       }
       const data = await readJsonOrThrow<{ variants?: SceneVariantRecord[] }>(
         res,
@@ -531,11 +542,19 @@ export function SceneStudioPane({
         [item.id]: { status: "done" },
       }));
     } catch (err: unknown) {
+      if (isStorageFullError(err)) {
+        storageFullRef.current = true;
+        setStorageFull({ source: "cloud", message: err.message, trashUrl: err.trashUrl });
+      }
       setCardRenderState((prev) => ({
         ...prev,
         [item.id]: {
           status: "error",
-          error: err instanceof Error ? err.message : "Cloud generation failed",
+          error: isStorageFullError(err)
+            ? "Not generated"
+            : err instanceof Error
+              ? err.message
+              : "Cloud generation failed",
         },
       }));
     }
@@ -545,12 +564,15 @@ export function SceneStudioPane({
     if (!promptPack || promptPack.prompts.length === 0 || isGeneratingAll) return;
     setIsGeneratingAll(true);
     setPromptError(null);
+    setStorageFull(null);
+    storageFullRef.current = false;
     const queue = [...promptPack.prompts];
     const workerCount = Math.min(2, queue.length);
     try {
       await Promise.all(
         Array.from({ length: workerCount }, async () => {
-          while (queue.length > 0) {
+          // Stop starting new scenes once the Workspace storage is full.
+          while (queue.length > 0 && !storageFullRef.current) {
             const next = queue.shift();
             if (next) {
               await handleCloudGenerateCard(next);
@@ -581,6 +603,7 @@ export function SceneStudioPane({
     setIsUploadingBatch(true);
     setBatchUploadError(null);
     setBatchUploadSuccess(null);
+    setStorageFull(null);
 
     try {
       // One file per request (Vercel body limit), two at a time; results are
@@ -608,7 +631,18 @@ export function SceneStudioPane({
           concurrency: 2,
           onSettled: (index, result) => {
             if (!result.ok) {
-              failures.push(`${files[index].name}: ${result.error.message}`);
+              // Storage full: the notice shows the message once; the file is listed as not uploaded.
+              if (isStorageFullError(result.error)) {
+                const { message, trashUrl } = result.error;
+                setStorageFull({ source: "batch", message, trashUrl });
+              }
+              failures.push(
+                `${files[index].name}: ${
+                  isStorageFullError(result.error)
+                    ? NOT_UPLOADED_MESSAGE
+                    : result.error.message
+                }`
+              );
               setBatchUploadError(failures.join(" "));
               return;
             }
@@ -1155,6 +1189,10 @@ export function SceneStudioPane({
             </div>
           );
         })()}
+
+        {storageFull?.source === "cloud" && (
+          <StorageFullNotice message={storageFull.message} trashUrl={storageFull.trashUrl} />
+        )}
 
         {promptError && (
           <div className="flex items-center gap-2 rounded-control border border-danger-fg bg-danger-bg p-3 text-xs font-semibold text-danger-fg">
@@ -1724,6 +1762,10 @@ export function SceneStudioPane({
             </>
           )}
         </div>
+
+        {storageFull?.source === "batch" && (
+          <StorageFullNotice message={storageFull.message} trashUrl={storageFull.trashUrl} />
+        )}
 
         {batchUploadError && (
           <div className="flex items-center gap-2 rounded-control border border-danger-fg bg-danger-bg p-2.5 text-xs font-semibold text-danger-fg">

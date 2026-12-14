@@ -25,6 +25,7 @@ import {
   Check,
   Wand2,
   Upload,
+  Archive,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
 import type { JobRecord } from "@/services/copywriting-service";
@@ -55,6 +56,7 @@ import { buildRetryRequest } from "@/lib/job-retry";
 import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
 import { runPool } from "@/lib/run-pool";
 import { ensureOk, summarizeBatch } from "@/lib/batch-summary";
+import { LISTING_EXPORT_MAX_ROWS, listingExportToast } from "@/lib/export/listing-export";
 
 /** Batch actions send at most this many requests at once. */
 const BATCH_CONCURRENCY = 3;
@@ -734,6 +736,8 @@ export function CatalogClientView({
   const [isCloudAutoBuilding, setIsCloudAutoBuilding] = useState(false);
   useLeaveWarning(isCloudAutoBuilding);
   const [isDownloadingBatchZip, setIsDownloadingBatchZip] = useState(false);
+  /** Listing Export progress text; non-null while an export runs. */
+  const [listingExportProgress, setListingExportProgress] = useState<string | null>(null);
   const [isResetting, setIsResetting] = useState(false);
   const {
     toast: activityToast,
@@ -1080,6 +1084,41 @@ export function CatalogClientView({
       });
     } finally {
       setIsDownloadingBatchZip(false);
+    }
+  }
+
+  /** Listing Export of the selected rows, built in the browser. The selection stays. */
+  async function handleExportListings() {
+    const targetIds = [...selectedIds];
+    if (targetIds.length === 0 || targetIds.length > LISTING_EXPORT_MAX_ROWS || listingExportProgress !== null) return;
+    setListingExportProgress("Preparing export...");
+    showToast({ tone: "progress", title: "Exporting listings...", detail: `Preparing ${targetIds.length} listing(s).` });
+    try {
+      const { runListingExport } = await import("@/lib/export/listing-export-client");
+      const result = await runListingExport({
+        workspaceId,
+        productIds: targetIds,
+        mode: "batch",
+        onProgress: ({ done, total }) => {
+          const label = total > 0 ? `Adding photo ${Math.min(done + 1, total)} of ${total}` : "Writing listing.xlsx...";
+          setListingExportProgress(label);
+          showToast({
+            tone: "progress",
+            title: "Exporting listings...",
+            detail: label,
+            progressPercent: total > 0 ? Math.round((done / total) * 100) : 100,
+          });
+        },
+      });
+      showToast(listingExportToast(result, "batch"));
+    } catch (err) {
+      showToast({
+        tone: "error",
+        title: "Listing export failed",
+        detail: err instanceof Error ? err.message : "Failed to export listings.",
+      });
+    } finally {
+      setListingExportProgress(null);
     }
   }
 
@@ -1991,6 +2030,32 @@ export function CatalogClientView({
                   </button>
                 </>
               )}
+
+              <button
+                type="button"
+                onClick={() => void handleExportListings()}
+                disabled={
+                  listingExportProgress !== null ||
+                  selectedCount === 0 ||
+                  selectedCount > LISTING_EXPORT_MAX_ROWS
+                }
+                aria-busy={listingExportProgress !== null}
+                title={
+                  selectedCount > LISTING_EXPORT_MAX_ROWS
+                    ? `Select up to ${LISTING_EXPORT_MAX_ROWS} listings per export`
+                    : selectedCount === 0
+                      ? "Tick rows to export their listing.xlsx and photos"
+                      : "Download listing.xlsx and the gallery photos of the selected listings (.zip)"
+                }
+                className="btn-secondary min-h-[36px] px-3 text-xs"
+              >
+                {listingExportProgress !== null ? (
+                  <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Archive size={14} aria-hidden="true" />
+                )}
+                <span>{listingExportProgress ?? "Export listings (.zip)"}</span>
+              </button>
 
               <div className="relative">
                 <button

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import type { ShopProfile } from "@/services/shop-profile-service";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
+import { LISTING_EXPORT_MAX_ROWS, listingExportToast } from "@/lib/export/listing-export";
 import { updateShopWebhookAction } from "../actions";
 
 interface SheetsDraft {
@@ -102,6 +103,8 @@ export function SheetsClientView({
   const [syncingAll, setSyncingAll] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [downloadingBatch, setDownloadingBatch] = useState(false);
+  const [batchProgress, setBatchProgress] = useState<string | null>(null);
+  const [exportingId, setExportingId] = useState<string | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isPending, startTransition] = useTransition();
 
@@ -250,56 +253,56 @@ export function SheetsClientView({
     }
   };
 
-  // Download single pack ZIP
-  const handleDownloadSinglePack = (productId: string, itemNum: number, slug: string) => {
-    const packUrl = `/api/workspaces/${workspaceId}/products/${productId}/export/pack`;
-    const link = document.createElement("a");
-    link.href = packUrl;
-    link.download = `listing-pack-${formatItemNumber(itemNum).replace("#", "")}-${slug}.zip`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    showToast("Starting listing pack download (.zip)...");
+  // Listing Export for one row (browser-built ZIP: listing.xlsx + images/)
+  const handleDownloadSinglePack = async (productId: string) => {
+    if (exportingId || downloadingBatch) return;
+    setExportingId(productId);
+    try {
+      const { runListingExport } = await import("@/lib/export/listing-export-client");
+      const result = await runListingExport({ workspaceId, productIds: [productId], mode: "single" });
+      showToast(listingExportToast(result, "single").title);
+    } catch (err: any) {
+      showToast(`Export failed: ${err?.message || "Unknown error"}`);
+    } finally {
+      setExportingId(null);
+    }
   };
 
-  // Download batch pack ZIP
+  // Listing Export of the shop's approved listings, first 50 by item number
+  const batchExportProducts = [...approvedProducts]
+    .sort((a, b) => a.item_number - b.item_number)
+    .slice(0, LISTING_EXPORT_MAX_ROWS);
   const handleDownloadBatchPack = async () => {
-    if (shopProducts.length === 0) {
-      showToast("No products found for this shop.");
+    if (batchExportProducts.length === 0) {
+      showToast("No approved listings to export. Approve a listing in Studio first.");
       return;
     }
+    if (exportingId || downloadingBatch) return;
 
     setDownloadingBatch(true);
+    setBatchProgress(null);
     try {
-      showToast("Compiling batch listing packs ZIP...");
-      const res = await fetch(`/api/workspaces/${workspaceId}/export/batch-pack`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          shopProfileId: activeShop.id,
-        }),
+      const { runListingExport } = await import("@/lib/export/listing-export-client");
+      const result = await runListingExport({
+        workspaceId,
+        productIds: batchExportProducts.map((p) => p.id),
+        mode: "batch",
+        shopName: activeShop.shop_name,
+        onProgress: ({ done, total }) =>
+          setBatchProgress(total > 0 ? `Adding photo ${Math.min(done + 1, total)} of ${total}` : null),
       });
-
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        showToast(`Batch export failed: ${err.error || "Unknown error"}`);
-        return;
-      }
-
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `batch-listing-packs-${activeShop.shop_name.toLowerCase().replace(/[^a-z0-9]/g, "-")}.zip`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-      showToast("Batch ZIP pack downloaded!");
+      const toast = listingExportToast(result, "batch");
+      const rest = approvedProducts.length - batchExportProducts.length;
+      showToast(
+        rest > 0
+          ? `${toast.title}. ${rest} more approved: select them in Catalog to export the rest.`
+          : toast.title
+      );
     } catch (err: any) {
-      showToast(`Download error: ${err.message}`);
+      showToast(`Export failed: ${err?.message || "Unknown error"}`);
     } finally {
       setDownloadingBatch(false);
+      setBatchProgress(null);
     }
   };
 
@@ -494,7 +497,7 @@ export function SheetsClientView({
           </div>
 
           <p className="text-xs text-muted leading-relaxed">
-            One folder per product: approved scenes (scrubbed 0 EXIF / 0 C2PA), listing.txt, listing.json, title.txt, description.txt, tags.txt.
+            One ZIP built in your browser: listing.xlsx with a row per approved listing (title, description, tags, price, category, alt text, photo links), plus images/ with one folder per listing, photos in Gallery Order (0 EXIF / 0 C2PA). Up to {LISTING_EXPORT_MAX_ROWS} listings per export.
           </p>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -514,14 +517,15 @@ export function SheetsClientView({
 
           <button
             type="button"
-            onClick={handleDownloadBatchPack}
-            disabled={downloadingBatch || shopProducts.length === 0}
+            onClick={() => void handleDownloadBatchPack()}
+            disabled={downloadingBatch || exportingId !== null || batchExportProducts.length === 0}
+            aria-busy={downloadingBatch}
             className="mt-auto inline-flex items-center justify-center gap-2 h-11 bg-card text-ink font-display text-sm font-bold rounded-control border-2 border-line shadow-hard-xs hover:bg-bg-2 disabled:opacity-50 transition-all cursor-pointer"
           >
             <Download size={16} />
             {downloadingBatch
-              ? "Packaging ZIP..."
-              : `Export ${shopProducts.length} listing packs`}
+              ? batchProgress ?? "Preparing export..."
+              : `Export ${batchExportProducts.length} approved ${batchExportProducts.length === 1 ? "listing" : "listings"}`}
           </button>
         </section>
       </div>
@@ -631,14 +635,13 @@ export function SheetsClientView({
 
                       <button
                         type="button"
-                        onClick={() =>
-                          handleDownloadSinglePack(p.id, p.item_number, p.source_key)
-                        }
-                        className="h-8 px-2.5 bg-card text-ink rounded border border-line font-display text-xs font-bold hover:bg-bg-2 shadow-hard-xs cursor-pointer inline-flex items-center gap-1"
-                        title="Download listing pack (.zip)"
+                        onClick={() => void handleDownloadSinglePack(p.id)}
+                        disabled={exportingId !== null || downloadingBatch}
+                        className="h-8 px-2.5 bg-card text-ink rounded border border-line font-display text-xs font-bold hover:bg-bg-2 shadow-hard-xs disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
+                        title="Download listing.xlsx and photos (.zip)"
                       >
                         <Download size={13} />
-                        ZIP
+                        {exportingId === p.id ? "Exporting..." : "ZIP"}
                       </button>
                     </div>
                   </div>
@@ -919,12 +922,13 @@ export function SheetsClientView({
 
                           <button
                             type="button"
-                            onClick={() => handleDownloadSinglePack(p.id, p.item_number, p.source_key)}
-                            className="h-7 px-2 bg-card text-ink rounded border border-line font-display text-[11px] font-bold hover:bg-bg-2 shadow-hard-xs cursor-pointer inline-flex items-center gap-1"
-                            title="Download listing pack (.zip)"
+                            onClick={() => void handleDownloadSinglePack(p.id)}
+                            disabled={exportingId !== null || downloadingBatch}
+                            className="h-7 px-2 bg-card text-ink rounded border border-line font-display text-[11px] font-bold hover:bg-bg-2 shadow-hard-xs disabled:opacity-50 cursor-pointer inline-flex items-center gap-1"
+                            title="Download listing.xlsx and photos (.zip)"
                           >
                             <Download size={12} />
-                            ZIP
+                            {exportingId === p.id ? "Exporting..." : "ZIP"}
                           </button>
                         </div>
                       </td>

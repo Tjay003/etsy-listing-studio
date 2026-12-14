@@ -25,6 +25,9 @@ export default async function ({ page, admin, shot, fact, assert }) {
   await row.getByRole("button", { name: "Move to Trash" }).click();
   const confirm = page.getByRole("dialog", { name: "Move listing to Trash?" });
   await confirm.waitFor();
+  const confirmText = await confirm.innerText();
+  assert.match(confirmText, /You can restore it for 30 days\. After that it is deleted for good, with its photos\./);
+  fact("trash dialog copy", confirmText);
   await shot("trash-confirm");
   await confirm.getByRole("button", { name: "Move to Trash" }).click();
   await confirm.waitFor({ state: "hidden" });

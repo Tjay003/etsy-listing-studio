@@ -14,7 +14,7 @@ This directory is the maintained source for verifying what a seller can do in Et
 
 - Drive through `node .claude/skills/verify-etsy-studio/scripts/drive.mjs <feature>`. Journeys run serially against the one instance, never in parallel.
 - Prefer ARIA roles and accessible names. The catalog has a hidden mobile list and a visible desktop `<table>` at 1440px, so scope to `getByRole("row")` or `.filter({ visible: true })`.
-- Journeys that change data put it back where practical. Trash is restored; the admin grant and queued jobs remain in the verify workspace, which is harmless.
+- Journeys that change data put it back where practical. Trash is restored (except in `catalog-delete-forever`, which deletes a product it created); the admin grant and queued jobs remain in the verify workspace, which is harmless.
 
 ## Proof and skip reporting
 
@@ -30,6 +30,7 @@ Each feature file starts with an H1 title and one paragraph of user-visible beha
 
 - [Harvest photo drop](./harvest-photo-drop.md) covers creating a product from raw supplier photos and seeing it in Catalog and Studio.
 - [Catalog details and trash](./catalog-details-and-trash.md) covers the scraped-details inspector, Move to Trash with confirmation, the Trash filter, and Restore.
+- [Catalog delete forever](./catalog-delete-forever.md) covers permanently deleting a trashed product (row, photos, storage usage) after confirming, and leaving other products alone.
 - [Studio copywriter queue](./studio-copywriter.md) covers queueing vision copy for a product in the $0 CLI-worker mode.
 - [Studio approve and price](./studio-approve-price.md) covers approving a draft without inventing a price, then seeing it in Catalog and Sheets.
 - [Studio approve and export](./studio-approve-export.md) covers dropping scenes, reordering the gallery (Main Photo), editing alt text, approving with a typed price, and the browser-built Listing Export (`listing.xlsx` + `images/`) from Studio and from a Catalog selection, with clean photos, photo links and copy that matches the draft.

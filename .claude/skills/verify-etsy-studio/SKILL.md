@@ -55,6 +55,7 @@ Its only write: it creates `verify-operator@studio.local` if missing. `drive.mjs
 |---|---|---|
 | `harvest-photo-drop` | /harvest photo dropzone → product → /catalog → /studio | nothing |
 | `catalog-details-and-trash` | /catalog Details modal, Move to Trash, Trash filter, Restore | a product (run harvest first) |
+| `catalog-delete-forever` | /harvest two products → /catalog Move to Trash → Trash filter → Delete forever (Cancel, then confirm) → row, files and usage gone | nothing (creates its own products) |
 | `studio-copywriter-queue` | /studio/[id] Regenerate vision copy → queued job | a product with no active copy job |
 | `studio-approve-export` | /harvest photo → /studio/[id] Batch Drop scenes, Gallery order (Move earlier), Alt text, typed price, Approve, `Pack (.zip)` (browser-built `listing.xlsx` + `images/`) → /catalog select → `Export listings (.zip)` | nothing (creates its own product) |
 | `sheets-approved-resync` | /sheets Needs approval row → /studio/[id] Approve → re-sync toast → /sheets Approved + pending | a product (run `studio-approve-export` first) |

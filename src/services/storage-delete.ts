@@ -28,6 +28,8 @@ export interface DeleteProductObjectsParams {
 export interface DeleteProductObjectsResult {
   /** Keys deleted (or, in dry run, keys that would be deleted). */
   deleted: number;
+  /** Bytes of the `deleted` keys. Only known when the prefix was listed (no `keys`). */
+  bytes?: number;
   skipped: number;
   failed: number;
   dryRun: boolean;
@@ -71,8 +73,9 @@ export async function deleteProductObjects(
   const prefix = productPrefix(workspaceId, productId);
   const dryRun = params.dryRun === true || isStorageDeleteDryRun();
 
-  const candidates =
-    params.keys ?? (await storage.list(prefix)).map((item) => item.key);
+  const listed = params.keys ? null : await storage.list(prefix);
+  const sizes = new Map(listed?.map((item) => [item.key, item.size]));
+  const candidates = params.keys ?? [...sizes.keys()];
   const inPrefix: string[] = [];
   let skipped = 0;
   for (const key of candidates) {
@@ -87,15 +90,18 @@ export async function deleteProductObjects(
   }
 
   let deleted = 0;
+  let bytes = 0;
   let failed = 0;
   for (const key of inPrefix) {
     if (dryRun) {
       deleted += 1;
+      bytes += sizes.get(key) ?? 0;
       continue;
     }
     try {
       await storage.delete(key);
       deleted += 1;
+      bytes += sizes.get(key) ?? 0;
     } catch (err) {
       failed += 1;
       console.error(
@@ -106,8 +112,8 @@ export async function deleteProductObjects(
   }
 
   console.log(
-    `[storage-delete] ws=${workspaceId} product=${productId} keys=${deleted} skipped=${skipped} failed=${failed} dryRun=${dryRun} reason=${reason}`
+    `[storage-delete] ws=${workspaceId} product=${productId} keys=${deleted}${listed ? ` bytes=${bytes}` : ""} skipped=${skipped} failed=${failed} dryRun=${dryRun} reason=${reason}`
   );
 
-  return { deleted, skipped, failed, dryRun };
+  return { deleted, ...(listed ? { bytes } : {}), skipped, failed, dryRun };
 }

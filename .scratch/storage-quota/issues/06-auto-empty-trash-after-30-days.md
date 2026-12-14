@@ -73,3 +73,11 @@ Run `catalog-details-and-trash`. It still passes, and `shot()` shows the new dia
 - Confirm the product's folder under `.scratch/local-storage/workspaces/<ws>/products/<pid>/` is gone.
 
 ## Comments
+
+**2026-12-14, builder (branch `feat/sq06-08-trash-purge`).** Built as written, plus:
+
+- The product is checked again right before its objects are deleted, because a run can reach it minutes after picking it. A product restored before then keeps its photos as well as its row.
+- If any object fails to delete, the row stays and the next run retries.
+- `STORAGE_DELETE_DRY_RUN=true` also keeps the row, not only the objects.
+- A run starts no new product after 200 s, so the reconcile still fits in the 300 s limit. The rest go next day.
+- Before the first live run, call `/api/cron/storage-maintenance?dryRun=1` and read `trashPurge.products`: products already in Trash for more than 30 days are purged on the first run.

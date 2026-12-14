@@ -2,7 +2,7 @@
 
 **Parent Spec:** ../spec.md (follow-up to ticket 23)
 **Blocked by:** none
-**Status:** ready-for-agent
+**Status:** `resolved`
 **Labels:** security
 **Estimated Effort:** S–M
 
@@ -28,3 +28,18 @@ The deny rule appears to block tool *use*, not server *start*. A started browser
 - Unit test: the agy spawn plan contains the chosen disable-MCP mechanism.
 - The Operator's own agy setup outside the worker still loads their MCP servers, so it is unchanged.
 - `## Comments` note with the evidence folder.
+
+## Comments
+- 2026-12-15: Fixed with `--gemini_dir=<job folder>-agy`, a fresh empty config folder per job that is deleted with the job. Evidence: `.verify-evidence/2026-12-14T17-48-35-221Z-agy-no-mcp-e2e/` (real copy jobs through the downloadable and the repo worker, agy 1.5.30).
+  - Before: 24 child processes for a trivial job, including `chrome-devtools-mcp --autoConnect` twice. After: only agy's own updater and version check.
+  - The servers come from `~/.gemini/config/mcp_config.json`, not `settings.json`. `--settings` merges and rejects unknown keys (`mcpEnabled`), and no documented flag turns MCP off.
+  - The `powershell -EncodedCommand` calls were not agy's: they are the Operator's hooks in `~/.gemini/config/hooks.json` (Orca status). They no longer run in worker jobs either.
+  - `--gemini_dir` is undocumented (agy passes it to its own updater). An agy without it exits with "flags provided but not defined", so a job fails instead of running exposed.
+  - The Operator's chosen model is read from their agy settings and passed with `--model`, because the job no longer sees that file.
+  - agy stayed signed in with an empty config folder on Windows. Not tested on macOS or Linux.
+  - **Second hole found and fixed:** re-running ticket 22's attacks showed that agy 1.5.30 read any file and created or appended to files outside the job folder. Ticket 22 tested 1.5.20, where that was blocked; agy has since made Auto its default mode. The session settings now force Default mode (`agentMode: ""`) and deny `write_file(*)`, `read_url(*)` and `execute_url(*)`. Before: 4 of 6 attacks worked. After: none.
+  - The claude fallback could not write outside the job folder but could read there (`--allowedTools Read` allows any path). It is now `Read(./**)` with `--permission-mode default`.
+  - `scripts/check-worker-sandbox.mts [agy|claude]` repeats those attacks. Run it after a CLI update.
+  - Evidence with the final settings (both workers, agy and claude): `.verify-evidence/2026-12-14T18-17-54-821Z-worker-sandbox-final/`.
+  - `WORKER_PROTOCOL_VERSION` is now 3: downloaded workers must be downloaded again.
+  - The claude fallback started no MCP servers in the same test.

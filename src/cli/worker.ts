@@ -33,8 +33,10 @@ import {
 } from "@/services/scene-prompt-service";
 import type { Db } from "@/services/errors";
 import {
+  AGY_CONFIG_DIR_FLAG,
+  AGY_CONFIG_DIR_SUFFIX,
   AGY_LOCKDOWN_FLAGS,
-  CLAUDE_DISALLOWED_TOOLS,
+  CLAUDE_LOCKDOWN_FLAGS,
   JOB_INSTRUCTION,
   RETRY_INSTRUCTION_SUFFIX,
   WORKER_PROTOCOL_VERSION,
@@ -110,10 +112,23 @@ export function selectProviders(option: ProviderOption): ProviderName[] {
   return option === "auto" ? ["agy", "claude"] : [option];
 }
 
+/** The model the Operator picked in agy. Jobs run without the Operator's config, so it is passed along. */
+export function operatorAgyModel(home = os.homedir()): string | undefined {
+  try {
+    const file = path.join(home, ".gemini", "antigravity-cli", "settings.json");
+    const { model } = JSON.parse(fs.readFileSync(file, "utf8"));
+    return typeof model === "string" && model ? model : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** `dirs[0]` is the job folder. */
 export function buildProviderInvocation(
   provider: ProviderName,
   instruction: string,
-  dirs: string[]
+  dirs: string[],
+  agyModel?: string
 ): { command: string; args: string[] } {
   if (provider === "agy") {
     return {
@@ -126,6 +141,8 @@ export function buildProviderInvocation(
         // Least privilege (ticket 22): no shell, no MCP, no files outside the job folder.
         // Headless mode auto-denies anything else and the job fails closed.
         ...AGY_LOCKDOWN_FLAGS,
+        `${AGY_CONFIG_DIR_FLAG}${dirs[0]}${AGY_CONFIG_DIR_SUFFIX}`,
+        ...(agyModel ? ["--model", agyModel] : []),
         ...dirs.flatMap((d) => ["--add-dir", d]),
       ],
     };
@@ -138,10 +155,7 @@ export function buildProviderInvocation(
       "--output-format",
       "stream-json",
       "--verbose",
-      "--allowedTools",
-      "Read",
-      "--disallowedTools",
-      CLAUDE_DISALLOWED_TOOLS,
+      ...CLAUDE_LOCKDOWN_FLAGS,
       ...dirs.flatMap((d) => ["--add-dir", d]),
     ],
   };
@@ -245,7 +259,7 @@ async function runOnce(
   dirs: string[],
   onStdoutLine?: (line: string) => void
 ): Promise<CopywritingResultDraftV1> {
-  const { command, args } = buildProviderInvocation(provider, instruction, dirs);
+  const { command, args } = buildProviderInvocation(provider, instruction, dirs, operatorAgyModel());
   const res = await exec(command, args, { cwd, timeoutMs: 10 * 60_000, onStdoutLine });
   assertCliSucceeded(provider, res);
   return parseCliDraft(res.stdout);
@@ -337,7 +351,12 @@ async function generateScenePromptsViaCli(params: {
   for (const provider of params.providers) {
     try {
       params.onLog?.(`Invoking ${provider} CLI (--output-format stream-json)`);
-      const { command, args } = buildProviderInvocation(provider, params.instruction, params.dirs);
+      const { command, args } = buildProviderInvocation(
+        provider,
+        params.instruction,
+        params.dirs,
+        operatorAgyModel()
+      );
       const res = await params.exec(command, args, {
         cwd: params.cwd,
         timeoutMs: 10 * 60_000,
@@ -528,7 +547,11 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
   // It holds just prompt.md, the contact sheet (+ its .json index) and tiles/, and is deleted afterwards.
   const jailRoot = params.evidenceRoot ?? os.tmpdir();
   fs.mkdirSync(jailRoot, { recursive: true });
-  const dir = fs.mkdtempSync(path.join(jailRoot, "els-job-"));
+  // Full path: claude does not match Windows short names (TYRONE~1) against its allowed folder.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(jailRoot, "els-job-")));
+  // agy's empty config sits outside the job folder, so the model cannot read it.
+  const agyConfigDir = dir + AGY_CONFIG_DIR_SUFFIX;
+  fs.mkdirSync(agyConfigDir, { mode: 0o700 });
 
   const logs: string[] = [];
   let currentStage = "evidence";
@@ -754,6 +777,7 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
     }
     try {
       fs.rmSync(dir, { recursive: true, force: true });
+      fs.rmSync(agyConfigDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     } catch {
       // best effort; the OS temp cleaner handles leftovers
     }

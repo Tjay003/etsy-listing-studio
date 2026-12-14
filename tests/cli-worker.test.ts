@@ -6,6 +6,7 @@ import {
   buildProviderInvocation,
   buildSpawnPlan,
   generateDraftViaCli,
+  operatorAgyModel,
   parseArgs,
   parseCliDraft,
   runHttpWorker,
@@ -87,12 +88,42 @@ describe("buildProviderInvocation", () => {
     );
     const settings = JSON.parse(agy.args[agy.args.indexOf("--settings") + 1]);
     expect(settings.allowNonWorkspaceAccess).toBe(false);
-    expect(settings.permissions.deny).toContain("command(*)");
+    // "" is Default mode; newer agy otherwise starts in Auto, which touches files outside the job.
+    expect(settings.agentMode).toBe("");
+    expect(settings.permissions.allow).toEqual([]);
+    expect(settings.permissions.deny).toEqual(
+      expect.arrayContaining(["command(*)", "mcp(*)", "write_file(*)", "read_url(*)", "execute_url(*)"])
+    );
+  });
+
+  it("gives agy its own empty config folder, so none of the Operator's MCP servers or hooks start", () => {
+    const agy = buildProviderInvocation("agy", "go", ["/tmp/els-job-x"]);
+    expect(agy.args).toContain("--gemini_dir=/tmp/els-job-x-agy");
+    // The model may only see the job folder, never agy's config.
+    const added = agy.args.filter((_, i) => agy.args[i - 1] === "--add-dir");
+    expect(added).toEqual(["/tmp/els-job-x"]);
+    expect(buildProviderInvocation("claude", "go", ["/tmp/x"]).args.join(" ")).not.toContain("gemini_dir");
+  });
+
+  it("keeps the Operator's chosen agy model, which lives in the config agy no longer reads", () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "els-home-"));
+    expect(operatorAgyModel(home)).toBeUndefined();
+    fs.mkdirSync(path.join(home, ".gemini", "antigravity-cli"), { recursive: true });
+    const file = path.join(home, ".gemini", "antigravity-cli", "settings.json");
+    fs.writeFileSync(file, JSON.stringify({ model: "Orchestrator (Neon)", mcpServers: { x: {} } }));
+    expect(operatorAgyModel(home)).toBe("Orchestrator (Neon)");
+    fs.writeFileSync(file, "{ not json");
+    expect(operatorAgyModel(home)).toBeUndefined();
+
+    const args = buildProviderInvocation("agy", "go", ["/tmp/x"], "Orchestrator (Neon)").args;
+    expect(args[args.indexOf("--model") + 1]).toBe("Orchestrator (Neon)");
+    expect(buildProviderInvocation("agy", "go", ["/tmp/x"]).args).not.toContain("--model");
   });
 
   it("keeps claude read-only and explicitly denies shell, write and web tools", () => {
     const claude = buildProviderInvocation("claude", "go", ["/tmp/dir"]);
-    expect(claude.args[claude.args.indexOf("--allowedTools") + 1]).toBe("Read");
+    expect(claude.args[claude.args.indexOf("--allowedTools") + 1]).toBe("Read(./**)");
+    expect(claude.args[claude.args.indexOf("--permission-mode") + 1]).toBe("default");
     const denied = claude.args[claude.args.indexOf("--disallowedTools") + 1];
     for (const tool of ["Bash", "Write", "Edit", "WebFetch", "WebSearch"]) {
       expect(denied).toContain(tool);
@@ -390,6 +421,12 @@ describe("downloadable worker script", () => {
     expect(script).not.toMatch(/shell:\s*(true|useShell)/);
     expect(script).toContain("--sandbox");
     expect(script).toContain("--disallowedTools");
+  });
+
+  it("gives agy its own empty config folder and removes it with the job", () => {
+    expect(script).toContain('"--gemini_dir=" + dirs[0] + "-agy"');
+    expect(script).toContain('fs.mkdirSync(jobDir + "-agy"');
+    expect(script).toContain('fs.rmSync(jobDir + "-agy"');
   });
 
   it("identifies its version so the server can refuse old copies", () => {

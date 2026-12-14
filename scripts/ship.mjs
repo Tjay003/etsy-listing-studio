@@ -1,14 +1,15 @@
 // Merges a branch's open PR, waits for production, then cleans up the branch and its worktree.
-//   node scripts/ship.mjs <branch> [--no-check] [--migrations-applied]
+//   node scripts/ship.mjs <branch> [--no-check] [--migrations-applied] [--clean-up]
 //     --no-check            skip the check:ship record (docs-only changes)
 //     --migrations-applied  the PR's new migrations are already on the hosted database
+//     --clean-up            the PR is already merged: only wait for production and clean up
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
 const PRODUCTION = "https://etsy-listing-studio-eight.vercel.app";
 const [branch, ...flags] = process.argv.slice(2);
-if (!branch || branch.startsWith("--")) stop("Usage: node scripts/ship.mjs <branch> [--no-check] [--migrations-applied]");
+if (!branch || branch.startsWith("--")) stop("Usage: node scripts/ship.mjs <branch> [--no-check] [--migrations-applied] [--clean-up]");
 
 const run = (cmd, ...args) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const git = (...args) => run("git", ...args);
@@ -19,8 +20,9 @@ process.chdir(path.dirname(commonDir));
 git("fetch", "-q", "origin");
 const pr = JSON.parse(run("gh", "pr", "view", branch, "--json", "number,state,headRefOid,files"));
 const sha = pr.headRefOid;
+// Also protects the clean-up: commits made after the merge would be deleted with the branch.
+if (git("rev-parse", branch) !== sha) stop(`Local ${branch} and PR #${pr.number} are on different commits. Push or pull first.`);
 if (pr.state === "OPEN") {
-  if (git("rev-parse", branch) !== sha) stop(`Local ${branch} and PR #${pr.number} are on different commits. Push or pull first.`);
   if (!flags.includes("--no-check") && !fs.existsSync(path.join(commonDir, "ship-checks", sha))) {
     stop(`No check:ship pass is recorded for ${sha.slice(0, 7)}. Run corepack pnpm check:ship in the branch's worktree.`);
   }
@@ -33,6 +35,8 @@ if (pr.state === "OPEN") {
   console.log(`PASS  merged PR #${pr.number}`);
 } else if (pr.state !== "MERGED") {
   stop(`PR #${pr.number} is ${pr.state}.`);
+} else if (!flags.includes("--clean-up")) {
+  stop(`PR #${pr.number} is already merged. Add --clean-up to delete the branch and its worktree.`);
 }
 
 const merge = JSON.parse(run("gh", "pr", "view", String(pr.number), "--json", "mergeCommit")).mergeCommit.oid;

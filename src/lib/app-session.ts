@@ -10,7 +10,7 @@ import { getWallet, type CreditWallet } from "@/services/credit-wallet-service";
 export const ACTIVE_SHOP_COOKIE = "active_shop_id";
 
 export interface AppSession {
-  db: ReturnType<typeof createSupabaseServerClient>;
+  db: Awaited<ReturnType<typeof createSupabaseServerClient>>;
   user: { id: string; email: string };
   workspace: Workspace;
   shopProfiles: ShopProfile[];
@@ -25,7 +25,7 @@ const memoize =
     : <T extends (...args: never[]) => unknown>(fn: T) => fn;
 
 export const requireAppSession = memoize(async (): Promise<AppSession> => {
-  const db = createSupabaseServerClient();
+  const db = await createSupabaseServerClient();
   const { data: sessionData } = await db.auth.getSession();
   let user = sessionData.session?.user ?? null;
   if (!user) {
@@ -44,7 +44,7 @@ export const requireAppSession = memoize(async (): Promise<AppSession> => {
   ) as CreditWallet | undefined;
   const wallet = matchedWallet ?? (await getWallet(db, workspace.id));
 
-  const cookieId = cookies().get(ACTIVE_SHOP_COOKIE)?.value;
+  const cookieId = (await cookies()).get(ACTIVE_SHOP_COOKIE)?.value;
   const activeShop = shopProfiles.find((s) => s.id === cookieId) ?? shopProfiles[0];
 
   return { db, user: { id: user.id, email: user.email ?? "" }, workspace, shopProfiles, activeShop, wallet };

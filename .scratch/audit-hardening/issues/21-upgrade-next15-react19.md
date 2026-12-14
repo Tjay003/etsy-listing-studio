@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Audit Hardening](../spec.md)
 **Blocked by:** 20, and every ticket that edits API routes (01–11, 15–17) so they don't conflict
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Audit ref:** C1
 **Estimated Effort:** High (1–2 days)
 

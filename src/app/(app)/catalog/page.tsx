@@ -16,11 +16,12 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function CatalogPage({
-  searchParams,
-}: {
-  searchParams?: { search?: string; status?: string };
-}) {
+export default async function CatalogPage(
+  props: {
+    searchParams?: Promise<{ search?: string; status?: string }>;
+  }
+) {
+  const searchParams = await props.searchParams;
   const { db, workspace, activeShop } = await requireAppSession();
 
   const currentStatus = searchParams?.status || "all";

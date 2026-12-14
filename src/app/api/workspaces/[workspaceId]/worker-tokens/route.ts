@@ -6,10 +6,8 @@ import {
 } from "@/services/worker-token-service";
 import { toHttpError } from "@/lib/http-errors";
 
-export async function GET(
-  request: Request,
-  { params }: { params: { workspaceId: string } }
-) {
+export async function GET(request: Request, props: { params: Promise<{ workspaceId: string }> }) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const tokens = await listWorkerTokens(authCtx.client, params.workspaceId);
@@ -19,10 +17,8 @@ export async function GET(
   }
 }
 
-export async function POST(
-  request: Request,
-  { params }: { params: { workspaceId: string } }
-) {
+export async function POST(request: Request, props: { params: Promise<{ workspaceId: string }> }) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     let label = "Local CLI Worker";

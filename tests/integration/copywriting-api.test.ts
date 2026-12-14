@@ -45,7 +45,7 @@ describe("Copywriting API routes", () => {
     );
 
     const enqueueRes = await enqueueJobRoute(enqueueReq, {
-      params: { workspaceId },
+      params: Promise.resolve({ workspaceId }),
     });
     expect(enqueueRes.status).toBe(200);
     const enqueueData = await enqueueRes.json();
@@ -63,7 +63,7 @@ describe("Copywriting API routes", () => {
     );
 
     const listRes = await listJobsRoute(listReq, {
-      params: { workspaceId },
+      params: Promise.resolve({ workspaceId }),
     });
     expect(listRes.status).toBe(200);
     const listData = await listRes.json();
@@ -103,7 +103,7 @@ describe("Copywriting API routes", () => {
       }
     );
     const draftsRes = await getProductDraftsRoute(draftsReq, {
-      params: { workspaceId, productId: ingest.product.id },
+      params: Promise.resolve({ workspaceId, productId: ingest.product.id }),
     });
     expect(draftsRes.status).toBe(200);
     const draftsData = await draftsRes.json();
@@ -121,11 +121,11 @@ describe("Copywriting API routes", () => {
       }
     );
     const approveRes = await approveDraftRoute(approveReq, {
-      params: {
+      params: Promise.resolve({
         workspaceId,
         productId: ingest.product.id,
         draftId: completed.draft.id,
-      },
+      }),
     });
     expect(approveRes.status).toBe(200);
     const approveData = await approveRes.json();
@@ -146,7 +146,7 @@ describe("Copywriting API routes", () => {
       }
     );
     const cancelEnqueueRes = await enqueueJobRoute(cancelEnqueueReq, {
-      params: { workspaceId },
+      params: Promise.resolve({ workspaceId }),
     });
     expect(cancelEnqueueRes.status).toBe(200);
     const cancelEnqueueData = await cancelEnqueueRes.json();
@@ -159,7 +159,7 @@ describe("Copywriting API routes", () => {
       }
     );
     const cancelRes = await cancelJobRoute(cancelReq, {
-      params: { workspaceId, jobId: cancelEnqueueData.job.id },
+      params: Promise.resolve({ workspaceId, jobId: cancelEnqueueData.job.id }),
     });
     expect(cancelRes.status).toBe(200);
     const cancelData = await cancelRes.json();

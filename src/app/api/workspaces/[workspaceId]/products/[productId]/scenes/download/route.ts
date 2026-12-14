@@ -4,8 +4,9 @@ import { toHttpError } from "@/lib/http-errors";
 
 export async function GET(
   request: Request,
-  { params }: { params: { workspaceId: string; productId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const result = await buildCleanScenesZip(

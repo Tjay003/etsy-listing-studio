@@ -56,7 +56,7 @@ describe("POST product photo", () => {
     const formData = new FormData();
     formData.append("file", new Blob([body], { type }), name);
     const req = new Request("http://localhost/api/x", { method: "POST", body: formData });
-    return POST(req, { params: { workspaceId: "ws-1", productId: "prod-1" } });
+    return POST(req, { params: Promise.resolve({ workspaceId: "ws-1", productId: "prod-1" }) });
   }
 
   it("stores the sniffed type, not the client-declared one", async () => {

@@ -32,10 +32,8 @@ const INLINE_TYPES = new Set(Object.values(EXTENSION_TYPES).concat("image/heic")
  * A request with both `exp` and `sig` query params is served without a session
  * when the signature is valid (see `@/lib/storage-links`); otherwise 404.
  */
-export async function GET(
-  request: Request,
-  { params }: { params: { key: string[] } }
-) {
+export async function GET(request: Request, props: { params: Promise<{ key: string[] }> }) {
+  const params = await props.params;
   const segments = (params.key ?? []).map((s) => {
     try {
       return decodeURIComponent(s);

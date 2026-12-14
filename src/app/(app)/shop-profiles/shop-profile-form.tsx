@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { useFormState, useFormStatus } from "react-dom";
+import { useActionState, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useFormStatus } from "react-dom";
 import { saveShopProfileAction, type FormState } from "../actions";
 import type { ShopProfile } from "@/services/shop-profile-service";
 import {
@@ -19,6 +19,7 @@ import {
   TOTAL_OVERSIZE_UPLOAD_MESSAGE,
 } from "@/lib/single-file-upload";
 import { StorageFullNotice } from "@/components/storage-full-notice";
+import { submitKeepingEdits } from "@/lib/submit-keeping-edits";
 
 function Save() {
   const { pending } = useFormStatus();
@@ -32,7 +33,7 @@ function Save() {
 const initial: FormState = {};
 
 export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
-  const [state, action] = useFormState(saveShopProfileAction.bind(null, shop.id), initial);
+  const [state, action] = useActionState(saveShopProfileAction.bind(null, shop.id), initial);
   const [sceneTheme, setSceneTheme] = useState(shop.scene_design_theme ?? "");
   const [sceneSlots, setSceneSlots] = useState<SceneSlotConfig[]>(
     shop.scene_slots && shop.scene_slots.length > 0
@@ -223,7 +224,7 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
   const enabledSlotCount = sceneSlots.filter((s) => s.enabled && s.label.trim()).length;
 
   return (
-    <form action={action} key={shop.id} className="card overflow-hidden">
+    <form action={action} onSubmit={submitKeepingEdits(action)} key={shop.id} className="card overflow-hidden">
       <div className="flex items-center gap-3 border-b px-6 py-4">
         <h2 className="text-[22px]">{shop.shop_name}</h2>
       </div>

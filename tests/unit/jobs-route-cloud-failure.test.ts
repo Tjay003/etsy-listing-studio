@@ -45,7 +45,7 @@ async function postCloudJob() {
     method: "POST",
     body: JSON.stringify({ productId: "prod-1", mode: "cloud" }),
   });
-  return POST(req, { params: { workspaceId: "ws-1" } });
+  return POST(req, { params: Promise.resolve({ workspaceId: "ws-1" }) });
 }
 
 describe("POST /api/workspaces/[workspaceId]/jobs Cloud failures", () => {

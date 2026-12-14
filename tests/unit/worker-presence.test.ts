@@ -142,7 +142,7 @@ describe("GET /api/workspaces/[workspaceId]/worker-presence", () => {
     } as never);
 
     const req = new Request("http://localhost/api/workspaces/ws-1/worker-presence");
-    const res = await GET(req, { params: { workspaceId: "ws-1" } });
+    const res = await GET(req, { params: Promise.resolve({ workspaceId: "ws-1" }) });
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
@@ -155,7 +155,7 @@ describe("GET /api/workspaces/[workspaceId]/worker-presence", () => {
   it("returns 401 when unauthenticated", async () => {
     vi.mocked(getApiAuthContext).mockRejectedValue(new UnauthorizedError());
     const req = new Request("http://localhost/api/workspaces/ws-1/worker-presence");
-    const res = await GET(req, { params: { workspaceId: "ws-1" } });
+    const res = await GET(req, { params: Promise.resolve({ workspaceId: "ws-1" }) });
     expect(res.status).toBe(401);
   });
 });

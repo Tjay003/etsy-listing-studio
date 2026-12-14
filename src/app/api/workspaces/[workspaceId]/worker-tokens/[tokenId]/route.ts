@@ -5,8 +5,9 @@ import { toHttpError } from "@/lib/http-errors";
 
 export async function DELETE(
   request: Request,
-  { params }: { params: { workspaceId: string; tokenId: string } }
+  props: { params: Promise<{ workspaceId: string; tokenId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     await revokeWorkerToken(authCtx.client, params.workspaceId, params.tokenId);

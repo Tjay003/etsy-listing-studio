@@ -17,7 +17,7 @@ function signedOut() {
 }
 
 export async function GET() {
-  const db = createSupabaseServerClient();
+  const db = await createSupabaseServerClient();
 
   // getUser() verifies the cookie's JWT with Supabase; getSession() alone
   // trusts the cookie. Read the tokens only after verification succeeds.
@@ -32,7 +32,7 @@ export async function GET() {
   }
 
   const { workspace, shopProfiles } = await getActiveContext(db);
-  const cookieId = cookies().get(ACTIVE_SHOP_COOKIE)?.value;
+  const cookieId = (await cookies()).get(ACTIVE_SHOP_COOKIE)?.value;
   const activeShop =
     shopProfiles.find((s) => s.id === cookieId) || shopProfiles[0];
 

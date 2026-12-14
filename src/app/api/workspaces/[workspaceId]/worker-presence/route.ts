@@ -3,10 +3,8 @@ import { getApiAuthContext } from "@/lib/api-auth";
 import { getWorkerPresence } from "@/services/worker-token-service";
 import { toHttpError } from "@/lib/http-errors";
 
-export async function GET(
-  request: Request,
-  { params }: { params: { workspaceId: string } }
-) {
+export async function GET(request: Request, props: { params: Promise<{ workspaceId: string }> }) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const presence = await getWorkerPresence(authCtx.client, params.workspaceId);

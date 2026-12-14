@@ -29,7 +29,7 @@ const rpc = vi.fn(async (fn: string, args: { ws: string }) => ({
 
 function call(segments: string[]) {
   return GET(new Request("http://localhost/api/storage/x"), {
-    params: { key: segments },
+    params: Promise.resolve({ key: segments }),
   });
 }
 
@@ -153,7 +153,7 @@ describe("GET /api/storage/[...key]", () => {
     function callSigned(segments: string[], query: { exp: string | number; sig: string }) {
       const qs = new URLSearchParams({ exp: String(query.exp), sig: query.sig });
       return GET(new Request(`http://localhost/api/storage/x?${qs}`), {
-        params: { key: segments },
+        params: Promise.resolve({ key: segments }),
       });
     }
 
@@ -250,7 +250,7 @@ describe("GET /api/storage/[...key]", () => {
       const key = `${PREFIX}/signed.png`;
       const { sig } = signStorageKey(key)!;
       const res = await GET(new Request(`http://localhost/api/storage/x?sig=${sig}`), {
-        params: { key: key.split("/") },
+        params: Promise.resolve({ key: key.split("/") }),
       });
       expect(res.status).toBe(401);
     });

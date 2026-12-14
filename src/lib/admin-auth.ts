@@ -47,7 +47,7 @@ export interface PlatformAdminContext {
  * is listed in PLATFORM_ADMIN_EMAILS. Throws AdminAuthError (401 or 403) otherwise.
  */
 export async function requirePlatformAdmin(): Promise<PlatformAdminContext> {
-  const supabase = createSupabaseServerClient();
+  const supabase = await createSupabaseServerClient();
   const {
     data: { user },
     error,

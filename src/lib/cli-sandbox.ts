@@ -52,7 +52,6 @@ export const SUPPLIER_DESCRIPTION_MAX = 8000;
  */
 export function sanitizeUntrusted(value: unknown, max: number): string {
   const text = String(value ?? "")
-    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
     .replace(/<\s*\/?\s*supplier_data\s*>/gi, "");
   return text.length > max ? `${text.slice(0, max)}…` : text;

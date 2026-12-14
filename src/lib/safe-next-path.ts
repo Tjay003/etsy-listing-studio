@@ -1,5 +1,4 @@
 const PARSE_BASE = "http://next.invalid";
-// eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
 const AUTH_PATHS = ["/sign-in", "/auth"];
 

@@ -104,7 +104,7 @@ async function patch(body: unknown) {
     body: JSON.stringify(body),
   });
   const res = await PATCH(req, {
-    params: { workspaceId: "ws-1", productId: "prod-1", draftId: "draft-1" },
+    params: Promise.resolve({ workspaceId: "ws-1", productId: "prod-1", draftId: "draft-1" }),
   });
   return { status: res.status, data: await res.json() };
 }
@@ -178,7 +178,7 @@ async function post(body: unknown) {
     method: "POST",
     body: JSON.stringify(body),
   });
-  const res = await POST(req, { params: { workspaceId: "ws-1", productId: "prod-1" } });
+  const res = await POST(req, { params: Promise.resolve({ workspaceId: "ws-1", productId: "prod-1" }) });
   return { status: res.status, data: await res.json() };
 }
 

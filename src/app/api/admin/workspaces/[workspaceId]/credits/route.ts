@@ -4,10 +4,8 @@ import { grantOrAdjustWorkspaceCredits } from "@/services/admin-credits-service"
 import { totalAvailableCredits } from "@/services/credit-wallet-service";
 import { toHttpError } from "@/lib/http-errors";
 
-export async function POST(
-  request: Request,
-  { params }: { params: { workspaceId: string } }
-) {
+export async function POST(request: Request, props: { params: Promise<{ workspaceId: string }> }) {
+  const params = await props.params;
   try {
     const admin = await requirePlatformAdmin();
     const body = await request.json().catch(() => ({}));

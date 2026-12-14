@@ -16,7 +16,7 @@ export interface FormState {
 export async function setActiveShop(shopId: string) {
   const { shopProfiles } = await requireAppSession();
   if (!shopProfiles.some((s) => s.id === shopId)) return;
-  cookies().set(ACTIVE_SHOP_COOKIE, shopId, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 365 });
+  (await cookies()).set(ACTIVE_SHOP_COOKIE, shopId, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 365 });
   revalidatePath("/", "layout");
 }
 
@@ -100,7 +100,7 @@ export async function createShopProfileAction(_prev: FormState, formData: FormDa
   } catch (err) {
     return { error: messageOf(err) };
   }
-  cookies().set(ACTIVE_SHOP_COOKIE, id, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 365 });
+  (await cookies()).set(ACTIVE_SHOP_COOKIE, id, { path: "/", sameSite: "lax", maxAge: 60 * 60 * 24 * 365 });
   revalidatePath("/", "layout");
   return { saved: true };
 }

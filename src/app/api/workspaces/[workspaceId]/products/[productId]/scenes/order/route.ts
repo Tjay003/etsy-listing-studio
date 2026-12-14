@@ -15,8 +15,9 @@ const BodySchema = z.object({
  */
 export async function PUT(
   request: Request,
-  { params }: { params: { workspaceId: string; productId: string } }
+  props: { params: Promise<{ workspaceId: string; productId: string }> }
 ) {
+  const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const parsed = BodySchema.safeParse(await request.json().catch(() => null));

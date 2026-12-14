@@ -65,7 +65,7 @@ function post(body: unknown) {
       method: "POST",
       body: JSON.stringify(body),
     }),
-    { params: { workspaceId: "ws-1", jobId: "job-1" } }
+    { params: Promise.resolve({ workspaceId: "ws-1", jobId: "job-1" }) }
   );
 }
 

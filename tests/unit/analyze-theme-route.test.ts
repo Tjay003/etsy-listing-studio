@@ -19,7 +19,7 @@ function send(sizes: number[]) {
     formData.append("files", new Blob([new Uint8Array(size)], { type: "image/png" }), `${i}.png`)
   );
   return route.POST(new Request("http://localhost/api/x", { method: "POST", body: formData }), {
-    params: { workspaceId: "ws-1", shopId: "shop-1" },
+    params: Promise.resolve({ workspaceId: "ws-1", shopId: "shop-1" }),
   });
 }
 

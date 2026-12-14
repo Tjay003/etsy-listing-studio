@@ -7,8 +7,8 @@ import type { Database } from "@/lib/database.types";
 // Node 20 has no native WebSocket, which supabase-js's realtime client requires at construction.
 (globalThis as { WebSocket?: unknown }).WebSocket ??= WebSocket;
 
-export function createSupabaseServerClient() {
-  const cookieStore = cookies();
+export async function createSupabaseServerClient() {
+  const cookieStore = await cookies();
   return createServerClient<Database>(process.env.NEXT_PUBLIC_SUPABASE_URL!, process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
     cookies: {
       getAll: () => cookieStore.getAll(),

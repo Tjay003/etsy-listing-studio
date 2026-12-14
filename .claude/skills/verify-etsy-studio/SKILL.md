@@ -59,6 +59,7 @@ Its only write: it creates `verify-operator@studio.local` if missing. `drive.mjs
 | `studio-copywriter-queue` | /studio/[id] Regenerate vision copy → queued job | a product with no active copy job |
 | `studio-approve-export` | /harvest photo → /studio/[id] Batch Drop scenes, Gallery order (Move earlier), Alt text, typed price, Approve, `Pack (.zip)` (browser-built `listing.xlsx` + `images/`) → /catalog select → `Export listings (.zip)` | nothing (creates its own product) |
 | `sheets-approved-resync` | /sheets Needs approval row → /studio/[id] Approve → re-sync toast → /sheets Approved + pending | a product (run `studio-approve-export` first) |
+| `sheets-script-version` | /sheets Test connection → v3 update notice → script window → Script v4 | nothing (Google's reply is mocked) |
 | `scrubber` | /scrubber (sidebar "Cleaner") upload → audit → download clean file | nothing |
 | `admin-credit-grant` | /admin as platform admin → Grant / Adjust credits for the operator | operator workspace exists (doctor creates it) |
 | `storage-full` | /harvest with the Workspace at its 2 GB quota → Storage full alert → Go to Trash → /catalog?status=trashed | nothing (fills and restores the usage counter itself) |

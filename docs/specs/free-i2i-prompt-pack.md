@@ -25,5 +25,5 @@ One CLI scan outputs a structured JSON pack supporting both modes via a UI toggl
 - A **multi-file batch dropzone** in `SceneStudioPane`:
   - Accepts all generated images dropped at once.
   - Auto-scrubs metadata (`sharp` EXIF/C2PA strip) in batch.
-  - Saves each scrubbed image as an approved `scene_variant` on the product (included in `Listing Pack ZIP` / `Batch Pack` exports).
+  - Saves each scrubbed image as an approved `scene_variant` on the product (included in the Listing Export ZIP, single or batch).
   - Provides a 1-click **"Download Clean Scenes (.zip)"** button right in `SceneStudioPane`.

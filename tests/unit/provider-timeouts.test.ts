@@ -12,9 +12,8 @@ const ROUTES = [
   "jobs/route.ts",
   "products/[productId]/scenes/route.ts",
   "products/[productId]/scene-prompts/route.ts",
-  "export/batch-pack/route.ts",
-  "products/[productId]/export/pack/route.ts",
   "scene-prompts/batch-download/route.ts",
+  "export/sheets/route.ts",
 ];
 
 describe("provider route limits", () => {

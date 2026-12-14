@@ -35,6 +35,7 @@ Each feature file starts with an H1 title and one paragraph of user-visible beha
 - [Studio approve and price](./studio-approve-price.md) covers approving a draft without inventing a price, then seeing it in Catalog and Sheets.
 - [Studio approve and export](./studio-approve-export.md) covers dropping scenes, reordering the gallery (Main Photo), editing alt text, approving with a typed price, and the browser-built Listing Export (`listing.xlsx` + `images/`) from Studio and from a Catalog selection, with clean photos, photo links and copy that matches the draft.
 - [Sheets approved only and re-sync](./sheets-approved-resync.md) covers sending only approved listings to the sheet and marking a re-approved row pending for re-sync.
+- [Sheets script version](./sheets-script-version.md) covers the Apps Script version notice and the v4 update steps.
 - [Cleaner (metadata scrubber)](./scrubber.md) covers uploading an image, reading its forensics audit, and downloading the clean copy.
 - [Admin credit grant](./admin-credit-grant.md) covers a platform admin granting credits to a workspace and the resulting wallet and ledger.
 - [Storage full](./storage-full.md) covers the Storage full alert and Go to Trash link when a Workspace is at its 2 GB quota, with no product created.

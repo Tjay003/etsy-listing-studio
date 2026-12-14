@@ -6,6 +6,10 @@ import {
 } from "@/services/google-sheets-sync-service";
 import { toHttpError } from "@/lib/http-errors";
 
+// Photos are sent in chunks, each waiting for the Apps Script to save them in Drive.
+export const maxDuration = 300;
+export const runtime = "nodejs";
+
 export async function POST(
   request: Request,
   { params }: { params: { workspaceId: string } }
@@ -13,12 +17,14 @@ export async function POST(
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
     const body = await request.json().catch(() => ({}));
+    const origin = new URL(request.url).origin;
 
     if (body.productId) {
       const res = await syncProductToGoogleSheets(
         authCtx.client,
         params.workspaceId,
-        body.productId
+        body.productId,
+        { origin }
       );
       return NextResponse.json({
         ok: true,
@@ -37,16 +43,21 @@ export async function POST(
       {
         shopProfileId: body.shopProfileId,
         productIds: body.productIds,
+        origin,
       }
     );
 
-    return NextResponse.json({
-      ok: true,
-      success: true,
-      count: res.count,
-      syncedIds: res.syncedIds,
-      skipped: res.skipped,
-    });
+    return NextResponse.json(
+      {
+        ok: res.success,
+        success: res.success,
+        count: res.count,
+        syncedIds: res.syncedIds,
+        skipped: res.skipped,
+        ...(res.error ? { error: res.error } : {}),
+      },
+      { status: res.success ? 200 : 502 }
+    );
   } catch (err: unknown) {
     return toHttpError(err);
   }

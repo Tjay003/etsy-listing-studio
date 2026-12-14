@@ -6,8 +6,24 @@ import {
 } from "@/lib/apps-script-webhook";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 import type { ListingStatusOption } from "@/lib/export/google-apps-script-template";
+import { buildSignedStorageUrl } from "@/lib/storage-links";
 import { NotFoundError, ValidationError, type Db } from "./errors";
+import {
+  listingFolderName,
+  listingGalleryPhotos,
+  type ListingExportVariant,
+  type ListingGalleryPhoto,
+} from "./listing-pack-export-service";
 import { loadSheetsProducts } from "./product-status-service";
+
+/** One photo for the Apps Script to save in Drive. `url` is signed and short-lived. */
+export interface SheetPhoto {
+  position: number;
+  file_name: string;
+  variant_id: string;
+  url: string;
+  alt_text: string;
+}
 
 export interface GoogleSheets13ColumnRow {
   // 1. ID
@@ -67,6 +83,14 @@ export interface GoogleSheets13ColumnRow {
   last_synced: string;
   exported_at: string;
 
+  // Added for script v4. A v3 script reads only the fields it knows, so it
+  // ignores these and keeps writing its 13 columns.
+  payload_version: 4;
+  photo_folder: string;
+  /** Left out when links cannot be signed; the script then leaves Drive alone. */
+  photos?: SheetPhoto[];
+  alt_texts: string;
+
   // Multi-Shop routing fields
   shop_name: string;
   sheet_name: string;
@@ -102,14 +126,40 @@ export interface BuildPayloadOptions {
     tags?: string[] | null;
     review_status?: string | null;
   } | null;
-  scenes?: Array<{
-    id?: string;
-    approved?: boolean | null;
-  }> | null;
+  scenes?: ListingExportVariant[] | null;
+  /** Public origin of this app, from the request URL. Never from client input. */
+  origin?: string;
+}
+
+/** One `NN: text` line per photo, numbered like the photo files. Blank stays `NN: `. */
+export function formatAltTextCell(photos: readonly Pick<ListingGalleryPhoto, "position" | "altText">[]): string {
+  return photos
+    .map((p) => `${String(p.position).padStart(2, "0")}: ${p.altText.replace(/\s+/g, " ")}`)
+    .join("\n");
+}
+
+/**
+ * The photos with signed links, or `undefined` when signing is off or the
+ * scenes are unknown. An empty list is different: it tells the script that the
+ * product has no photos any more, so it clears the Drive folder.
+ */
+function buildSheetPhotos(
+  gallery: readonly ListingGalleryPhoto[],
+  scenes: BuildPayloadOptions["scenes"],
+  origin: string | undefined
+): SheetPhoto[] | undefined {
+  if (!scenes || !origin || buildSignedStorageUrl(origin, "probe") === null) return undefined;
+  return gallery.map((p) => ({
+    position: p.position,
+    file_name: p.fileName,
+    variant_id: p.variantId,
+    url: buildSignedStorageUrl(origin, p.r2Key)!,
+    alt_text: p.altText,
+  }));
 }
 
 export function build13ColumnPayload(options: BuildPayloadOptions): GoogleSheets13ColumnRow {
-  const { product, shopProfile, draft, scenes } = options;
+  const { product, shopProfile, draft, scenes, origin } = options;
 
   const rawItemNumber = product.item_number ?? 0;
   const formattedItemNum = formatItemNumber(rawItemNumber);
@@ -146,6 +196,8 @@ export function build13ColumnPayload(options: BuildPayloadOptions): GoogleSheets
   const quotationPriceStr = product.quotation_price || "";
   const folderSlug = product.source_key || formattedItemNum;
   const shopName = (shopProfile.shop_name || "Listings").trim();
+  const gallery = listingGalleryPhotos(scenes ?? [], titleStr);
+  const photos = buildSheetPhotos(gallery, scenes, origin);
 
   return {
     id: formattedItemNum,
@@ -191,6 +243,11 @@ export function build13ColumnPayload(options: BuildPayloadOptions): GoogleSheets
 
     last_synced: nowIso,
     exported_at: nowIso,
+
+    payload_version: 4,
+    photo_folder: listingFolderName(product),
+    ...(photos ? { photos } : {}),
+    alt_texts: formatAltTextCell(gallery),
 
     shop_name: shopName,
     sheet_name: shopName,
@@ -282,6 +339,8 @@ export interface TestWebhookResult {
   success: boolean;
   message: string;
   status?: string;
+  /** Version the deployed script reports. v3 and older report none. */
+  scriptVersion?: number;
   details?: unknown;
 }
 
@@ -317,9 +376,12 @@ export async function testWebhookConnection(
     // a way to read whatever the server can reach.
     if (res.ok) {
       let status = "online";
+      let scriptVersion: number | undefined;
       try {
         const data = JSON.parse(await res.text());
         if (typeof data?.status === "string" && /^[a-z_-]{1,32}$/i.test(data.status)) status = data.status;
+        const version = data?.version;
+        if (Number.isInteger(version) && version >= 1 && version <= 99) scriptVersion = version;
       } catch {
         // A non-JSON reply still means the web app is up.
       }
@@ -327,6 +389,7 @@ export async function testWebhookConnection(
         success: true,
         message: "Google Sheets Webhook is active and responding.",
         status,
+        ...(scriptVersion !== undefined ? { scriptVersion } : {}),
       };
     }
 
@@ -354,11 +417,58 @@ export interface SyncResult {
   webhookResponse?: unknown;
 }
 
+/** With photos, the script also downloads each new one into Drive, which is slow. */
+const PHOTO_SYNC_TIMEOUT_MS = 120_000;
+const PHOTO_SYNC_CHUNK = 5;
+/** No new chunk starts after this, so the last one ends inside the route's 300 s. */
+const BATCH_START_LIMIT_MS = 170_000;
+
+/**
+ * POSTs to the Apps Script webhook and returns its JSON reply (`null` if it is
+ * not JSON). Apps Script answers 200 even when the script failed, so a
+ * `success: false` reply is an error too: the rows must stay pending.
+ */
+async function postToSheetWebhook(
+  webhookUrl: string,
+  payload: unknown,
+  timeoutMs: number,
+  fetchImpl: typeof fetch
+): Promise<unknown> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchAppsScriptWebhook(
+      webhookUrl,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      },
+      fetchImpl
+    );
+    if (!res.ok) throw new Error(`Google Sheets webhook returned HTTP ${res.status}.`);
+
+    let reply: unknown = null;
+    try {
+      reply = await res.json();
+    } catch {
+      // A non-JSON reply still means the script ran.
+    }
+    if ((reply as { success?: unknown } | null)?.success === false) {
+      throw new Error("The Google Sheets script could not save the rows. Try again in a minute.");
+    }
+    return reply;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function syncProductToGoogleSheets(
   db: SupabaseClient,
   workspaceId: string,
   productId: string,
-  options?: { webhookFetch?: typeof fetch }
+  options?: { webhookFetch?: typeof fetch; origin?: string }
 ): Promise<SyncResult> {
   // 1. Fetch product with its shop profile
   const { data: product, error: prodErr } = await db
@@ -401,18 +511,21 @@ export async function syncProductToGoogleSheets(
   }
 
   // 3. Fetch scene variants
-  const { data: scenes } = await db
+  const { data: scenes, error: scenesErr } = await db
     .from("scene_variants")
     .select("*")
     .eq("workspace_id", workspaceId)
     .eq("product_id", productId);
 
-  // 4. Build 13-column payload
+  if (scenesErr) throw new Error(`Failed to load photos for the sheet: ${scenesErr.message}`);
+
+  // 4. Build the row payload
   const payloadRow = build13ColumnPayload({
     product,
     shopProfile,
     draft: selectedDraft,
     scenes,
+    origin: options?.origin,
   });
 
   const exportPayload = {
@@ -421,35 +534,15 @@ export async function syncProductToGoogleSheets(
   };
 
   // 5. Post to Google Sheets webhook
-  const fetchImpl = options?.webhookFetch || fetch;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 20000);
-
-  let webhookResponseData: any = null;
+  let webhookResponseData: unknown;
   try {
-    const res = await fetchAppsScriptWebhook(
+    webhookResponseData = await postToSheetWebhook(
       webhookUrl,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(exportPayload),
-        signal: controller.signal,
-      },
-      fetchImpl,
+      exportPayload,
+      payloadRow.photos ? PHOTO_SYNC_TIMEOUT_MS : 20_000,
+      options?.webhookFetch || fetch
     );
-    clearTimeout(timer);
-
-    if (!res.ok) {
-      throw new Error(`Google Sheets webhook returned HTTP ${res.status}.`);
-    }
-
-    try {
-      webhookResponseData = await res.json();
-    } catch {
-      webhookResponseData = await res.text().catch(() => "OK");
-    }
   } catch (err: any) {
-    clearTimeout(timer);
     throw new ValidationError(`Failed to post to Google Sheets webhook: ${err.message}`);
   }
 
@@ -474,7 +567,9 @@ export async function syncProductToGoogleSheets(
 }
 
 export interface BatchSyncResult {
+  /** False when the batch stopped early; `syncedIds` are still in the sheet. */
   success: boolean;
+  error?: string;
   count: number;
   syncedIds: string[];
   skipped: Array<{ id: string; reason: "not_approved" }>;
@@ -487,8 +582,10 @@ export async function syncBatchToGoogleSheets(
     shopProfileId?: string;
     productIds?: string[];
     webhookFetch?: typeof fetch;
+    origin?: string;
   }
 ): Promise<BatchSyncResult> {
+  const startedAt = Date.now();
   // One query: each product comes with its shop profile, its latest approved
   // draft and its scenes, read per product so the 1,000-row cap applies only
   // to the product list.
@@ -519,6 +616,14 @@ export async function syncBatchToGoogleSheets(
   }
 
   const syncedIds: string[] = [];
+  // Rows already in the sheet stay marked as synced; the rest stay pending.
+  const stopped = (reason: string): BatchSyncResult => ({
+    success: false,
+    error: `${reason} Sent ${syncedIds.length} of ${eligible.length}. Sync again to send the rest.`,
+    count: syncedIds.length,
+    syncedIds,
+    skipped,
+  });
 
   for (const [shopId, prods] of productsByShop.entries()) {
     const shopProfile = prods[0].shop_profile;
@@ -529,62 +634,46 @@ export async function syncBatchToGoogleSheets(
       );
     }
 
-    const payloadRows: GoogleSheets13ColumnRow[] = [];
-
-    for (const prod of prods) {
-      const row = build13ColumnPayload({
+    const payloadRows = prods.map((prod) =>
+      build13ColumnPayload({
         product: prod,
         shopProfile,
         draft: prod.approvedDraft,
         scenes: prod.scenes,
-      });
+        origin: options.origin,
+      })
+    );
+    const withPhotos = payloadRows.some((row) => row.photos);
+    const chunkSize = withPhotos ? PHOTO_SYNC_CHUNK : payloadRows.length;
 
-      payloadRows.push(row);
-      syncedIds.push(prod.id);
-    }
-
-    // Post batch to webhook
-    const fetchImpl = options.webhookFetch || fetch;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 30000);
-
-    const batchPayload = {
-      items: payloadRows,
-      count: payloadRows.length,
-      shop_name: shopProfile.shop_name,
-    };
-
-    try {
-      const res = await fetchAppsScriptWebhook(
-        webhookUrl,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(batchPayload),
-          signal: controller.signal,
-        },
-        fetchImpl,
-      );
-      clearTimeout(timer);
-
-      if (!res.ok) {
-        throw new Error(`Google Sheets webhook returned HTTP ${res.status}.`);
+    for (let start = 0; start < payloadRows.length; start += chunkSize) {
+      if (syncedIds.length > 0 && Date.now() - startedAt > BATCH_START_LIMIT_MS) {
+        return stopped("This batch is taking a while.");
       }
-    } catch (err: any) {
-      clearTimeout(timer);
-      throw new ValidationError(`Failed to post batch to Google Sheets webhook for ${shopProfile.shop_name}: ${err.message}`);
-    }
 
-    // Update last_synced_at on synced products
-    const nowIso = new Date().toISOString();
-    await db
-      .from("source_products")
-      .update({ last_synced_at: nowIso })
-      .eq("workspace_id", workspaceId)
-      .in(
-        "id",
-        prods.map((p) => p.id)
-      );
+      const items = payloadRows.slice(start, start + chunkSize);
+      try {
+        await postToSheetWebhook(
+          webhookUrl,
+          { items, count: items.length, shop_name: shopProfile.shop_name },
+          withPhotos ? PHOTO_SYNC_TIMEOUT_MS : 30_000,
+          options.webhookFetch || fetch
+        );
+      } catch (err: any) {
+        const message = `Failed to post batch to Google Sheets webhook for ${shopProfile.shop_name}: ${err.message}`;
+        if (syncedIds.length === 0) throw new ValidationError(message);
+        return stopped(message);
+      }
+
+      // Mark each chunk as it lands, so a later failure cannot undo it.
+      const sentIds = prods.slice(start, start + chunkSize).map((p) => p.id);
+      syncedIds.push(...sentIds);
+      await db
+        .from("source_products")
+        .update({ last_synced_at: new Date().toISOString() })
+        .eq("workspace_id", workspaceId)
+        .in("id", sentIds);
+    }
   }
 
   return {

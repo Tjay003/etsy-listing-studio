@@ -43,7 +43,7 @@ describe("admin storage per workspace", () => {
     });
     expect(error).toBeNull();
 
-    const rows = await listAdminWorkspaces(db);
+    const { rows } = await listAdminWorkspaces(db);
     const heavyRow = rows.find((r) => r.workspaceId === heavy);
     const emptyRow = rows.find((r) => r.workspaceId === empty);
     expect(heavyRow).toMatchObject({

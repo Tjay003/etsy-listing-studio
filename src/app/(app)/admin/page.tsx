@@ -5,6 +5,7 @@ import {
   isPlatformAdminEmail,
 } from "@/lib/admin-auth";
 import {
+  ADMIN_PAGE_SIZE,
   getAdminSummary,
   listAdminWorkspaces,
 } from "@/services/admin-credits-service";
@@ -19,7 +20,7 @@ export default async function AdminPage() {
   }
 
   const serviceDb = createServiceRoleClient();
-  const [summary, workspaces] = await Promise.all([
+  const [summary, { rows, total }] = await Promise.all([
     getAdminSummary(serviceDb),
     listAdminWorkspaces(serviceDb),
   ]);
@@ -28,7 +29,9 @@ export default async function AdminPage() {
     <AdminDashboardClient
       adminEmail={user.email}
       initialSummary={summary}
-      initialWorkspaces={workspaces}
+      initialWorkspaces={rows}
+      initialTotal={total}
+      pageSize={ADMIN_PAGE_SIZE}
     />
   );
 }

@@ -42,10 +42,16 @@ async function grantJourney({ page, admin, shot, fact, assert, workspaceId, befo
   const bodyRows = () => table.locator("tbody tr").count();
   if (await pager.isVisible()) {
     assert.equal(await bodyRows(), 25, "first page shows 25 workspaces");
+    // The pager shows the real number of workspaces, even past PostgREST's 1,000-row cap.
+    const { count } = await admin.from("workspaces").select("id", { count: "exact", head: true });
+    const range = await pager.getByText(/^1–25 of /).innerText();
+    assert.equal(range, `1–25 of ${count.toLocaleString("en-US")}`, "pager shows the true total");
+    const firstRow = await table.locator("tbody tr").first().innerText();
     await pager.getByText("Page 1 /").waitFor();
     await shot("admin-page-1");
     await pager.getByRole("button", { name: "Next" }).click();
     await pager.getByText("Page 2 /").waitFor();
+    assert.notEqual(await table.locator("tbody tr").first().innerText(), firstRow, "page 2 shows other workspaces");
     fact("pager", await pager.innerText());
   } else {
     fact("pager", "hidden (25 or fewer workspaces)");
@@ -54,6 +60,7 @@ async function grantJourney({ page, admin, shot, fact, assert, workspaceId, befo
   await page.getByRole("searchbox", { name: "Search workspaces" }).fill(OPERATOR_EMAIL);
   const row = page.getByRole("row").filter({ hasText: OPERATOR_EMAIL });
   await row.first().waitFor();
+  await table.locator('[aria-busy="false"]').waitFor();
   assert.equal(await bodyRows(), 1, "search resets to page 1 with only the match");
   await shot("admin-row");
 

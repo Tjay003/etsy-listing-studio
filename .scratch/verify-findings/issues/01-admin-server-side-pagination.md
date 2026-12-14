@@ -2,7 +2,7 @@
 
 **Parent Spec:** [Verify-skill findings](../spec.md)
 **Blocked by:** none
-**Status:** `ready-for-agent`
+**Status:** `resolved`
 **Estimated Effort:** Medium (one migration)
 
 ## Problem
@@ -39,3 +39,12 @@ Reproduced locally: seeding 1,000+ workspaces makes the pager read "26–50 of 1
 - The pager shows the true total, for example "of 1,005".
 - Search finds a workspace on page 2+ by owner email.
 - The `admin-credit-grant` journey passes: `node .claude/skills/verify-etsy-studio/scripts/drive.mjs admin-credit-grant`. Update its "of 1,000" expectation and the Gotcha in `.claude/skills/verify-etsy-studio/features/admin-credit-grant.md`.
+
+## Resolution
+- Migration `20261217000001_admin_paging_rpcs.sql` adds `admin_list_workspaces` and `admin_summary`. Both check for `service_role` and are revoked from `public`, `anon` and `authenticated`.
+- Differences from the plan above:
+  - Search uses `strpos` on lower-cased text, not `ilike`, so `%` and `_` are plain text.
+  - `admin_summary` also returns the workspace count and the bucket storage totals. "Across N workspaces" uses that count, because the table's `total` changes with the search.
+  - Ties on `created_at` are broken by `id`, so pages never repeat or skip a workspace.
+- Types for the two functions were added to `database.types.ts` by hand from `supabase gen types` output. The current CLI formats the whole file differently.
+- Tests: `tests/integration/admin-paging.test.ts` (1,005 workspaces and 1,005 ledger rows) and the `admin-credit-grant` journey.

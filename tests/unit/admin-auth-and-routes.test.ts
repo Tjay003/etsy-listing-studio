@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockGetUser = vi.fn();
 const mockServiceFrom = vi.fn();
-const mockListUsers = vi.fn();
 const mockRpc = vi.fn();
 
 vi.mock("@/lib/supabase/server", () => ({
@@ -15,7 +14,6 @@ vi.mock("@supabase/supabase-js", () => ({
   createClient: () => ({
     from: mockServiceFrom,
     rpc: mockRpc,
-    auth: { admin: { listUsers: mockListUsers } },
   }),
 }));
 
@@ -82,48 +80,19 @@ describe("platform admin auth and routes", () => {
       error: null,
     });
 
-    mockServiceFrom.mockImplementation((table: string) => {
-      if (table === "credit_wallets") {
-        return {
-          select: async () => ({
-            data: [
-              { monthly_credits_remaining: 0, topup_credits_balance: 1000 },
-              { monthly_credits_remaining: 0, topup_credits_balance: 250 },
-            ],
-            error: null,
-          }),
-        };
-      }
-      if (table === "credit_ledger") {
-        return {
-          select: () => ({
-            gte: async () => ({
-              data: [
-                { action_type: "vision_copywriting", estimated_usd_cost: 0.005 },
-                { action_type: "scene_generation", estimated_usd_cost: 0.041 },
-                { action_type: "admin_adjustment", estimated_usd_cost: 0 },
-              ],
-              error: null,
-            }),
-          }),
-        };
-      }
-      if (table === "workspace_storage_usage") {
-        return {
-          select: () => ({
-            order: () => ({
-              range: async () => ({
-                data: [
-                  { bytes_used: "1610612736", object_count: 40, reconciled_at: "2026-12-01T03:00:00Z" },
-                  { bytes_used: 1024, object_count: 2, reconciled_at: "2026-12-02T03:00:00Z" },
-                ],
-                error: null,
-              }),
-            }),
-          }),
-        };
-      }
-      throw new Error(`unexpected table ${table}`);
+    mockRpc.mockReturnValueOnce({
+      single: async () => ({
+        data: {
+          workspace_count: 2,
+          credits_outstanding: 1250,
+          monthly_cloud_runs: 2,
+          monthly_usd_spent: 0.046,
+          bucket_bytes: 1610612736 + 1024,
+          bucket_objects: 42,
+          storage_reconciled_at: "2026-12-02T03:00:00Z",
+        },
+        error: null,
+      }),
     });
 
     const res = await getSummary();
@@ -133,6 +102,7 @@ describe("platform admin auth and routes", () => {
     expect(json.summary.monthlyBudgetUsd).toBe(10);
     expect(json.summary.totalCreditsOutstanding).toBe(1250);
     expect(json.summary.monthlyCloudRuns).toBe(2);
+    expect(json.summary.workspaceCount).toBe(2);
     expect(json.summary.bucketBytesUsed).toBe(1610612736 + 1024);
     expect(json.summary.bucketObjectCount).toBe(42);
     expect(json.summary.storageReconciledAt).toBe("2026-12-02T03:00:00Z");
@@ -141,122 +111,70 @@ describe("platform admin auth and routes", () => {
     expect(json.summary.bucketMaxObjects).toBe(25_000);
   });
 
-  it("filters searchable workspaces by email, discord username, or workspace name", async () => {
-    mockGetUser.mockResolvedValueOnce({
+  it("returns one page of workspaces with the true total, and caps the page size", async () => {
+    mockGetUser.mockResolvedValue({
       data: { user: { id: "u-adm", email: "admin@studio.local" } },
       error: null,
     });
-
-    mockListUsers.mockResolvedValueOnce({
-      data: {
-        users: [
-          { id: "u-1", email: "alice@shop.com" },
-          { id: "u-2", email: "bob@shop.com" },
-        ],
-      },
+    mockRpc.mockResolvedValue({
+      data: [
+        {
+          workspace_id: "ws-1",
+          workspace_name: "Alice Craft",
+          owner_id: "u-1",
+          owner_email: "alice@shop.com",
+          discord_username: "alice#1234",
+          discord_avatar_url: null,
+          credits_remaining: 500,
+          cloud_runs: 1,
+          usd_spent: 0.008,
+          last_activity_at: "2026-11-22T00:00:00Z",
+          created_at: "2026-11-20T00:00:00Z",
+          storage_bytes: 1610612736,
+          storage_objects: 40,
+          storage_reconciled_at: null,
+          total_count: 1005,
+        },
+      ],
       error: null,
-    });
-
-    mockServiceFrom.mockImplementation((table: string) => {
-      if (table === "workspaces") {
-        return {
-          select: () => ({
-            order: async () => ({
-              data: [
-                { id: "ws-1", name: "Alice Craft", owner_id: "u-1", created_at: "2026-11-20T00:00:00Z" },
-                { id: "ws-2", name: "Bob Decor", owner_id: "u-2", created_at: "2026-11-21T00:00:00Z" },
-              ],
-              error: null,
-            }),
-          }),
-        };
-      }
-      if (table === "credit_wallets") {
-        return {
-          select: async () => ({
-            data: [
-              { workspace_id: "ws-1", monthly_credits_remaining: 0, topup_credits_balance: 500 },
-              { workspace_id: "ws-2", monthly_credits_remaining: 0, topup_credits_balance: 0 },
-            ],
-            error: null,
-          }),
-        };
-      }
-      if (table === "user_profiles") {
-        return {
-          select: async () => ({
-            data: [
-              { user_id: "u-1", discord_username: "alice#1234", discord_avatar_url: null },
-            ],
-            error: null,
-          }),
-        };
-      }
-      if (table === "credit_ledger") {
-        return {
-          select: async () => ({
-            data: [
-              {
-                workspace_id: "ws-1",
-                action_type: "vision_copywriting",
-                estimated_usd_cost: 0.008,
-                created_at: "2026-11-22T00:00:00Z",
-              },
-            ],
-            error: null,
-          }),
-        };
-      }
-      if (table === "workspace_storage_usage") {
-        return {
-          select: () => ({
-            order: () => ({
-              range: async () => ({
-                data: [
-                  { workspace_id: "ws-1", bytes_used: "1610612736", object_count: 40, reconciled_at: null },
-                ],
-                error: null,
-              }),
-            }),
-          }),
-        };
-      }
-      throw new Error(`unexpected table ${table}`);
     });
 
     const res = await getWorkspaces(
-      new Request("https://app.local/api/admin/workspaces?q=alice%231234")
+      new Request("https://app.local/api/admin/workspaces?q=alice%231234&page=3&pageSize=10")
     );
     expect(res.status).toBe(200);
     const json = await res.json();
-    expect(json.workspaces).toHaveLength(1);
-    expect(json.workspaces[0]).toMatchObject({
-      workspaceId: "ws-1",
-      ownerEmail: "alice@shop.com",
-      discordUsername: "alice#1234",
-      creditsRemaining: 500,
-      totalCloudRuns: 1,
-      storageBytesUsed: 1610612736,
-      storageObjectCount: 40,
-      storageReconciledAt: null,
+    expect(mockRpc).toHaveBeenLastCalledWith("admin_list_workspaces", {
+      p_query: "alice#1234",
+      p_limit: 10,
+      p_offset: 20,
     });
+    expect(json.total).toBe(1005);
+    expect(json.workspaces).toEqual([
+      expect.objectContaining({
+        workspaceId: "ws-1",
+        ownerEmail: "alice@shop.com",
+        discordUsername: "alice#1234",
+        creditsRemaining: 500,
+        totalCloudRuns: 1,
+        storageBytesUsed: 1610612736,
+        storageObjectCount: 40,
+        storageReconciledAt: null,
+      }),
+    ]);
 
-    mockGetUser.mockResolvedValueOnce({
-      data: { user: { id: "u-adm", email: "admin@studio.local" } },
-      error: null,
-    });
-    mockListUsers.mockResolvedValueOnce({ data: { users: [] }, error: null });
-    const all = await getWorkspaces(new Request("https://app.local/api/admin/workspaces"));
-    expect(all.status).toBe(200);
-    const allJson = await all.json();
-    const bob = allJson.workspaces.find(
-      (w: { workspaceId: string }) => w.workspaceId === "ws-2"
-    );
-    expect(bob).toMatchObject({
-      storageBytesUsed: 0,
-      storageObjectCount: 0,
-      storageReconciledAt: null,
-    });
+    for (const [query, limit, offset] of [
+      ["", 25, 0],
+      ["?page=0&pageSize=5000", 100, 0],
+      ["?page=abc&pageSize=-1", 1, 0],
+    ] as const) {
+      await getWorkspaces(new Request(`https://app.local/api/admin/workspaces${query}`));
+      expect(mockRpc).toHaveBeenLastCalledWith("admin_list_workspaces", {
+        p_query: "",
+        p_limit: limit,
+        p_offset: offset,
+      });
+    }
   });
 
   it("validates grant/deduct mutations and forwards valid requests to admin_adjust_credits", async () => {

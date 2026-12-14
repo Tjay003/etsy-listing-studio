@@ -856,6 +856,38 @@ export type Database = {
           topup_credits_balance: number
         }[]
       }
+      admin_list_workspaces: {
+        Args: { p_limit: number; p_offset: number; p_query: string }
+        Returns: {
+          cloud_runs: number
+          created_at: string
+          credits_remaining: number
+          discord_avatar_url: string
+          discord_username: string
+          last_activity_at: string
+          owner_email: string
+          owner_id: string
+          storage_bytes: number
+          storage_objects: number
+          storage_reconciled_at: string
+          total_count: number
+          usd_spent: number
+          workspace_id: string
+          workspace_name: string
+        }[]
+      }
+      admin_summary: {
+        Args: { p_month_start: string }
+        Returns: {
+          bucket_bytes: number
+          bucket_objects: number
+          credits_outstanding: number
+          monthly_cloud_runs: number
+          monthly_usd_spent: number
+          storage_reconciled_at: string
+          workspace_count: number
+        }[]
+      }
       complete_copywriting_job: {
         Args: { p_draft: Json; p_job_id: string }
         Returns: Json

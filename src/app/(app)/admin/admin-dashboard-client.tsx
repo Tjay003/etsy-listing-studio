@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useRef, useState } from "react";
 import {
   Coins,
   HardDrive,
@@ -23,10 +23,12 @@ interface AdminDashboardClientProps {
   adminEmail: string;
   initialSummary: AdminSummary;
   initialWorkspaces: AdminWorkspaceRow[];
+  initialTotal: number;
+  pageSize: number;
 }
 
 const PRESET_GRANTS = [250, 500, 1000] as const;
-const PAGE_SIZE = 25;
+const SEARCH_DEBOUNCE_MS = 300;
 
 const dateTimeFormatter = new Intl.DateTimeFormat("en-US", {
   month: "short",
@@ -67,12 +69,20 @@ export default function AdminDashboardClient({
   adminEmail,
   initialSummary,
   initialWorkspaces,
+  initialTotal,
+  pageSize,
 }: AdminDashboardClientProps) {
   const [summary, setSummary] = useState<AdminSummary>(initialSummary);
   const [workspaces, setWorkspaces] =
     useState<AdminWorkspaceRow[]>(initialWorkspaces);
   const [search, setSearch] = useState("");
-  const [page, setPage] = useState(0);
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(initialTotal);
+  const [listLoading, setListLoading] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+  const searchTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Only the newest request may update the table. */
+  const latestRequest = useRef(0);
 
   // Grant / Adjust Modal state
   const [adjustTarget, setAdjustTarget] = useState<AdminWorkspaceRow | null>(
@@ -91,22 +101,39 @@ export default function AdminDashboardClient({
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
 
-  const filteredWorkspaces = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return workspaces;
-    return workspaces.filter(
-      (w) =>
-        w.workspaceName.toLowerCase().includes(q) ||
-        (w.ownerEmail?.toLowerCase().includes(q) ?? false) ||
-        (w.discordUsername?.toLowerCase().includes(q) ?? false) ||
-        w.workspaceId.toLowerCase().includes(q)
-    );
-  }, [workspaces, search]);
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const pageStart = (page - 1) * pageSize;
 
-  const pageCount = Math.max(1, Math.ceil(filteredWorkspaces.length / PAGE_SIZE));
-  const currentPage = Math.min(page, pageCount - 1);
-  const pageStart = currentPage * PAGE_SIZE;
-  const pageWorkspaces = filteredWorkspaces.slice(pageStart, pageStart + PAGE_SIZE);
+  async function loadPage(query: string, nextPage: number) {
+    const request = ++latestRequest.current;
+    setListLoading(true);
+    setListError(null);
+    try {
+      const params = new URLSearchParams({ q: query, page: String(nextPage), pageSize: String(pageSize) });
+      const res = await fetch(`/api/admin/workspaces?${params}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Failed to load workspaces");
+      if (request !== latestRequest.current) return;
+      // The last page can disappear when workspaces are deleted.
+      if (data.workspaces.length === 0 && nextPage > 1) return loadPage(query, 1);
+      setWorkspaces(data.workspaces);
+      setTotal(data.total);
+      setPage(nextPage);
+      setListLoading(false);
+    } catch (err: unknown) {
+      if (request !== latestRequest.current) return;
+      setListError(err instanceof Error ? err.message : "Failed to load workspaces");
+      setListLoading(false);
+    }
+  }
+
+  function handleSearch(query: string) {
+    setSearch(query);
+    setListLoading(true);
+    latestRequest.current++;
+    clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => loadPage(query, 1), SEARCH_DEBOUNCE_MS);
+  }
 
   const budgetPct =
     summary.monthlyBudgetUsd > 0
@@ -262,7 +289,7 @@ export default function AdminDashboardClient({
           <p className="font-display text-[36px] font-bold leading-none" data-testid="admin-total-credits">
             {summary.totalCreditsOutstanding.toLocaleString("en-US")}
           </p>
-          <p className="text-xs text-muted">Across {workspaces.length} workspaces</p>
+          <p className="text-xs text-muted">Across {summary.workspaceCount.toLocaleString("en-US")} workspaces</p>
         </div>
 
         <div className="card p-5 space-y-2">
@@ -329,10 +356,7 @@ export default function AdminDashboardClient({
             <input
               type="search"
               value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(0);
-              }}
+              onChange={(e) => handleSearch(e.target.value)}
               placeholder="Search email, Discord, or workspace..."
               aria-label="Search workspaces"
               className="w-full rounded-control border-2 border-line bg-bg py-2 pl-9 pr-3 text-sm text-ink placeholder:text-muted focus-ring"
@@ -340,8 +364,14 @@ export default function AdminDashboardClient({
           </div>
         </div>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
+        {listError && (
+          <p role="alert" className="border-b bg-danger-bg px-5 py-3 text-sm font-semibold text-danger-fg">
+            {listError}
+          </p>
+        )}
+
+        <div className="overflow-x-auto" aria-busy={listLoading}>
+          <table className={`w-full text-left text-sm ${listLoading ? "opacity-60" : ""}`}>
             <thead className="bg-bg-2">
               <tr className="mono-head">
                 <th className="px-5 py-3 font-semibold">Operator</th>
@@ -355,14 +385,14 @@ export default function AdminDashboardClient({
               </tr>
             </thead>
             <tbody>
-              {filteredWorkspaces.length === 0 ? (
+              {workspaces.length === 0 ? (
                 <tr>
                   <td colSpan={8}className="px-5 py-8 text-center text-muted">
                     No matching workspaces found.
                   </td>
                 </tr>
               ) : (
-                pageWorkspaces.map((ws) => (
+                workspaces.map((ws) => (
                   <tr key={ws.workspaceId} className="border-t-chip border-hair">
                     <td className="px-5 py-3">
                       <div className="font-semibold text-ink">
@@ -414,31 +444,31 @@ export default function AdminDashboardClient({
           </table>
         </div>
 
-        {filteredWorkspaces.length > PAGE_SIZE && (
+        {total > pageSize && (
           <nav
             aria-label="Workspaces pagination"
             className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3 text-sm"
           >
             <span className="font-mono text-xs text-muted">
-              {pageStart + 1}–{pageStart + pageWorkspaces.length} of{" "}
-              {filteredWorkspaces.length.toLocaleString("en-US")}
+              {pageStart + 1}–{pageStart + workspaces.length} of{" "}
+              {total.toLocaleString("en-US")}
             </span>
             <div className="inline-flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setPage(currentPage - 1)}
-                disabled={currentPage === 0}
+                onClick={() => loadPage(search, page - 1)}
+                disabled={listLoading || page === 1}
                 className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50"
               >
                 Previous
               </button>
               <span className="font-mono text-xs">
-                Page {currentPage + 1} / {pageCount}
+                Page {page} / {pageCount}
               </span>
               <button
                 type="button"
-                onClick={() => setPage(currentPage + 1)}
-                disabled={currentPage >= pageCount - 1}
+                onClick={() => loadPage(search, page + 1)}
+                disabled={listLoading || page >= pageCount}
                 className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-50"
               >
                 Next

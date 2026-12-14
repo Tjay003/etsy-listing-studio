@@ -7,6 +7,7 @@ import {
   type StorageQuotaReason,
 } from "./errors";
 import type {
+  StorageListItem,
   StorageService,
   StorageStat,
   StorageUploadParams,
@@ -64,8 +65,27 @@ export interface StorageUsageStore {
   quotaBytes(): number;
 }
 
-/** Counter in Postgres (`workspace_storage_usage`), changed only through service_role RPCs. */
-export class SupabaseStorageUsageStore implements StorageUsageStore {
+export interface WorkspaceUsageRow extends StorageUsage {
+  workspaceId: string;
+}
+
+/** What the daily reconcile needs: read every counter, write absolute values. */
+export interface StorageUsageReconcileStore {
+  listUsage(): Promise<WorkspaceUsageRow[]>;
+  /** Which of these Workspace ids still exist (a counter row needs its Workspace). */
+  existingWorkspaceIds(ids: string[]): Promise<Set<string>>;
+  /** Overwrite counters with absolute values and stamp `reconciled_at`. */
+  setUsage(rows: WorkspaceUsageRow[]): Promise<void>;
+}
+
+const RECONCILE_PAGE = 500;
+
+/**
+ * Counter in Postgres (`workspace_storage_usage`). Uploads and deletes change it
+ * only through service_role RPCs; the daily reconcile writes absolute values
+ * with the same service_role client.
+ */
+export class SupabaseStorageUsageStore implements StorageUsageStore, StorageUsageReconcileStore {
   constructor(
     private readonly getDb: Db | (() => Db),
     private readonly limits: () => StorageLimits = currentStorageLimits
@@ -120,10 +140,63 @@ export class SupabaseStorageUsageStore implements StorageUsageStore {
     if (error) throw new Error(`Storage usage read failed: ${error.message}`);
     return { bytes: Number(data?.bytes_used) || 0, objects: Number(data?.object_count) || 0 };
   }
+
+  async listUsage(): Promise<WorkspaceUsageRow[]> {
+    const rows: WorkspaceUsageRow[] = [];
+    for (let from = 0; ; from += RECONCILE_PAGE) {
+      const { data, error } = await this.db()
+        .from("workspace_storage_usage")
+        .select("workspace_id, bytes_used, object_count")
+        .order("workspace_id")
+        .range(from, from + RECONCILE_PAGE - 1);
+      if (error) throw new Error(`Storage usage read failed: ${error.message}`);
+      const page = (data ?? []) as Array<{
+        workspace_id: string;
+        bytes_used: number | string;
+        object_count: number | string;
+      }>;
+      for (const r of page) {
+        rows.push({
+          workspaceId: r.workspace_id,
+          bytes: Number(r.bytes_used) || 0,
+          objects: Number(r.object_count) || 0,
+        });
+      }
+      if (page.length < RECONCILE_PAGE) return rows;
+    }
+  }
+
+  async existingWorkspaceIds(ids: string[]): Promise<Set<string>> {
+    const found = new Set<string>();
+    for (let i = 0; i < ids.length; i += RECONCILE_PAGE) {
+      const chunk = ids.slice(i, i + RECONCILE_PAGE);
+      const { data, error } = await this.db().from("workspaces").select("id").in("id", chunk);
+      if (error) throw new Error(`Workspace lookup failed: ${error.message}`);
+      for (const r of (data ?? []) as Array<{ id: string }>) found.add(r.id);
+    }
+    return found;
+  }
+
+  async setUsage(rows: WorkspaceUsageRow[]): Promise<void> {
+    const now = new Date().toISOString();
+    for (let i = 0; i < rows.length; i += RECONCILE_PAGE) {
+      const chunk = rows.slice(i, i + RECONCILE_PAGE).map((r) => ({
+        workspace_id: r.workspaceId,
+        bytes_used: r.bytes,
+        object_count: r.objects,
+        reconciled_at: now,
+        updated_at: now,
+      }));
+      const { error } = await this.db()
+        .from("workspace_storage_usage")
+        .upsert(chunk, { onConflict: "workspace_id" });
+      if (error) throw new Error(`Storage usage reconcile write failed: ${error.message}`);
+    }
+  }
 }
 
 /** In-memory counter with the same quota and bucket rules as the RPC (tests). */
-export class MemoryStorageUsageStore implements StorageUsageStore {
+export class MemoryStorageUsageStore implements StorageUsageStore, StorageUsageReconcileStore {
   private readonly usage = new Map<string, StorageUsage>();
   private readonly limits: () => StorageLimits;
 
@@ -174,6 +247,18 @@ export class MemoryStorageUsageStore implements StorageUsageStore {
   async get(workspaceId: string): Promise<StorageUsage> {
     return { ...(this.usage.get(workspaceId) ?? { bytes: 0, objects: 0 }) };
   }
+
+  async listUsage(): Promise<WorkspaceUsageRow[]> {
+    return [...this.usage].map(([workspaceId, u]) => ({ workspaceId, ...u }));
+  }
+
+  async existingWorkspaceIds(ids: string[]): Promise<Set<string>> {
+    return new Set(ids);
+  }
+
+  async setUsage(rows: WorkspaceUsageRow[]): Promise<void> {
+    for (const r of rows) this.usage.set(r.workspaceId, { bytes: r.bytes, objects: r.objects });
+  }
 }
 
 let storageUsageDb: Db | null = null;
@@ -188,6 +273,19 @@ export function getStorageUsageDb(): Db {
   if (storageUsageDbOverride) return storageUsageDbOverride;
   storageUsageDb ??= createServiceRoleClient();
   return storageUsageDb;
+}
+
+let storageUsageStoreOverride: (StorageUsageStore & StorageUsageReconcileStore) | null = null;
+
+export function setStorageUsageStoreForTesting(
+  store: (StorageUsageStore & StorageUsageReconcileStore) | null
+): void {
+  storageUsageStoreOverride = store;
+}
+
+/** The counter store maintenance code uses (service_role Postgres unless a test injects one). */
+export function getStorageUsageStore(): StorageUsageStore & StorageUsageReconcileStore {
+  return storageUsageStoreOverride ?? new SupabaseStorageUsageStore(getStorageUsageDb);
 }
 
 /**
@@ -242,6 +340,10 @@ export class QuotaGuardedStorageService implements StorageService {
     return this.inner.stat(key);
   }
 
+  list(prefix: string): Promise<StorageListItem[]> {
+    return this.inner.list(prefix);
+  }
+
   getPublicUrl(key: string): string {
     return this.inner.getPublicUrl(key);
   }
@@ -278,4 +380,110 @@ export async function assertWorkspaceHasRoom(
   if (storage instanceof QuotaGuardedStorageService) {
     await storage.assertHasRoom(workspaceId, bytesEstimate);
   }
+}
+
+export interface StorageUsageChange {
+  workspaceId: string;
+  before: StorageUsage;
+  after: StorageUsage;
+}
+
+export interface ReconcileResult {
+  /** Workspaces with at least one object in the bucket. */
+  workspaces: number;
+  totalBytes: number;
+  totalObjects: number;
+  /** Bytes under keys that are not `workspaces/<uuid>/…`. */
+  unattributedBytes: number;
+  /** Bytes under `workspaces/<uuid>/` whose Workspace row no longer exists (no counter to write). */
+  orphanedBytes: number;
+  changed: StorageUsageChange[];
+  dryRun: boolean;
+}
+
+/**
+ * Fixes counter drift: lists the bucket once, sums bytes and objects per
+ * `workspaces/<uuid>/`, and writes absolute values (0 for counters whose
+ * Workspace has no objects left). Dry run returns the diff and writes nothing.
+ * Uploads that land during the listing can leave a small drift; the next run fixes it.
+ */
+export async function reconcileStorageUsage(
+  storage: StorageService,
+  store: StorageUsageReconcileStore,
+  options: { dryRun?: boolean } = {}
+): Promise<ReconcileResult> {
+  const dryRun = options.dryRun === true;
+  const items = await storage.list("");
+
+  const listed = new Map<string, StorageUsage>();
+  let unattributedBytes = 0;
+  let unattributedObjects = 0;
+  for (const item of items) {
+    const match = WORKSPACE_KEY_RE.exec(item.key);
+    if (!match) {
+      unattributedBytes += item.size;
+      unattributedObjects += 1;
+      continue;
+    }
+    const workspaceId = match[1]!.toLowerCase();
+    const u = listed.get(workspaceId) ?? { bytes: 0, objects: 0 };
+    u.bytes += item.size;
+    u.objects += 1;
+    listed.set(workspaceId, u);
+  }
+
+  const existing = await store.existingWorkspaceIds([...listed.keys()]);
+  let orphanedBytes = 0;
+  for (const [workspaceId, u] of listed) {
+    if (!existing.has(workspaceId)) {
+      orphanedBytes += u.bytes;
+      listed.delete(workspaceId);
+    }
+  }
+
+  const before = new Map(
+    (await store.listUsage()).map((r) => [r.workspaceId, { bytes: r.bytes, objects: r.objects }])
+  );
+  const zero: StorageUsage = { bytes: 0, objects: 0 };
+  const rows: WorkspaceUsageRow[] = [];
+  for (const workspaceId of new Set([...listed.keys(), ...before.keys()])) {
+    rows.push({ workspaceId, ...(listed.get(workspaceId) ?? zero) });
+  }
+  const changed: StorageUsageChange[] = rows
+    .map((r) => ({
+      workspaceId: r.workspaceId,
+      before: before.get(r.workspaceId) ?? zero,
+      after: { bytes: r.bytes, objects: r.objects },
+    }))
+    .filter((c) => c.before.bytes !== c.after.bytes || c.before.objects !== c.after.objects);
+
+  if (!dryRun && rows.length > 0) {
+    await store.setUsage(rows);
+  }
+
+  let totalBytes = 0;
+  let totalObjects = 0;
+  for (const u of listed.values()) {
+    totalBytes += u.bytes;
+    totalObjects += u.objects;
+  }
+
+  if (unattributedObjects > 0 || orphanedBytes > 0) {
+    console.warn(
+      `[storage-reconcile] unattributed objects=${unattributedObjects} bytes=${unattributedBytes} orphanedWorkspaceBytes=${orphanedBytes}`
+    );
+  }
+  console.log(
+    `[storage-reconcile] workspaces=${listed.size} bytes=${totalBytes} objects=${totalObjects} unattributed=${unattributedBytes} changed=${changed.length} dryRun=${dryRun}`
+  );
+
+  return {
+    workspaces: listed.size,
+    totalBytes,
+    totalObjects,
+    unattributedBytes,
+    orphanedBytes,
+    changed,
+    dryRun,
+  };
 }

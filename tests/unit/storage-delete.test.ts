@@ -138,3 +138,73 @@ describe("deleteProductObjects", () => {
     expect(String(logSpy.mock.calls.at(-1)?.[0])).toContain("keys=2 skipped=0 failed=1");
   });
 });
+
+describe("deleteProductObjects without keys (prefix listing mode)", () => {
+  let storage: MemoryStorageService;
+  let deleteSpy: MockInstance<(key: string) => Promise<void>>;
+  let logSpy: MockInstance<typeof console.log>;
+  const P10 = `${P1}0`; // look-alike: P1 is a prefix of it
+
+  const p1Keys = [p1Key("one.jpg"), `workspaces/${WS_A}/products/${P1}/raw/0_a.jpg`];
+  const otherKeys = [
+    `workspaces/${WS_A}/products/${P10}/scenes/lookalike.jpg`,
+    `workspaces/${WS_A}/products/${P2}/scenes/other-product.jpg`,
+    `workspaces/${WS_B}/products/${P1}/scenes/other-workspace.jpg`,
+  ];
+
+  beforeEach(async () => {
+    storage = new MemoryStorageService();
+    for (const key of [...p1Keys, ...otherKeys]) {
+      await storage.upload({ key, body: Buffer.alloc(10) });
+    }
+    deleteSpy = vi.spyOn(storage, "delete");
+    logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("lists the product prefix and deletes only that product's objects", async () => {
+    const listSpy = vi.spyOn(storage, "list");
+    const result = await deleteProductObjects(storage, {
+      workspaceId: WS_A,
+      productId: P1,
+      reason: "trash-purge",
+    });
+
+    expect(listSpy).toHaveBeenCalledWith(`workspaces/${WS_A}/products/${P1}/`);
+    expect(deleteSpy.mock.calls.map((c) => c[0]).sort()).toEqual([...p1Keys].sort());
+    expect(result).toEqual({ deleted: 2, skipped: 0, failed: 0, dryRun: false });
+    for (const key of otherKeys) expect(await storage.stat(key)).not.toBeNull();
+    expect(String(logSpy.mock.calls.at(-1)?.[0])).toBe(
+      `[storage-delete] ws=${WS_A} product=${P1} keys=2 skipped=0 failed=0 dryRun=false reason=trash-purge`
+    );
+  });
+
+  it("re-checks listed keys and skips any outside the prefix", async () => {
+    vi.spyOn(storage, "list").mockResolvedValue([
+      { key: p1Key("one.jpg"), size: 10 },
+      { key: otherKeys[0]!, size: 10 },
+      { key: `workspaces/${WS_A}/products/${P1}/../${P2}/x.jpg`, size: 1 },
+    ]);
+    const result = await deleteProductObjects(storage, {
+      workspaceId: WS_A,
+      productId: P1,
+      reason: "trash-purge",
+    });
+    expect(deleteSpy.mock.calls.map((c) => c[0])).toEqual([p1Key("one.jpg")]);
+    expect(result.skipped).toBe(2);
+  });
+
+  it("dry run lists but deletes nothing and logs", async () => {
+    const result = await deleteProductObjects(storage, {
+      workspaceId: WS_A,
+      productId: P1,
+      reason: "trash-purge",
+      dryRun: true,
+    });
+    expect(deleteSpy).not.toHaveBeenCalled();
+    expect(result).toEqual({ deleted: 2, skipped: 0, failed: 0, dryRun: true });
+    expect(String(logSpy.mock.calls.at(-1)?.[0])).toContain("keys=2 skipped=0 failed=0 dryRun=true");
+  });
+});

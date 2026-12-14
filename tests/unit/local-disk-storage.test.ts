@@ -54,6 +54,35 @@ describe("LocalDiskStorageService", () => {
     );
   });
 
+  it("lists keys under a prefix with sizes, skipping .contenttype sidecars", async () => {
+    const { svc } = makeService();
+    await svc.upload({ key: "workspaces/a/products/p1/raw/0_a.jpg", body: Buffer.from("abc"), contentType: "image/jpeg" });
+    await svc.upload({ key: "workspaces/a/products/p1/scenes/v.jpg", body: Buffer.from("12345") });
+    await svc.upload({ key: "workspaces/a/products/p10/raw/0_b.jpg", body: Buffer.from("zz") });
+    await svc.upload({ key: "misc/x.txt", body: Buffer.from("1") });
+
+    const p1 = await svc.list("workspaces/a/products/p1/");
+    expect(p1.sort((x, y) => x.key.localeCompare(y.key))).toEqual([
+      { key: "workspaces/a/products/p1/raw/0_a.jpg", size: 3 },
+      { key: "workspaces/a/products/p1/scenes/v.jpg", size: 5 },
+    ]);
+    const all = (await svc.list("")).map((i) => i.key).sort();
+    expect(all).toEqual([
+      "misc/x.txt",
+      "workspaces/a/products/p1/raw/0_a.jpg",
+      "workspaces/a/products/p1/scenes/v.jpg",
+      "workspaces/a/products/p10/raw/0_b.jpg",
+    ]);
+    expect(all.some((k) => k.endsWith(".contenttype"))).toBe(false);
+    expect(await svc.list("workspaces/none/")).toEqual([]);
+  });
+
+  it("never lists outside the root", async () => {
+    const { svc } = makeService();
+    await expect(svc.list("../")).rejects.toThrow(/Invalid storage key/);
+    await expect(svc.list("a/../../")).rejects.toThrow(/Invalid storage key/);
+  });
+
   it("keeps MemoryStorageService under NODE_ENV=test", () => {
     expect(createStorageService()).toBeInstanceOf(MemoryStorageService);
   });

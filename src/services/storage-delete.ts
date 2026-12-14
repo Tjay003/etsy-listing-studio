@@ -15,8 +15,12 @@ export type StorageDeleteReason = "reset" | "trash-purge" | "delete-forever" | "
 export interface DeleteProductObjectsParams {
   workspaceId: string;
   productId: string;
-  /** Keys to delete. Each is re-checked against the product prefix. */
-  keys: string[];
+  /**
+   * Keys to delete. Each is re-checked against the product prefix. Omit to
+   * list the whole product prefix (picks up orphans too); every listed key is
+   * re-checked the same way.
+   */
+  keys?: string[];
   reason: StorageDeleteReason;
   dryRun?: boolean;
 }
@@ -64,14 +68,14 @@ export async function deleteProductObjects(
 ): Promise<DeleteProductObjectsResult> {
   const { workspaceId, productId, reason } = params;
   // Throws before anything is deleted when either id is not a UUID.
-  productPrefix(workspaceId, productId);
+  const prefix = productPrefix(workspaceId, productId);
   const dryRun = params.dryRun === true || isStorageDeleteDryRun();
 
-  // TODO(05): when `keys` is omitted, list the prefix via `storage.list(prefix)`
-  // and re-check every listed key before deleting.
+  const candidates =
+    params.keys ?? (await storage.list(prefix)).map((item) => item.key);
   const inPrefix: string[] = [];
   let skipped = 0;
-  for (const key of params.keys) {
+  for (const key of candidates) {
     if (isKeyInProductPrefix(key, workspaceId, productId)) {
       inPrefix.push(key);
     } else {

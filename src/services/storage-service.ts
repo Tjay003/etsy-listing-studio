@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import {
   S3Client,
@@ -6,6 +6,7 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
 } from "@aws-sdk/client-s3";
 import {
   QuotaGuardedStorageService,
@@ -28,12 +29,22 @@ export interface StorageStat {
   size: number;
 }
 
+export interface StorageListItem {
+  key: string;
+  size: number;
+}
+
 export interface StorageService {
   upload(params: StorageUploadParams): Promise<StorageUploadResult>;
   download(key: string): Promise<Buffer>;
   delete(key: string): Promise<void>;
   /** Object size, or null when the key does not exist. */
   stat(key: string): Promise<StorageStat | null>;
+  /**
+   * Every object whose key starts with `prefix` (`""` lists everything).
+   * Pages internally. Only maintenance code calls this, never an upload.
+   */
+  list(prefix: string): Promise<StorageListItem[]>;
   getPublicUrl(key: string): string;
 }
 
@@ -74,6 +85,14 @@ export class MemoryStorageService implements StorageService {
   async stat(key: string): Promise<StorageStat | null> {
     const item = this.items.get(key);
     return item ? { size: item.body.byteLength } : null;
+  }
+
+  async list(prefix: string): Promise<StorageListItem[]> {
+    const out: StorageListItem[] = [];
+    for (const [key, item] of this.items) {
+      if (key.startsWith(prefix)) out.push({ key, size: item.body.byteLength });
+    }
+    return out;
   }
 
   getPublicUrl(key: string): string {
@@ -149,6 +168,39 @@ export class LocalDiskStorageService implements StorageService {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw err;
     }
+  }
+
+  async list(prefix: string): Promise<StorageListItem[]> {
+    const clean = prefix.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (clean.split("/").includes("..")) {
+      throw new Error(`Invalid storage key: ${prefix}`);
+    }
+    // Walk the deepest directory the prefix names, then filter by the full prefix.
+    const dirPart = clean.includes("/") ? clean.slice(0, clean.lastIndexOf("/")) : "";
+    const startDir = dirPart ? resolveLocalStoragePath(this.root, dirPart) : this.root;
+    const out: StorageListItem[] = [];
+    const walk = async (dir: string): Promise<void> => {
+      let entries: Dirent[];
+      try {
+        entries = await fs.readdir(dir, { withFileTypes: true });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === "ENOENT") return;
+        throw err;
+      }
+      for (const entry of entries) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          await walk(full);
+        } else if (entry.isFile() && !entry.name.endsWith(".contenttype")) {
+          const key = path.relative(this.root, full).split(path.sep).join("/");
+          if (key.startsWith(clean)) {
+            out.push({ key, size: (await fs.stat(full)).size });
+          }
+        }
+      }
+    };
+    await walk(startDir);
+    return out;
   }
 
   getPublicUrl(key: string): string {
@@ -270,6 +322,25 @@ export class S3StorageService implements StorageService {
       }
       throw err;
     }
+  }
+
+  async list(prefix: string): Promise<StorageListItem[]> {
+    const out: StorageListItem[] = [];
+    let token: string | undefined;
+    do {
+      const res = await this.s3.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucketName,
+          Prefix: prefix || undefined,
+          ContinuationToken: token,
+        })
+      );
+      for (const obj of res.Contents ?? []) {
+        if (obj.Key) out.push({ key: obj.Key, size: Number(obj.Size) || 0 });
+      }
+      token = res.IsTruncated ? res.NextContinuationToken : undefined;
+    } while (token);
+    return out;
   }
 
   getPublicUrl(key: string): string {

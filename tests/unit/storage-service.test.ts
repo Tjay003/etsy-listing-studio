@@ -139,3 +139,57 @@ describe("StorageService", () => {
     expect(r2.getPublicUrl("/ws/1/scene.png")).toBe("/api/storage/ws/1/scene.png");
   });
 });
+
+describe("StorageService.list", () => {
+  it("S3 list sends Prefix and follows ContinuationToken across pages", async () => {
+    const sent: ListObjectsV2Command[] = [];
+    const mockS3 = {
+      send: async (cmd: ListObjectsV2Command) => {
+        sent.push(cmd);
+        if (!cmd.input.ContinuationToken) {
+          return {
+            Contents: [
+              { Key: "workspaces/a/1.jpg", Size: 10 },
+              { Key: "workspaces/a/2.jpg", Size: 20 },
+            ],
+            IsTruncated: true,
+            NextContinuationToken: "page-2",
+          };
+        }
+        return { Contents: [{ Key: "workspaces/b/3.jpg", Size: 5 }], IsTruncated: false };
+      },
+    } as unknown as S3Client;
+
+    const r2 = new S3StorageService({
+      accessKeyId: "k",
+      secretAccessKey: "s",
+      bucketName: "b",
+      s3Client: mockS3,
+    });
+
+    const items = await r2.list("workspaces/");
+    expect(items).toEqual([
+      { key: "workspaces/a/1.jpg", size: 10 },
+      { key: "workspaces/a/2.jpg", size: 20 },
+      { key: "workspaces/b/3.jpg", size: 5 },
+    ]);
+    expect(sent).toHaveLength(2);
+    expect(sent.every((c) => c instanceof ListObjectsV2Command)).toBe(true);
+    expect(sent[0]!.input.Prefix).toBe("workspaces/");
+    expect(sent[0]!.input.Bucket).toBe("b");
+    expect(sent[1]!.input.ContinuationToken).toBe("page-2");
+  });
+
+  it("Memory list filters by prefix with sizes", async () => {
+    const mem = new MemoryStorageService();
+    await mem.upload({ key: "workspaces/a/p-1/x.jpg", body: Buffer.alloc(3) });
+    await mem.upload({ key: "workspaces/a/p-10/y.jpg", body: Buffer.alloc(4) });
+    await mem.upload({ key: "misc/z", body: Buffer.alloc(1) });
+    expect(await mem.list("workspaces/a/p-1/")).toEqual([{ key: "workspaces/a/p-1/x.jpg", size: 3 }]);
+    expect((await mem.list("")).map((i) => i.key).sort()).toEqual([
+      "misc/z",
+      "workspaces/a/p-1/x.jpg",
+      "workspaces/a/p-10/y.jpg",
+    ]);
+  });
+});

@@ -25,9 +25,17 @@ import {
   Wand2,
   Upload,
   Archive,
+  Copy,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
 import type { JobRecord } from "@/services/copywriting-service";
+import { setActiveShop } from "../actions";
+import {
+  CopyToShopModal,
+  CopyToShopSummaryBanner,
+  type CopyToShopProfileOption,
+  type CopyToShopSummary,
+} from "@/components/copy-to-shop-modal";
 import { formatAlsoInBadge } from "@/services/product-lineage-service";
 import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
 import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
@@ -97,6 +105,7 @@ interface PipelineStat {
 export function CatalogClientView({
   workspaceId,
   shopProfileId,
+  shopProfiles = [],
   nextItemNumber,
   products: initialProducts,
   pipelineCounts,
@@ -105,8 +114,11 @@ export function CatalogClientView({
   billingEnabled = false,
   scenesEnabled = true,
   cloudCopyEnabled = true,
+  creditBalance = 0,
   cloudCreditsPerProduct = 0,
   cloudPromptsCreditsPerProduct = 0,
+  cloudCopyCreditsPerProduct = 0,
+  cloudScenePromptCreditsPerProduct = 0,
   copywritingMode = "cli_queue",
   initialJobs: propInitialJobs,
   copyStatusMap: initialCopyStatusMap = {},
@@ -115,6 +127,7 @@ export function CatalogClientView({
 }: {
   workspaceId: string;
   shopProfileId: string;
+  shopProfiles?: CopyToShopProfileOption[];
   nextItemNumber: number;
   products: ProductWithDetails[];
   pipelineCounts: Record<string, number>;
@@ -123,10 +136,13 @@ export function CatalogClientView({
   billingEnabled?: boolean;
   scenesEnabled?: boolean;
   cloudCopyEnabled?: boolean;
+  creditBalance?: number;
   /** Server-computed Cloud batch estimate per product (copy + planning + one render per scene slot). */
   cloudCreditsPerProduct?: number;
   /** Server-computed Cloud Copy + Scene Prompts estimate per product (no AI image rendering). */
   cloudPromptsCreditsPerProduct?: number;
+  cloudCopyCreditsPerProduct?: number;
+  cloudScenePromptCreditsPerProduct?: number;
   copywritingMode?: "cli_queue" | "direct_api";
   initialJobs?: JobRecord[];
   copyStatusMap?: Record<string, ProductCopyStatus>;
@@ -183,6 +199,9 @@ export function CatalogClientView({
   const [flowModalProductId, setFlowModalProductId] = useState<string | null>(
     null
   );
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [copySummary, setCopySummary] = useState<CopyToShopSummary | null>(null);
+  const [isSwitchingShop, startShopSwitchTransition] = useTransition();
   const prevActiveJobIdsRef = useRef<Set<string>>(new Set());
   const lastRefreshAtRef = useRef<number>(0);
   const lastCompletedCountRef = useRef<number | null>(null);
@@ -1559,6 +1578,15 @@ export function CatalogClientView({
 
   const selectedCount = selectedIds.length;
 
+  const copyTargetProducts = useMemo(() => {
+    if (activeStatus === "trashed") return [];
+    if (selectedIds.length > 0) {
+      const selectedSet = new Set(selectedIds);
+      return products.filter((p) => !p.trashed_at && selectedSet.has(p.id));
+    }
+    return filteredProducts.filter((p) => !p.trashed_at);
+  }, [activeStatus, selectedIds, products, filteredProducts]);
+
   const trackedJobsByKey = new Map<string, JobRecord>();
   for (const job of jobs) {
     if (
@@ -2099,6 +2127,19 @@ export function CatalogClientView({
                 </>
               )}
 
+              {activeStatus !== "trashed" && (
+                <button
+                  type="button"
+                  onClick={() => setCopyModalOpen(true)}
+                  disabled={copyTargetProducts.length === 0}
+                  title="Copy selected or filtered products to another Shop Profile"
+                  className="btn-secondary min-h-[36px] px-3 text-xs focus-ring"
+                >
+                  <Copy size={14} aria-hidden="true" />
+                  <span>Copy to Shop...</span>
+                </button>
+              )}
+
               <button
                 type="button"
                 onClick={() => void handleExportListings()}
@@ -2156,6 +2197,20 @@ export function CatalogClientView({
           </div>
         );
       })()}
+
+      {copySummary && (
+        <CopyToShopSummaryBanner
+          summary={copySummary}
+          switching={isSwitchingShop}
+          onDismiss={() => setCopySummary(null)}
+          onSwitchShop={(summary) => {
+            startShopSwitchTransition(async () => {
+              await setActiveShop(summary.targetShopProfileId);
+              router.refresh();
+            });
+          }}
+        />
+      )}
 
       {/* Product Catalog: Compact Card List (< xl) & Desktop Table (xl+) */}
       <div className="card overflow-hidden">
@@ -2785,6 +2840,36 @@ export function CatalogClientView({
             await executeResetBuilt();
           }
           setConfirmState(null);
+        }}
+      />
+
+      <CopyToShopModal
+        open={copyModalOpen}
+        onClose={() => setCopyModalOpen(false)}
+        workspaceId={workspaceId}
+        currentShopId={shopProfileId}
+        shopProfiles={shopProfiles}
+        products={copyTargetProducts.map((p) => ({
+          id: p.id,
+          title: p.title,
+          itemNumberFormatted: p.itemNumberFormatted,
+        }))}
+        copywritingMode={copywritingMode}
+        creditBalance={creditBalance}
+        copyCreditsPerProduct={cloudCopyCreditsPerProduct}
+        scenePromptCreditsPerProduct={cloudScenePromptCreditsPerProduct}
+        onCompleted={(summary) => {
+          setCopySummary(summary);
+          setSelectedIds([]);
+          if (
+            summary.queuedCopywritingCount > 0 ||
+            summary.queuedFlowPromptsCount > 0
+          ) {
+            void pollJobs();
+          }
+          startTransition(() => {
+            router.refresh();
+          });
         }}
       />
 

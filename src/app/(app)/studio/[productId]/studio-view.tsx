@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ChevronLeft,
   ChevronRight,
+  Copy,
   Sparkles,
   Image as ImageIcon,
   FileText,
@@ -20,6 +21,13 @@ import {
   type StudioRailProduct,
 } from "@/components/studio/listing-rail";
 import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
+import {
+  CopyToShopModal,
+  CopyToShopSummaryBanner,
+  type CopyToShopProfileOption,
+  type CopyToShopSummary,
+} from "@/components/copy-to-shop-modal";
+import { setActiveShop } from "../../actions";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
@@ -41,6 +49,10 @@ export interface StudioViewProps {
   variants?: SceneVariantRecord[];
   activeJob?: JobRecord | null;
   shopProfile?: any;
+  shopProfiles?: CopyToShopProfileOption[];
+  creditBalance?: number;
+  copyCreditsPerProduct?: number;
+  scenePromptCreditsPerProduct?: number;
   prevProductId?: string | null;
   nextProductId?: string | null;
   railProducts?: StudioRailProduct[];
@@ -79,6 +91,10 @@ export function StudioView({
   variants,
   activeJob,
   shopProfile,
+  shopProfiles = [],
+  creditBalance = 0,
+  copyCreditsPerProduct = 0,
+  scenePromptCreditsPerProduct = 0,
   prevProductId,
   nextProductId,
   railProducts = [],
@@ -94,6 +110,9 @@ export function StudioView({
     Array.isArray(product.sizing_image_ids) ? product.sizing_image_ids : []
   );
   const [scrapedModalOpen, setScrapedModalOpen] = useState(false);
+  const [copyModalOpen, setCopyModalOpen] = useState(false);
+  const [copySummary, setCopySummary] = useState<CopyToShopSummary | null>(null);
+  const [isSwitchingShop, startShopSwitchTransition] = useTransition();
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [desktopRailOpen, setDesktopRailOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
@@ -217,6 +236,15 @@ export function StudioView({
             <FileText size={14} /> Scraped details
           </button>
 
+          {/* Copy to Shop Shortcut */}
+          <button
+            type="button"
+            onClick={() => setCopyModalOpen(true)}
+            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-control border-2 border-line bg-card font-display text-xs font-bold text-ink shadow-hard-xs hover:bg-bg-2 cursor-pointer focus-ring"
+          >
+            <Copy size={14} aria-hidden="true" /> Copy to Shop...
+          </button>
+
           {/* Listings Rail Toggle */}
           <button
             type="button"
@@ -266,6 +294,26 @@ export function StudioView({
           </div>
         </div>
       </header>
+
+      {copySummary && (
+        <div className="mb-4">
+          <CopyToShopSummaryBanner
+            summary={copySummary}
+            switching={isSwitchingShop}
+            onDismiss={() => setCopySummary(null)}
+            onSwitchShop={(summary) => {
+              const clonedTargetId = summary.copied[0]?.targetProductId;
+              const targetHref = clonedTargetId
+                ? `/studio/${clonedTargetId}`
+                : "/catalog";
+              startShopSwitchTransition(async () => {
+                await setActiveShop(summary.targetShopProfileId);
+                router.push(targetHref);
+              });
+            }}
+          />
+        </div>
+      )}
 
       {/* Main Studio Area: Collapsible 250px Listing Rail + Two-Column Studio Body */}
       <div className="flex-1 flex min-w-0 items-stretch gap-4">
@@ -498,6 +546,28 @@ export function StudioView({
         workspaceId={workspaceId}
         productId={product.id}
         initialTitle={product.title}
+      />
+
+      <CopyToShopModal
+        open={copyModalOpen}
+        onClose={() => setCopyModalOpen(false)}
+        workspaceId={workspaceId}
+        currentShopId={shopProfile?.id || product.shop_profile_id || ""}
+        shopProfiles={shopProfiles}
+        products={[
+          {
+            id: product.id,
+            title: product.title,
+            itemNumberFormatted: formattedItemNum,
+          },
+        ]}
+        copywritingMode={copywritingMode}
+        creditBalance={creditBalance}
+        copyCreditsPerProduct={copyCreditsPerProduct}
+        scenePromptCreditsPerProduct={scenePromptCreditsPerProduct}
+        onCompleted={(summary) => {
+          setCopySummary(summary);
+        }}
       />
 
       <ImageZoomLightbox

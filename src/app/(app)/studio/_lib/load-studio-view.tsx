@@ -1,7 +1,11 @@
 import { notFound } from "next/navigation";
 import type { AppSession } from "@/lib/app-session";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
-import { getCreditsPerUsd } from "@/lib/ai-usage-pricing";
+import {
+  estimateCloudScenePromptCallCredits,
+  estimateCloudTextCallCredits,
+  getCreditsPerUsd,
+} from "@/lib/ai-usage-pricing";
 import { pickStudioInitialJob } from "@/lib/job-retry";
 import { getListingDrafts } from "@/services/copywriting-service";
 import { listSceneVariants } from "@/services/scene-generation-service";
@@ -12,6 +16,7 @@ import {
 } from "@/services/sibling-context-service";
 import { StudioView, type StudioRailProduct } from "../[productId]/studio-view";
 import type { JobRecord } from "@/services/copywriting-service";
+import { totalAvailableCredits } from "@/services/credit-wallet-service";
 
 function resolveRailThumbnailUrl(img?: {
   storage_kind?: string;
@@ -29,12 +34,16 @@ function resolveRailThumbnailUrl(img?: {
 export async function loadStudioProductView({
   db,
   workspace,
+  shopProfiles,
   activeShop,
+  wallet,
   productId,
 }: {
   db: AppSession["db"];
   workspace: AppSession["workspace"];
+  shopProfiles?: AppSession["shopProfiles"];
   activeShop: AppSession["activeShop"];
+  wallet?: AppSession["wallet"];
   productId: string;
 }) {
   const [
@@ -164,6 +173,13 @@ export async function loadStudioProductView({
       variants={variants}
       activeJob={activeJob as unknown as JobRecord | null}
       shopProfile={activeShop}
+      shopProfiles={(shopProfiles ?? [activeShop]).map((s) => ({
+        id: s.id,
+        shop_name: s.shop_name,
+      }))}
+      creditBalance={wallet ? totalAvailableCredits(wallet) : 0}
+      copyCreditsPerProduct={estimateCloudTextCallCredits()}
+      scenePromptCreditsPerProduct={estimateCloudScenePromptCallCredits()}
       prevProductId={prevProductId}
       nextProductId={nextProductId}
       railProducts={railProducts}

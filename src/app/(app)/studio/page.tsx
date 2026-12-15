@@ -11,7 +11,7 @@ export default async function StudioIndexPage(
   }
 ) {
   const searchParams = await props.searchParams;
-  const { db, workspace, activeShop } = await requireAppSession();
+  const { db, workspace, shopProfiles, activeShop, wallet } = await requireAppSession();
 
   let targetProductId = searchParams?.product;
 
@@ -33,7 +33,9 @@ export default async function StudioIndexPage(
     return loadStudioProductView({
       db,
       workspace,
+      shopProfiles,
       activeShop,
+      wallet,
       productId: targetProductId,
     });
   }

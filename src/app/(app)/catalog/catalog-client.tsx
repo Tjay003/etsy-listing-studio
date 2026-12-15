@@ -36,6 +36,7 @@ import {
   type CopyToShopProfileOption,
   type CopyToShopSummary,
 } from "@/components/copy-to-shop-modal";
+import { formatAlsoInBadge } from "@/services/product-lineage-service";
 import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
 import { CopywriterFlowModal } from "@/components/studio/copywriter-flow-modal";
 import {
@@ -122,6 +123,7 @@ export function CatalogClientView({
   initialJobs: propInitialJobs,
   copyStatusMap: initialCopyStatusMap = {},
   sceneStatusMap: initialSceneStatusMap = {},
+  siblingShopsByProduct = {},
 }: {
   workspaceId: string;
   shopProfileId: string;
@@ -145,6 +147,7 @@ export function CatalogClientView({
   initialJobs?: JobRecord[];
   copyStatusMap?: Record<string, ProductCopyStatus>;
   sceneStatusMap?: Record<string, ProductSceneStatus>;
+  siblingShopsByProduct?: Record<string, string[]>;
 }) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -1490,6 +1493,19 @@ export function CatalogClientView({
     }
   }
 
+  function renderAlsoInBadge(productId: string) {
+    const badge = formatAlsoInBadge(siblingShopsByProduct[productId] ?? []);
+    if (!badge) return null;
+    return (
+      <span
+        title={badge.title}
+        className="chip self-start max-w-[220px] 2xl:max-w-[360px] border border-line bg-info-bg text-info-fg"
+      >
+        <span className="truncate">{badge.label}</span>
+      </span>
+    );
+  }
+
   function renderCopyStatusBadge(productId: string) {
     const status = copyStatusMap[productId];
     const latestJob = status?.latestJob ?? null;
@@ -2281,6 +2297,7 @@ export function CatalogClientView({
                           <span className="line-clamp-2 text-sm font-semibold leading-snug text-ink">
                             {p.title || "Untitled Product"}
                           </span>
+                          {renderAlsoInBadge(p.id)}
                         </div>
                       </div>
 
@@ -2517,6 +2534,7 @@ export function CatalogClientView({
                                 </a>
                               )}
                             </div>
+                            {renderAlsoInBadge(p.id)}
                           </div>
                         </div>
                       </td>

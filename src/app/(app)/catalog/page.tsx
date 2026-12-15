@@ -10,6 +10,7 @@ import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import type { JobRecord } from "@/services/copywriting-service";
 import { totalAvailableCredits } from "@/services/credit-wallet-service";
 import { listSourceProducts } from "@/services/ingest-service";
+import { loadCatalogSiblingShops } from "@/services/product-lineage-service";
 import { loadCatalogProductStatus } from "@/services/product-status-service";
 import {
   CatalogClientView,
@@ -40,6 +41,13 @@ export default async function CatalogPage(
     }),
     loadCatalogProductStatus(db, workspace.id, activeShop.id),
   ]);
+
+  const siblingShopsByProduct = await loadCatalogSiblingShops(db, {
+    workspaceId: workspace.id,
+    activeShopProfileId: activeShop.id,
+    products,
+    shopProfiles,
+  });
 
   const pipelineCounts: Record<string, number> = {
     draft: 0,
@@ -119,6 +127,7 @@ export default async function CatalogPage(
       initialJobs={initialJobs}
       copyStatusMap={copyStatusMap}
       sceneStatusMap={sceneStatusMap}
+      siblingShopsByProduct={siblingShopsByProduct}
     />
   );
 }

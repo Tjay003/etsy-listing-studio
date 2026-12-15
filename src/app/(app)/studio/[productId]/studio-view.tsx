@@ -30,6 +30,7 @@ import {
 import { setActiveShop } from "../../actions";
 import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
+import type { SiblingDraftContext } from "@/services/sibling-context-service";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 import { SupplierImage } from "@/components/supplier-image";
 import type { AiCapabilities } from "@/lib/feature-flags";
@@ -56,6 +57,7 @@ export interface StudioViewProps {
   prevProductId?: string | null;
   nextProductId?: string | null;
   railProducts?: StudioRailProduct[];
+  siblingDrafts?: SiblingDraftContext[];
 }
 
 function resolveStudioImageUrl(img?: {
@@ -98,6 +100,7 @@ export function StudioView({
   prevProductId,
   nextProductId,
   railProducts = [],
+  siblingDrafts,
 }: StudioViewProps) {
   const [activeTab, setActiveTab] = useState<"scene" | "photos">("scene");
   const [sceneVariants, setSceneVariants] = useState<SceneVariantRecord[]>(
@@ -516,6 +519,7 @@ export function StudioView({
               initialActiveJob={activeJob}
               shopProfile={shopProfile}
               product={product}
+              siblingDrafts={siblingDrafts}
               onDraftApproved={(approvedDraft) => {
                 setRailItems((prev) =>
                   prev.map((item) =>

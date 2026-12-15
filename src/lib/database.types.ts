@@ -587,6 +587,7 @@ export type Database = {
       }
       source_products: {
         Row: {
+          cloned_from_product_id: string | null
           created_at: string
           description_text: string
           edited_photos_ready: boolean
@@ -594,6 +595,7 @@ export type Database = {
           item_number: number
           last_synced_at: string | null
           notes: string
+          product_group_id: string | null
           quotation_price: string | null
           reference_image_id: string | null
           shop_profile_id: string
@@ -611,6 +613,7 @@ export type Database = {
         }
         ComputedFields: never
         Insert: {
+          cloned_from_product_id?: string | null
           created_at?: string
           description_text?: string
           edited_photos_ready?: boolean
@@ -618,6 +621,7 @@ export type Database = {
           item_number: number
           last_synced_at?: string | null
           notes?: string
+          product_group_id?: string | null
           quotation_price?: string | null
           reference_image_id?: string | null
           shop_profile_id: string
@@ -634,6 +638,7 @@ export type Database = {
           workspace_id: string
         }
         Update: {
+          cloned_from_product_id?: string | null
           created_at?: string
           description_text?: string
           edited_photos_ready?: boolean
@@ -641,6 +646,7 @@ export type Database = {
           item_number?: number
           last_synced_at?: string | null
           notes?: string
+          product_group_id?: string | null
           quotation_price?: string | null
           reference_image_id?: string | null
           shop_profile_id?: string
@@ -657,6 +663,13 @@ export type Database = {
           workspace_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "source_products_cloned_from_product_id_fkey"
+            columns: ["cloned_from_product_id"]
+            isOneToOne: false
+            referencedRelation: "source_products"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "source_products_shop_profile_id_fkey"
             columns: ["shop_profile_id"]

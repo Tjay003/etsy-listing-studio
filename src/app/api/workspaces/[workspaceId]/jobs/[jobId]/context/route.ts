@@ -49,7 +49,9 @@ export async function GET(
           specs: context.product.specs || {},
           supplierDescription: context.product.description_text,
           sceneDesignTheme: context.shopProfile?.scene_design_theme,
+          brandProfile: context.shopProfile?.brand_profile,
           sceneSlots: context.shopProfile?.scene_slots,
+          siblingScenes: context.siblingContext?.scenes,
           sheetPath: "./contact-sheet.jpg",
           tileZoomGuidance,
         })
@@ -63,6 +65,7 @@ export async function GET(
           parentDraft: context.parentDraft,
           targetFields: job.target_fields || [],
           tileZoomGuidance,
+          siblingDrafts: context.siblingContext?.drafts,
         })}\n\nThe contact sheet image is at: ./contact-sheet.jpg\n${COPYWRITING_RESPONSE_RULES}\n`;
 
     const responseRules = isSceneJob ? SCENE_RESPONSE_RULES : COPYWRITING_RESPONSE_RULES;

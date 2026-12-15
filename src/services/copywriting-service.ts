@@ -38,6 +38,10 @@ import {
   type VisionTextResult,
 } from "./cloud-vision-client";
 import { describeProviderError, providerDeadline } from "@/lib/provider-timeout";
+import {
+  loadSiblingDifferentiationContext,
+  type SiblingDifferentiationContext,
+} from "./sibling-context-service";
 
 export interface JobRecord {
   id: string;
@@ -98,6 +102,7 @@ export interface JobContext {
   images: any[];
   parentDraft?: ListingDraftRecord | null;
   evidenceSheet?: EvidenceSheetResult;
+  siblingContext?: SiblingDifferentiationContext;
 }
 
 /**
@@ -369,6 +374,16 @@ export async function getJobContext(db: Db, jobId: string): Promise<JobContext> 
     // If image fetching fails, continue without evidenceSheet
   }
 
+  let siblingContext: SiblingDifferentiationContext = { drafts: [], scenes: [] };
+  try {
+    siblingContext = await loadSiblingDifferentiationContext(db, {
+      workspaceId: job.workspace_id,
+      product,
+    });
+  } catch (err) {
+    console.warn(`[copywriting] failed to load sibling context for job ${jobId}:`, err);
+  }
+
   return {
     job,
     product,
@@ -376,6 +391,7 @@ export async function getJobContext(db: Db, jobId: string): Promise<JobContext> 
     images: images || [],
     parentDraft,
     evidenceSheet,
+    siblingContext,
   };
 }
 
@@ -1191,6 +1207,7 @@ async function generateCopywritingDraftWithVision(
       isTweak,
       parentDraft: context.parentDraft,
       targetFields,
+      siblingDrafts: context.siblingContext?.drafts,
     });
     const prompt = repairHint
       ? `${basePrompt}\n\nVALIDATION REPAIR REQUIRED: ${repairHint}`

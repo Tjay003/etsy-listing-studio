@@ -7,6 +7,7 @@ import { resolveEffectiveSceneSlots, type SceneSlotConfig } from "@/lib/scene-bl
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import type { JobRecord } from "@/services/copywriting-service";
 import { listSourceProducts } from "@/services/ingest-service";
+import { loadCatalogSiblingShops } from "@/services/product-lineage-service";
 import { loadCatalogProductStatus } from "@/services/product-status-service";
 import {
   CatalogClientView,
@@ -22,7 +23,7 @@ export default async function CatalogPage(
   }
 ) {
   const searchParams = await props.searchParams;
-  const { db, workspace, activeShop } = await requireAppSession();
+  const { db, workspace, shopProfiles, activeShop } = await requireAppSession();
 
   const currentStatus = searchParams?.status || "all";
   const initialSearch = searchParams?.search || "";
@@ -37,6 +38,13 @@ export default async function CatalogPage(
     }),
     loadCatalogProductStatus(db, workspace.id, activeShop.id),
   ]);
+
+  const siblingShopsByProduct = await loadCatalogSiblingShops(db, {
+    workspaceId: workspace.id,
+    activeShopProfileId: activeShop.id,
+    products,
+    shopProfiles,
+  });
 
   const pipelineCounts: Record<string, number> = {
     draft: 0,
@@ -106,6 +114,7 @@ export default async function CatalogPage(
       initialJobs={initialJobs}
       copyStatusMap={copyStatusMap}
       sceneStatusMap={sceneStatusMap}
+      siblingShopsByProduct={siblingShopsByProduct}
     />
   );
 }

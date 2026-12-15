@@ -115,6 +115,7 @@ export function StudioView({
   const [scrapedModalOpen, setScrapedModalOpen] = useState(false);
   const [copyModalOpen, setCopyModalOpen] = useState(false);
   const [copySummary, setCopySummary] = useState<CopyToShopSummary | null>(null);
+  const [switchShopError, setSwitchShopError] = useState<string | null>(null);
   const [isSwitchingShop, startShopSwitchTransition] = useTransition();
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [desktopRailOpen, setDesktopRailOpen] = useState(true);
@@ -303,18 +304,38 @@ export function StudioView({
           <CopyToShopSummaryBanner
             summary={copySummary}
             switching={isSwitchingShop}
-            onDismiss={() => setCopySummary(null)}
+            onDismiss={() => {
+              setCopySummary(null);
+              setSwitchShopError(null);
+            }}
             onSwitchShop={(summary) => {
               const clonedTargetId = summary.copied[0]?.targetProductId;
               const targetHref = clonedTargetId
                 ? `/studio/${clonedTargetId}`
                 : "/catalog";
+              setSwitchShopError(null);
               startShopSwitchTransition(async () => {
-                await setActiveShop(summary.targetShopProfileId);
-                router.push(targetHref);
+                try {
+                  await setActiveShop(summary.targetShopProfileId);
+                  router.push(targetHref);
+                } catch (err) {
+                  setSwitchShopError(
+                    err instanceof Error
+                      ? err.message
+                      : "Failed to switch active shop."
+                  );
+                }
               });
             }}
           />
+          {switchShopError && (
+            <p
+              role="alert"
+              className="mt-2 rounded-control border-2 border-line bg-danger-bg px-3 py-2 text-xs font-semibold text-danger-fg"
+            >
+              {switchShopError}
+            </p>
+          )}
         </div>
       )}
 
@@ -556,7 +577,7 @@ export function StudioView({
         open={copyModalOpen}
         onClose={() => setCopyModalOpen(false)}
         workspaceId={workspaceId}
-        currentShopId={shopProfile?.id || product.shop_profile_id || ""}
+        currentShopId={product.shop_profile_id || shopProfile?.id || ""}
         shopProfiles={shopProfiles}
         products={[
           {
@@ -571,6 +592,7 @@ export function StudioView({
         scenePromptCreditsPerProduct={scenePromptCreditsPerProduct}
         onCompleted={(summary) => {
           setCopySummary(summary);
+          setSwitchShopError(null);
         }}
       />
 

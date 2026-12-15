@@ -68,6 +68,8 @@ export interface SourceProductRecord {
   edited_photos_ready: boolean;
   last_synced_at: string | null;
   trashed_at: string | null;
+  product_group_id?: string | null;
+  cloned_from_product_id?: string | null;
   created_at: string;
 }
 
@@ -749,7 +751,7 @@ export interface ListSourceProductsParams {
 }
 
 const SUMMARY_PRODUCT_COLUMNS =
-  "id, workspace_id, shop_profile_id, item_number, source_key, source_url, source_product_id, source_domain, title, supplier_price, quotation_price, reference_image_id, notes, status, edited_photos_ready, last_synced_at, trashed_at, created_at, product_images(*)";
+  "id, workspace_id, shop_profile_id, item_number, source_key, source_url, source_product_id, source_domain, title, supplier_price, quotation_price, reference_image_id, product_group_id, cloned_from_product_id, notes, status, edited_photos_ready, last_synced_at, trashed_at, created_at, product_images(*)";
 
 export async function listSourceProducts(
   db: Db,

@@ -6,6 +6,10 @@ import { pickStudioInitialJob } from "@/lib/job-retry";
 import { getListingDrafts } from "@/services/copywriting-service";
 import { listSceneVariants } from "@/services/scene-generation-service";
 import { loadStudioRailProducts } from "@/services/product-status-service";
+import {
+  loadSiblingDifferentiationContext,
+  type SiblingDifferentiationContext,
+} from "@/services/sibling-context-service";
 import { StudioView, type StudioRailProduct } from "../[productId]/studio-view";
 import type { JobRecord } from "@/services/copywriting-service";
 
@@ -89,6 +93,16 @@ export async function loadStudioProductView({
     notFound();
   }
 
+  let siblingContext: SiblingDifferentiationContext = { drafts: [], scenes: [] };
+  try {
+    siblingContext = await loadSiblingDifferentiationContext(db, {
+      workspaceId: workspace.id,
+      product,
+    });
+  } catch (err) {
+    console.warn(`[studio] failed to load sibling context for product ${productId}:`, err);
+  }
+
   const activeJob = pickStudioInitialJob(
     runningJob as unknown as Parameters<typeof pickStudioInitialJob>[0],
     latestCopyJob as unknown as Parameters<typeof pickStudioInitialJob>[1],
@@ -153,6 +167,7 @@ export async function loadStudioProductView({
       prevProductId={prevProductId}
       nextProductId={nextProductId}
       railProducts={railProducts}
+      siblingDrafts={siblingContext.drafts}
     />
   );
 }

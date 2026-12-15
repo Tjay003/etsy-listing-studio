@@ -29,12 +29,14 @@ import type {
 } from "@/lib/domain/contracts";
 import { validateCopywritingDraft } from "@/lib/domain/contracts";
 import { evaluateListingQuality } from "@/lib/copywriting/quality-eval";
+import { evaluateSiblingOverlap } from "@/lib/copywriting/sibling-overlap";
 import { checklistItems } from "@/lib/copywriting/checklist";
 import type {
   AuditPolishResult,
   ListingDraftRecord,
   JobRecord,
 } from "@/services/copywriting-service";
+import type { SiblingDraftContext } from "@/services/sibling-context-service";
 import { parseProgressMessage } from "@/lib/copywriting/cli-logs";
 import { buildRetryRequest } from "@/lib/job-retry";
 import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
@@ -59,6 +61,7 @@ export interface CopywriterPaneProps {
   product?: {
     quotation_price?: string | null;
   };
+  siblingDrafts?: SiblingDraftContext[];
   onDraftApproved?: (draft: ListingDraftRecord) => void;
 }
 
@@ -72,6 +75,7 @@ export function CopywriterPane({
   initialActiveJob,
   shopProfile,
   product,
+  siblingDrafts,
   onDraftApproved,
 }: CopywriterPaneProps) {
   const router = useRouter();
@@ -184,6 +188,11 @@ export function CopywriterPane({
       shopProfile?.policy_footer,
       shopProfile?.require_policy_footer,
     ]
+  );
+
+  const siblingOverlap = useMemo(
+    () => evaluateSiblingOverlap({ title, tags }, siblingDrafts),
+    [title, tags, siblingDrafts]
   );
 
   const handleAuditPolish = async () => {
@@ -1043,6 +1052,21 @@ export function CopywriterPane({
               </button>
             )}
           </div>
+
+          {siblingOverlap && (
+            <div
+              role="status"
+              className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-control border border-line bg-warn-bg px-2.5 py-1.5 font-mono text-[11px] font-semibold text-warn-fg"
+            >
+              <AlertTriangle size={13} aria-hidden="true" className="shrink-0" />
+              <span>
+                High sibling overlap with {siblingOverlap.shopName}:{" "}
+                {siblingOverlap.titleOverlapPercent}% title overlap ·{" "}
+                {siblingOverlap.sharedTagCount} shared tag
+                {siblingOverlap.sharedTagCount === 1 ? "" : "s"}
+              </span>
+            </div>
+          )}
 
           {scorecardOpen && (
             <div className="mt-2.5 space-y-2.5 border-t border-hair pt-2.5">

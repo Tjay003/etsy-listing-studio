@@ -905,6 +905,7 @@ interface HttpJobContextPayload {
   product: JobContext["product"];
   shopProfile: JobContext["shopProfile"];
   parentDraft?: JobContext["parentDraft"];
+  siblingContext?: JobContext["siblingContext"];
   evidenceSheet?: {
     contactSheetBase64: string;
     manifest: EvidenceSheetResult["manifest"];
@@ -1026,6 +1027,7 @@ export async function runHttpWorker(
               product: ctx.product,
               shopProfile: ctx.shopProfile,
               parentDraft: ctx.parentDraft,
+              siblingContext: ctx.siblingContext,
             },
             sheetBuffer: Buffer.from(ctx.evidenceSheet.contactSheetBase64, "base64"),
             sheetManifest: ctx.evidenceSheet.manifest,

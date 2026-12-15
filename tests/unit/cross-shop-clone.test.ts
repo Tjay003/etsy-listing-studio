@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { cloneProductsToShop } from "@/services/cross-shop-clone-service";
-import { NotFoundError, StorageQuotaExceededError, ValidationError } from "@/services/errors";
+import { NotFoundError, StorageQuotaExceededError, UnsupportedImageSourceError, ValidationError } from "@/services/errors";
 import { MemoryStorageService } from "@/services/storage-service";
 import {
   MemoryStorageUsageStore,
@@ -475,10 +475,11 @@ describe("cloneProductsToShop", () => {
   });
 
   it("duplicates manual R2 objects under target product prefix with fresh manual source_key", async () => {
-    const r2Key0 = `workspaces/${WS_A}/products/p-man/raw/0_front.jpg`;
-    const r2Key1 = `workspaces/${WS_A}/products/p-man/raw/1_detail.png`;
+    const prodManId = "30000000-0000-4000-8000-000000000001";
+    const r2Key0 = `workspaces/${WS_A}/products/${prodManId}/raw/0_front.jpg`;
+    const r2Key1 = `workspaces/${WS_A}/products/${prodManId}/raw/1_detail.png`;
     const prodMan = makeProduct({
-      id: "p-man",
+      id: prodManId,
       source_key: "manual:11111111-0000-4000-8000-000000000000",
       source_domain: "manual",
       source_product_id: null,
@@ -492,7 +493,7 @@ describe("cloneProductsToShop", () => {
       images: [
         {
           id: "img-m0",
-          product_id: "p-man",
+          product_id: prodManId,
           workspace_id: WS_A,
           role: "main",
           sort_index: 0,
@@ -503,7 +504,7 @@ describe("cloneProductsToShop", () => {
         },
         {
           id: "img-m1",
-          product_id: "p-man",
+          product_id: prodManId,
           workspace_id: WS_A,
           role: "main",
           sort_index: 1,
@@ -527,7 +528,7 @@ describe("cloneProductsToShop", () => {
 
     const res = await cloneProductsToShop(db, {
       workspaceId: WS_A,
-      sourceProductIds: ["p-man"],
+      sourceProductIds: [prodManId],
       targetShopProfileId: SHOP_B,
       storage: guarded,
     });
@@ -556,9 +557,10 @@ describe("cloneProductsToShop", () => {
   });
 
   it("aborts the entire batch pre-flight when R2 quota would be exceeded, leaving zero DB/R2 side effects", async () => {
-    const r2Key = `workspaces/${WS_A}/products/p-big/raw/0_photo.jpg`;
+    const prodBigId = "40000000-0000-4000-8000-000000000001";
+    const r2Key = `workspaces/${WS_A}/products/${prodBigId}/raw/0_photo.jpg`;
     const prodBig = makeProduct({
-      id: "p-big",
+      id: prodBigId,
       source_key: "manual:22222222-0000-4000-8000-000000000000",
     });
     const prodRemote = makeProduct({
@@ -572,7 +574,7 @@ describe("cloneProductsToShop", () => {
       images: [
         {
           id: "img-big",
-          product_id: "p-big",
+          product_id: prodBigId,
           workspace_id: WS_A,
           role: "main",
           sort_index: 0,
@@ -591,13 +593,13 @@ describe("cloneProductsToShop", () => {
       bucketMaxObjects: 100,
     });
     const guarded = new QuotaGuardedStorageService(inner, store);
-    await guarded.upload({ key: r2Key, body: Buffer.alloc(60) });
+    await guarded.upload({ key: r2Key, body: Buffer.from(Buffer.alloc(60)) });
     const uploadSpy = vi.spyOn(guarded, "upload");
 
     await expect(
       cloneProductsToShop(db, {
         workspaceId: WS_A,
-        sourceProductIds: ["p-rem", "p-big"],
+        sourceProductIds: ["p-rem", prodBigId],
         targetShopProfileId: SHOP_B,
         storage: guarded,
       })
@@ -683,10 +685,11 @@ describe("cloneProductsToShop", () => {
   });
 
   it("cleans up uploaded R2 objects and cloned product row if an upload fails mid-product", async () => {
-    const k0 = `workspaces/${WS_A}/products/p-fail/raw/0_a.jpg`;
-    const k1 = `workspaces/${WS_A}/products/p-fail/raw/1_b.jpg`;
+    const prodFailId = "50000000-0000-4000-8000-000000000001";
+    const k0 = `workspaces/${WS_A}/products/${prodFailId}/raw/0_a.jpg`;
+    const k1 = `workspaces/${WS_A}/products/${prodFailId}/raw/1_b.jpg`;
     const prod = makeProduct({
-      id: "p-fail",
+      id: prodFailId,
       source_key: "manual:33333333-0000-4000-8000-000000000000",
     });
 
@@ -696,7 +699,7 @@ describe("cloneProductsToShop", () => {
       images: [
         {
           id: "i0",
-          product_id: "p-fail",
+          product_id: prodFailId,
           workspace_id: WS_A,
           role: "main",
           sort_index: 0,
@@ -707,7 +710,7 @@ describe("cloneProductsToShop", () => {
         },
         {
           id: "i1",
-          product_id: "p-fail",
+          product_id: prodFailId,
           workspace_id: WS_A,
           role: "main",
           sort_index: 1,
@@ -740,7 +743,7 @@ describe("cloneProductsToShop", () => {
     await expect(
       cloneProductsToShop(db, {
         workspaceId: WS_A,
-        sourceProductIds: ["p-fail"],
+        sourceProductIds: [prodFailId],
         targetShopProfileId: SHOP_B,
         storage: guarded,
       })
@@ -749,5 +752,51 @@ describe("cloneProductsToShop", () => {
     expect(products).toHaveLength(1);
     expect(await inner.list(`workspaces/${WS_A}/products/`)).toHaveLength(2);
     expect(await store.get(WS_A)).toEqual({ bytes: 35, objects: 2 });
+  });
+
+  it("rejects a foreign or cross-workspace r2_key before calling storage.stat or storage.download", async () => {
+    const prodId = "60000000-0000-4000-8000-000000000001";
+    const foreignKey = `workspaces/${WS_B}/products/70000000-0000-4000-8000-000000000001/raw/0_secret.jpg`;
+    const prod = makeProduct({
+      id: prodId,
+      source_key: "manual:44444444-0000-4000-8000-000000000000",
+    });
+
+    const { db, products, rpcCalls } = createMockDb({
+      shops: baseShops(),
+      products: [prod],
+      images: [
+        {
+          id: "img-foreign",
+          product_id: prodId,
+          workspace_id: WS_A,
+          role: "main",
+          sort_index: 0,
+          storage_kind: "r2",
+          remote_url: null,
+          r2_key: foreignKey,
+          variation_name: null,
+        },
+      ],
+    });
+
+    const storage = new MemoryStorageService();
+    await storage.upload({ key: foreignKey, body: Buffer.from("secret-data") });
+    const statSpy = vi.spyOn(storage, "stat");
+    const downloadSpy = vi.spyOn(storage, "download");
+
+    await expect(
+      cloneProductsToShop(db, {
+        workspaceId: WS_A,
+        sourceProductIds: [prodId],
+        targetShopProfileId: SHOP_B,
+        storage,
+      })
+    ).rejects.toBeInstanceOf(UnsupportedImageSourceError);
+
+    expect(statSpy).not.toHaveBeenCalled();
+    expect(downloadSpy).not.toHaveBeenCalled();
+    expect(rpcCalls).toHaveLength(0);
+    expect(products).toHaveLength(1);
   });
 });

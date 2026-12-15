@@ -165,6 +165,8 @@ export function formatCopySummaryText(summary: CopyToShopSummary): string {
   return `${parts.join(" · ")}.`;
 }
 
+const CLONE_BATCH_SIZE = 200;
+
 /** Clones selected products to the target shop and optionally enqueues follow-up jobs. */
 export async function executeCopyToShop({
   workspaceId,
@@ -175,45 +177,72 @@ export async function executeCopyToShop({
   queueFlowPrompts,
   fetchImpl = fetch,
 }: ExecuteCopyToShopParams): Promise<ExecuteCopyToShopOutcome> {
-  const cloneRes = await fetchImpl(
-    `/api/workspaces/${workspaceId}/products/clone`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sourceProductIds,
-        targetShopProfileId,
-      }),
-    }
-  );
-
-  const cloneBody = (await cloneRes.json().catch(() => null)) as
-    | (Partial<CloneProductsToShopResult> & {
-        error?: string;
-        code?: string;
-        trashUrl?: string | null;
-      })
-    | null;
-
-  if (cloneRes.status === 507 || cloneBody?.code === "STORAGE_FULL") {
-    return {
-      kind: "storage_full",
-      message:
-        cloneBody?.error ||
-        "Storage full. Empty Trash or delete old products to free space.",
-      trashUrl: cloneBody?.trashUrl ?? TRASH_URL,
-    };
-  }
-
-  if (!cloneRes.ok || !cloneBody) {
+  if (sourceProductIds.length === 0) {
     return {
       kind: "error",
-      message: cloneBody?.error || `Copy failed (${cloneRes.status})`,
+      message: "Select at least 1 product to copy",
     };
   }
 
-  const copied = Array.isArray(cloneBody.copied) ? cloneBody.copied : [];
-  const skipped = Array.isArray(cloneBody.skipped) ? cloneBody.skipped : [];
+  const copied: CopiedProductResult[] = [];
+  const skipped: SkippedProductResult[] = [];
+  let resolvedTargetShopId = targetShopProfileId;
+  let resolvedTargetShopName = "";
+  let copiedCount = 0;
+  let skippedCount = 0;
+  let skippedInTrashCount = 0;
+
+  for (let i = 0; i < sourceProductIds.length; i += CLONE_BATCH_SIZE) {
+    const chunk = sourceProductIds.slice(i, i + CLONE_BATCH_SIZE);
+    const cloneRes = await fetchImpl(
+      `/api/workspaces/${workspaceId}/products/clone`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sourceProductIds: chunk,
+          targetShopProfileId,
+        }),
+      }
+    );
+
+    const cloneBody = (await cloneRes.json().catch(() => null)) as
+      | (Partial<CloneProductsToShopResult> & {
+          error?: string;
+          code?: string;
+          trashUrl?: string | null;
+        })
+      | null;
+
+    if (cloneRes.status === 507 || cloneBody?.code === "STORAGE_FULL") {
+      return {
+        kind: "storage_full",
+        message:
+          cloneBody?.error ||
+          "Storage full. Empty Trash or delete old products to free space.",
+        trashUrl: cloneBody?.trashUrl ?? TRASH_URL,
+      };
+    }
+
+    if (!cloneRes.ok || !cloneBody) {
+      return {
+        kind: "error",
+        message: cloneBody?.error || `Copy failed (${cloneRes.status})`,
+      };
+    }
+
+    const chunkCopied = Array.isArray(cloneBody.copied) ? cloneBody.copied : [];
+    const chunkSkipped = Array.isArray(cloneBody.skipped) ? cloneBody.skipped : [];
+    copied.push(...chunkCopied);
+    skipped.push(...chunkSkipped);
+    resolvedTargetShopId = cloneBody.targetShopProfileId ?? resolvedTargetShopId;
+    resolvedTargetShopName = cloneBody.targetShopName ?? resolvedTargetShopName;
+    copiedCount += cloneBody.copiedCount ?? chunkCopied.length;
+    skippedCount += cloneBody.skippedCount ?? chunkSkipped.length;
+    skippedInTrashCount +=
+      cloneBody.skippedInTrashCount ??
+      chunkSkipped.filter((s) => s.inTrash).length;
+  }
 
   let queuedCopywritingCount = 0;
   let queuedFlowPromptsCount = 0;
@@ -270,13 +299,11 @@ export async function executeCopyToShop({
   return {
     kind: "completed",
     summary: {
-      targetShopProfileId: cloneBody.targetShopProfileId ?? targetShopProfileId,
-      targetShopName: cloneBody.targetShopName ?? "",
-      copiedCount: cloneBody.copiedCount ?? copied.length,
-      skippedCount: cloneBody.skippedCount ?? skipped.length,
-      skippedInTrashCount:
-        cloneBody.skippedInTrashCount ??
-        skipped.filter((s) => s.inTrash).length,
+      targetShopProfileId: resolvedTargetShopId,
+      targetShopName: resolvedTargetShopName,
+      copiedCount,
+      skippedCount,
+      skippedInTrashCount,
       queuedCopywritingCount,
       queuedFlowPromptsCount,
       queueFailedCount,

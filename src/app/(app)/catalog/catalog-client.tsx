@@ -266,6 +266,10 @@ export function CatalogClientView({
   }, [currentStatus]);
 
   useEffect(() => {
+    setCopySummary(null);
+  }, [shopProfileId]);
+
+  useEffect(() => {
     setBatchMode(
       resolveDefaultBatchMode(copywritingMode, scenesEnabled, cloudCopyEnabled)
     );
@@ -2205,8 +2209,19 @@ export function CatalogClientView({
           onDismiss={() => setCopySummary(null)}
           onSwitchShop={(summary) => {
             startShopSwitchTransition(async () => {
-              await setActiveShop(summary.targetShopProfileId);
-              router.refresh();
+              try {
+                await setActiveShop(summary.targetShopProfileId);
+                setCopySummary(null);
+                router.refresh();
+              } catch (err) {
+                console.error("Failed to switch active shop:", err);
+                showToast({
+                  tone: "error",
+                  title: `Failed to switch to ${summary.targetShopName}`,
+                  detail:
+                    err instanceof Error ? err.message : "Please try again.",
+                });
+              }
             });
           }}
         />

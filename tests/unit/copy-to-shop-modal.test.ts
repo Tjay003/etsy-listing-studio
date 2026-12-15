@@ -453,6 +453,125 @@ describe("executeCopyToShop network & auto-queue behavior", () => {
       body: { mode: "cloud" },
     });
   });
+
+  it("chunks >200 sourceProductIds into <=200 batches, aggregates counts, and aborts on STORAGE_FULL", async () => {
+    const ids = Array.from({ length: 450 }, (_, i) => `prod-${i + 1}`);
+    const batchSizes: number[] = [];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      if (url.endsWith("/products/clone")) {
+        const chunk: string[] = body.sourceProductIds;
+        batchSizes.push(chunk.length);
+        const batchNum = batchSizes.length;
+        return new Response(
+          JSON.stringify({
+            targetShopProfileId: SHOP_B.id,
+            targetShopName: SHOP_B.shop_name,
+            copied: chunk.slice(0, 1).map((id) => ({
+              sourceProductId: id,
+              targetProductId: `clone-${id}`,
+              title: `Item ${id}`,
+              itemNumber: batchNum,
+              itemNumberFormatted: `#00${batchNum}`,
+              productGroupId: `grp-${batchNum}`,
+            })),
+            skipped:
+              batchNum === 2
+                ? [
+                    {
+                      sourceProductId: chunk[1],
+                      title: "Trashed",
+                      targetProductId: "existing-trash",
+                      reason: "in_trash",
+                      inTrash: true,
+                      targetStatus: "draft",
+                    },
+                  ]
+                : [],
+            copiedCount: chunk.length - (batchNum === 2 ? 1 : 0),
+            skippedCount: batchNum === 2 ? 1 : 0,
+            skippedInTrashCount: batchNum === 2 ? 1 : 0,
+          }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    });
+
+    const outcome = await executeCopyToShop({
+      workspaceId: "ws-1",
+      targetShopProfileId: SHOP_B.id,
+      sourceProductIds: ids,
+      copywritingMode: "cli_queue",
+      queueCopywriting: false,
+      queueFlowPrompts: false,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+
+    expect(batchSizes).toEqual([200, 200, 50]);
+    expect(outcome).toMatchObject({
+      kind: "completed",
+      summary: {
+        targetShopProfileId: SHOP_B.id,
+        targetShopName: SHOP_B.shop_name,
+        copiedCount: 449,
+        skippedCount: 1,
+        skippedInTrashCount: 1,
+      },
+    });
+    if (outcome.kind === "completed") {
+      expect(outcome.summary.copied).toHaveLength(3);
+      expect(outcome.summary.skipped).toHaveLength(1);
+    }
+
+    // Immediate abort on STORAGE_FULL in batch 2 (does not call batch 3 or job endpoints)
+    let abortCalls = 0;
+    const abortFetch = vi.fn(async () => {
+      abortCalls += 1;
+      if (abortCalls === 2) {
+        return new Response(
+          JSON.stringify({ error: "Storage full", code: "STORAGE_FULL" }),
+          { status: 507 }
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          targetShopProfileId: SHOP_B.id,
+          targetShopName: SHOP_B.shop_name,
+          copied: [
+            {
+              sourceProductId: "prod-1",
+              targetProductId: "clone-1",
+              title: "Item 1",
+              itemNumber: 1,
+              itemNumberFormatted: "#001",
+              productGroupId: "grp-1",
+            },
+          ],
+          skipped: [],
+          copiedCount: 1,
+          skippedCount: 0,
+          skippedInTrashCount: 0,
+        }),
+        { status: 200 }
+      );
+    });
+
+    const abortOutcome = await executeCopyToShop({
+      workspaceId: "ws-1",
+      targetShopProfileId: SHOP_B.id,
+      sourceProductIds: ids,
+      copywritingMode: "cli_queue",
+      queueCopywriting: true,
+      queueFlowPrompts: true,
+      fetchImpl: abortFetch as unknown as typeof fetch,
+    });
+
+    expect(abortCalls).toBe(2);
+    expect(abortOutcome.kind).toBe("storage_full");
+  });
 });
 
 describe("Catalog & Studio Copy to Shop wiring", () => {

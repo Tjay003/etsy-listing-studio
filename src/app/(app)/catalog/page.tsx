@@ -42,12 +42,17 @@ export default async function CatalogPage(
     loadCatalogProductStatus(db, workspace.id, activeShop.id),
   ]);
 
-  const siblingShopsByProduct = await loadCatalogSiblingShops(db, {
-    workspaceId: workspace.id,
-    activeShopProfileId: activeShop.id,
-    products,
-    shopProfiles,
-  });
+  let siblingShopsByProduct: Record<string, string[]> = {};
+  try {
+    siblingShopsByProduct = await loadCatalogSiblingShops(db, {
+      workspaceId: workspace.id,
+      activeShopProfileId: activeShop.id,
+      products,
+      shopProfiles,
+    });
+  } catch (err) {
+    console.warn("[catalog] failed to load sibling shops:", err);
+  }
 
   const pipelineCounts: Record<string, number> = {
     draft: 0,

@@ -1,4 +1,5 @@
 import {
+  fenceSiblingData,
   fenceSupplierData,
   sanitizeUntrusted,
   SUPPLIER_DESCRIPTION_MAX,
@@ -317,14 +318,11 @@ export function buildScenePromptPackInstruction(params: {
   const siblingScenes = (params.siblingScenes ?? []).slice(0, MAX_SIBLING_SHOPS);
   let siblingScenesBlock = "";
   if (siblingScenes.length > 0) {
-    const siblingLines = [
-      "DIFFERENTIATE FROM SIBLING SHOP SCENES (soft visual differentiation — keep target Shop Scene Design Theme and Scene Slots primary):",
-      "Vary camera angles, room architecture, surfaces, lighting mood, props, and staging from the sibling shop scenes below so each storefront feels visually distinct while keeping product geometry and specs accurate.",
-    ];
+    const siblingDataLines: string[] = [];
     for (const sib of siblingScenes) {
-      siblingLines.push(`- Sibling Shop: ${sanitizeUntrusted(sib.shopName || "Sibling Shop", 80)}`);
+      siblingDataLines.push(`- Sibling Shop: ${sanitizeUntrusted(sib.shopName || "Sibling Shop", 80)}`);
       if (sib.flowPromptExcerpt) {
-        siblingLines.push(`  Flow Prompt Excerpt: ${sanitizeUntrusted(sib.flowPromptExcerpt, 220)}`);
+        siblingDataLines.push(`  Flow Prompt Excerpt: ${sanitizeUntrusted(sib.flowPromptExcerpt, 220)}`);
       }
       if (sib.slotSummaries && sib.slotSummaries.length > 0) {
         const cleanSlots = sib.slotSummaries
@@ -332,11 +330,15 @@ export function buildScenePromptPackInstruction(params: {
           .map((slot) => sanitizeUntrusted(slot, 110))
           .filter(Boolean);
         if (cleanSlots.length > 0) {
-          siblingLines.push(`  Scene Slots: ${cleanSlots.join(" | ")}`);
+          siblingDataLines.push(`  Scene Slots: ${cleanSlots.join(" | ")}`);
         }
       }
     }
-    siblingScenesBlock = siblingLines.join("\n");
+    siblingScenesBlock = [
+      "DIFFERENTIATE FROM SIBLING SHOP SCENES (soft visual differentiation — keep target Shop Scene Design Theme and Scene Slots primary):",
+      "Vary camera angles, room architecture, surfaces, lighting mood, props, and staging from the sibling shop scenes below so each storefront feels visually distinct while keeping product geometry and specs accurate.",
+      fenceSiblingData(siblingDataLines.join("\n")),
+    ].join("\n");
   }
   const effectiveSlots = resolveEffectiveSceneSlots(params.sceneSlots);
   const slotLines = effectiveSlots.map((slot, idx) => {
@@ -1195,6 +1197,7 @@ async function runCloudScenePlanning(
     const { data: shop } = await db
       .from("shop_profiles")
       .select("brand_profile, scene_design_theme, scene_slots")
+      .eq("workspace_id", workspaceId)
       .eq("id", String(product.shop_profile_id))
       .maybeSingle();
     brandProfile = (shop?.brand_profile as string | null) ?? null;

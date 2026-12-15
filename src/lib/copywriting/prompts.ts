@@ -1,4 +1,5 @@
 import {
+  fenceSiblingData,
   fenceSupplierData,
   sanitizeUntrusted,
   SUPPLIER_DESCRIPTION_MAX,
@@ -163,10 +164,11 @@ export function buildCopywritingPrompt(params: {
     parts.push(
       `Do NOT reuse sibling titles, opening hooks, or tag lists verbatim. Natural, unavoidable factual product nouns and confirmed specs (such as material, dimensions, or product type) may overlap.`
     );
+    const siblingLines: string[] = [];
     for (const sibling of siblingDrafts) {
-      parts.push(`- Sibling Shop: ${sanitizeUntrusted(sibling.shopName || "Sibling Shop", 80)}`);
+      siblingLines.push(`- Sibling Shop: ${sanitizeUntrusted(sibling.shopName || "Sibling Shop", 80)}`);
       if (sibling.title) {
-        parts.push(`  Title: ${sanitizeUntrusted(sibling.title, 160)}`);
+        siblingLines.push(`  Title: ${sanitizeUntrusted(sibling.title, 160)}`);
       }
       if (sibling.tags && sibling.tags.length > 0) {
         const cleanTags = sibling.tags
@@ -174,15 +176,16 @@ export function buildCopywritingPrompt(params: {
           .map((tag) => sanitizeUntrusted(tag, 40))
           .filter(Boolean);
         if (cleanTags.length > 0) {
-          parts.push(`  Tags: ${cleanTags.join(", ")}`);
+          siblingLines.push(`  Tags: ${cleanTags.join(", ")}`);
         }
       }
       if (sibling.descriptionExcerpt) {
-        parts.push(
+        siblingLines.push(
           `  Opening Description Excerpt: ${sanitizeUntrusted(sibling.descriptionExcerpt, 240)}`
         );
       }
     }
+    parts.push(fenceSiblingData(siblingLines.join("\n")));
   }
 
   if (params.isTweak && params.parentDraft) {

@@ -1,9 +1,10 @@
 import type { Db } from "./errors";
-import { NotFoundError, ValidationError } from "./errors";
+import { NotFoundError, UnsupportedImageSourceError, ValidationError } from "./errors";
 import type { Database, Json } from "@/lib/database.types";
 import type { ProductImageRecord, SourceProductRecord } from "./ingest-service";
 import { getStorageService, type StorageService } from "./storage-service";
 import { assertWorkspaceHasRoom } from "./storage-quota-service";
+import { isKeyInProductPrefix } from "./storage-delete";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 
 const ID_LOOKUP_CHUNK = 100;
@@ -228,6 +229,9 @@ export async function cloneProductsToShop(
       imgs.sort((a, b) => a.sort_index - b.sort_index);
       for (const img of imgs) {
         if (img.storage_kind === "r2" && img.r2_key) {
+          if (!isKeyInProductPrefix(img.r2_key, workspaceId, src.id)) {
+            throw new UnsupportedImageSourceError("Storage key is outside this product");
+          }
           const stat = await storage.stat(img.r2_key);
           totalR2Bytes += stat?.size ?? 0;
         }
@@ -310,6 +314,9 @@ export async function cloneProductsToShop(
 
           for (const img of srcImages) {
             if (img.storage_kind === "r2" && img.r2_key) {
+              if (!isKeyInProductPrefix(img.r2_key, workspaceId, src.id)) {
+                throw new UnsupportedImageSourceError("Storage key is outside this product");
+              }
               const basename = r2Basename(img.r2_key);
               const body = await storage.download(img.r2_key);
               const newKey = `workspaces/${workspaceId}/products/${newProduct.id}/raw/${img.sort_index}_${basename}`;

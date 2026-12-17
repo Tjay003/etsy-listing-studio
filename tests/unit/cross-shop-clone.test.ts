@@ -33,6 +33,7 @@ interface ProductRow {
   title: string;
   supplier_price: string | null;
   quotation_price: string | null;
+  custom_listing_price?: string | null;
   specs: Record<string, unknown>;
   description_text: string;
   reference_image_id: string | null;
@@ -798,5 +799,32 @@ describe("cloneProductsToShop", () => {
     expect(downloadSpy).not.toHaveBeenCalled();
     expect(rpcCalls).toHaveLength(0);
     expect(products).toHaveLength(1);
+  });
+
+  it("preserves quotation_price and clears custom_listing_price to null when cloning", async () => {
+    const prodId = "60000000-0000-4000-8000-000000000009";
+    const prod = makeProduct({
+      id: prodId,
+      quotation_price: "$18.50",
+      custom_listing_price: "59.00",
+    });
+
+    const { db, products } = createMockDb({
+      shops: baseShops(),
+      products: [prod],
+      images: [],
+    });
+
+    const result = await cloneProductsToShop(db, {
+      workspaceId: WS_A,
+      sourceProductIds: [prodId],
+      targetShopProfileId: SHOP_B,
+      storage: new MemoryStorageService(),
+    });
+
+    expect(result.copied).toHaveLength(1);
+    const cloned = products.find((p) => p.id === result.copied[0].targetProductId)!;
+    expect(cloned.quotation_price).toBe("$18.50");
+    expect(cloned.custom_listing_price).toBeNull();
   });
 });

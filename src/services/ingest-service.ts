@@ -59,6 +59,7 @@ export interface SourceProductRecord {
   title: string;
   supplier_price: string | null;
   quotation_price: string | null;
+  custom_listing_price?: string | null;
   specs: Record<string, unknown>;
   description_text: string;
   reference_image_id: string | null;
@@ -751,7 +752,7 @@ export interface ListSourceProductsParams {
 }
 
 const SUMMARY_PRODUCT_COLUMNS =
-  "id, workspace_id, shop_profile_id, item_number, source_key, source_url, source_product_id, source_domain, title, supplier_price, quotation_price, reference_image_id, product_group_id, cloned_from_product_id, notes, status, edited_photos_ready, last_synced_at, trashed_at, created_at, product_images(*)";
+  "id, workspace_id, shop_profile_id, item_number, source_key, source_url, source_product_id, source_domain, title, supplier_price, quotation_price, custom_listing_price, reference_image_id, product_group_id, cloned_from_product_id, notes, status, edited_photos_ready, last_synced_at, trashed_at, created_at, product_images(*)";
 
 export async function listSourceProducts(
   db: Db,
@@ -882,6 +883,10 @@ export async function updateProduct(
   const allowedUpdates: Record<string, unknown> = {};
   if (patch.title !== undefined) allowedUpdates.title = patch.title;
   if (patch.quotation_price !== undefined) allowedUpdates.quotation_price = patch.quotation_price;
+  if (patch.custom_listing_price !== undefined) {
+    const trimmed = String(patch.custom_listing_price ?? "").trim();
+    allowedUpdates.custom_listing_price = trimmed === "" ? null : trimmed.slice(0, 64);
+  }
   if (patch.supplier_price !== undefined) allowedUpdates.supplier_price = patch.supplier_price;
   if (patch.status !== undefined) allowedUpdates.status = patch.status;
   if (patch.notes !== undefined) allowedUpdates.notes = patch.notes;

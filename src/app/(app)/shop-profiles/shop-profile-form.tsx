@@ -20,6 +20,11 @@ import {
 } from "@/lib/single-file-upload";
 import { StorageFullNotice } from "@/components/storage-full-notice";
 import { submitKeepingEdits } from "@/lib/submit-keeping-edits";
+import {
+  PRICING_ROUNDING_OPTIONS,
+  resolveListingPrice,
+  type PricingRounding,
+} from "@/lib/domain/pricing";
 
 function Save() {
   const { pending } = useFormStatus();
@@ -39,6 +44,12 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
     shop.scene_slots && shop.scene_slots.length > 0
       ? shop.scene_slots
       : DEFAULT_SCENE_SLOTS
+  );
+  const [markupMultiplier, setMarkupMultiplier] = useState<string>(
+    shop.pricing_markup_multiplier != null ? String(shop.pricing_markup_multiplier) : ""
+  );
+  const [pricingRounding, setPricingRounding] = useState<PricingRounding>(
+    (shop.pricing_rounding as PricingRounding) ?? "none"
   );
   const [analyzingTheme, setAnalyzingTheme] = useState(false);
   const [analyzingSlotId, setAnalyzingSlotId] = useState<string | null>(null);
@@ -61,8 +72,18 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
         ? shop.scene_slots
         : DEFAULT_SCENE_SLOTS
     );
+    setMarkupMultiplier(
+      shop.pricing_markup_multiplier != null ? String(shop.pricing_markup_multiplier) : ""
+    );
+    setPricingRounding((shop.pricing_rounding as PricingRounding) ?? "none");
     setAnalyzeError(null);
-  }, [shop.id, shop.scene_design_theme, shop.scene_slots]);
+  }, [
+    shop.id,
+    shop.scene_design_theme,
+    shop.scene_slots,
+    shop.pricing_markup_multiplier,
+    shop.pricing_rounding,
+  ]);
 
   async function analyzeFilesToTheme(selected: FileList): Promise<string> {
     if (selected.length > 4) {
@@ -222,6 +243,16 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
   }
 
   const enabledSlotCount = sceneSlots.filter((s) => s.enabled && s.label.trim()).length;
+  const parsedPreviewMultiplier =
+    markupMultiplier.trim() === "" ? null : Number(markupMultiplier);
+  const previewPrice = resolveListingPrice({
+    quotationPrice: "18.50",
+    markupMultiplier:
+      parsedPreviewMultiplier != null && Number.isFinite(parsedPreviewMultiplier) && parsedPreviewMultiplier > 0
+        ? parsedPreviewMultiplier
+        : null,
+    rounding: pricingRounding,
+  });
 
   return (
     <form action={action} onSubmit={submitKeepingEdits(action)} key={shop.id} className="card overflow-hidden">
@@ -543,6 +574,65 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
           <Link href="/sheets" className="text-sm font-bold text-accent hover:underline">
             Manage webhook on Sheets &amp; Export →
           </Link>
+        </div>
+
+        <div className="md:col-span-2 rounded-control border bg-bg-2 p-4 shadow-hard-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-ink">Automated Markup Pricing</h3>
+              <p className="text-xs text-muted">
+                Auto-calculates Sell Price from numeric supplier quotes without changing stored quotes.
+              </p>
+            </div>
+            <span className="font-mono text-xs text-ink" data-testid="pricing-rule-preview">
+              {previewPrice
+                ? `$18.50 quote → $${previewPrice.formatted} sell price`
+                : "No markup rule — sell price stays blank unless overridden"}
+            </span>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="pricing_markup_multiplier" className="label">
+                Markup multiplier
+              </label>
+              <input
+                id="pricing_markup_multiplier"
+                name="pricing_markup_multiplier"
+                type="number"
+                step="0.05"
+                min="0.01"
+                max="100"
+                value={markupMultiplier}
+                onChange={(e) => setMarkupMultiplier(e.target.value)}
+                placeholder="e.g. 2.5"
+                className="input font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor="pricing_rounding" className="label">
+                Rounding rule
+              </label>
+              <select
+                id="pricing_rounding"
+                name="pricing_rounding"
+                value={pricingRounding}
+                onChange={(e) => setPricingRounding(e.target.value as PricingRounding)}
+                className="input"
+              >
+                {PRICING_ROUNDING_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt === "none"
+                      ? "Exact (2 decimals)"
+                      : opt === "99"
+                        ? ".99 ending (e.g. $46.99)"
+                        : opt === "95"
+                          ? ".95 ending (e.g. $46.95)"
+                          : "Whole dollar (nearest integer)"}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
 
         <details className="group md:col-span-2 rounded-control border bg-bg-2 shadow-hard-sm">

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { APPS_SCRIPT_WEBHOOK_HINT, isAppsScriptWebhookUrl } from "@/lib/apps-script-webhook";
 import { type Db, NotFoundError } from "./errors";
 import { SceneSlotsSchema, type SceneSlotConfig } from "@/lib/scene-blueprint";
+import { PRICING_ROUNDING_OPTIONS, type PricingRounding } from "@/lib/domain/pricing";
 
 export interface ShopProfile {
   id: string;
@@ -19,6 +20,8 @@ export interface ShopProfile {
   google_sheets_webhook_url: string;
   scene_design_theme: string;
   scene_slots?: SceneSlotConfig[];
+  pricing_markup_multiplier?: number | null;
+  pricing_rounding?: PricingRounding;
   next_item_number: number;
   created_at: string;
 }
@@ -45,6 +48,13 @@ const shopProfileInput = z.object({
   google_sheets_webhook_url: webhookUrl,
   scene_design_theme: z.string().max(4000),
   scene_slots: SceneSlotsSchema.optional(),
+  pricing_markup_multiplier: z
+    .number()
+    .positive("Markup multiplier must be greater than 0")
+    .max(100, "Markup multiplier cannot exceed 100")
+    .nullable()
+    .optional(),
+  pricing_rounding: z.enum(PRICING_ROUNDING_OPTIONS).optional(),
   next_item_number: z.number().int().min(1),
 });
 

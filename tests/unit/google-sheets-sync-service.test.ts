@@ -122,6 +122,8 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
 
       // 11. Quotation Price
       expect(payload.quotation_price).toBe("24.00");
+      expect(payload.listing_price).toBe("");
+      expect(payload.listingPrice).toBe("");
 
       // 12. Folder Name
       expect(payload.folder_name).toBe("marble-swirl-case");
@@ -152,6 +154,35 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
         scenes: [],
       });
       expect(pubPayload.status).toBe("Published");
+    });
+
+    it("computes listing_price from shop markup + rounding and prefers custom_listing_price", () => {
+      const autoPayload = build13ColumnPayload({
+        product: { ...mockProduct, quotation_price: "$18.50", custom_listing_price: null },
+        shopProfile: {
+          ...mockShopProfile,
+          pricing_markup_multiplier: 2.5,
+          pricing_rounding: "99",
+        },
+        draft: mockDraft,
+        scenes: [],
+      });
+      expect(autoPayload.quotation_price).toBe("$18.50");
+      expect(autoPayload.listing_price).toBe("46.99");
+      expect(autoPayload.listingPrice).toBe("46.99");
+
+      const customPayload = build13ColumnPayload({
+        product: { ...mockProduct, quotation_price: "$18.50", custom_listing_price: "59.00" },
+        shopProfile: {
+          ...mockShopProfile,
+          pricing_markup_multiplier: 2.5,
+          pricing_rounding: "99",
+        },
+        draft: mockDraft,
+        scenes: [],
+      });
+      expect(customPayload.listing_price).toBe("59.00");
+      expect(customPayload.listingPrice).toBe("59.00");
     });
   });
 

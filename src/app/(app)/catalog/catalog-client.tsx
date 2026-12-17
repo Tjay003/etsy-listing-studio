@@ -67,6 +67,11 @@ import { runPool } from "@/lib/run-pool";
 import { TRASH_RETENTION_DAYS } from "@/lib/trash-retention";
 import { ensureOk, summarizeBatch } from "@/lib/batch-summary";
 import { LISTING_EXPORT_MAX_ROWS, listingExportToast } from "@/lib/export/listing-export";
+import {
+  formatPricingRuleSummary,
+  resolveListingPrice,
+  type PricingRounding,
+} from "@/lib/domain/pricing";
 
 /** Batch actions send at most this many requests at once. */
 const BATCH_CONCURRENCY = 3;
@@ -106,6 +111,7 @@ export function CatalogClientView({
   workspaceId,
   shopProfileId,
   shopProfiles = [],
+  activeShopPricing = { markupMultiplier: null, rounding: "none" },
   nextItemNumber,
   products: initialProducts,
   pipelineCounts,
@@ -128,6 +134,7 @@ export function CatalogClientView({
   workspaceId: string;
   shopProfileId: string;
   shopProfiles?: CopyToShopProfileOption[];
+  activeShopPricing?: { markupMultiplier: number | null; rounding: PricingRounding };
   nextItemNumber: number;
   products: ProductWithDetails[];
   pipelineCounts: Record<string, number>;
@@ -175,6 +182,8 @@ export function CatalogClientView({
   const [isClearingHistory, setIsClearingHistory] = useState(false);
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [priceInput, setPriceInput] = useState("");
+  const [editingSellPriceId, setEditingSellPriceId] = useState<string | null>(null);
+  const [sellPriceInput, setSellPriceInput] = useState("");
   const [detailsProductId, setDetailsProductId] = useState<string | null>(null);
   const [copyStatusMap, setCopyStatusMap] = useState<
     Record<string, ProductCopyStatus>
@@ -804,6 +813,66 @@ export function CatalogClientView({
       showToast({
         tone: "error",
         title: `Failed to save price on ${itemLabel}`,
+        detail: "Reverted to previous value.",
+      });
+    }
+  }
+
+  async function handleSaveCustomPrice(productId: string, rawNextPrice: string | null) {
+    const target = products.find((item) => item.id === productId);
+    const previousCustomPrice = target?.custom_listing_price ?? null;
+    const nextCustomPrice = rawNextPrice?.trim() || null;
+    const itemLabel = target?.itemNumberFormatted || "product";
+
+    setEditingSellPriceId(null);
+    setProducts((prev) =>
+      prev.map((item) =>
+        item.id === productId ? { ...item, custom_listing_price: nextCustomPrice } : item
+      )
+    );
+    showToast({
+      tone: "ok",
+      title: nextCustomPrice
+        ? `Set custom sell price ${nextCustomPrice} on ${itemLabel}`
+        : `Reset sell price to Auto on ${itemLabel}`,
+    });
+
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${productId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ custom_listing_price: nextCustomPrice }),
+        }
+      );
+      if (!res.ok) {
+        throw new Error("Save sell price failed");
+      }
+      const data = await res.json().catch(() => ({}));
+      startTransition(() => {
+        router.refresh();
+      });
+      if (data?.sheetResync === true) {
+        void resyncSheetRow(workspaceId, productId).then((result) => {
+          showToast(sheetResyncToast(result));
+          startTransition(() => {
+            router.refresh();
+          });
+        });
+      }
+    } catch (err) {
+      console.error("Save sell price failed:", err);
+      setProducts((prev) =>
+        prev.map((item) =>
+          item.id === productId
+            ? { ...item, custom_listing_price: previousCustomPrice }
+            : item
+        )
+      );
+      showToast({
+        tone: "error",
+        title: `Failed to save sell price on ${itemLabel}`,
         detail: "Reverted to previous value.",
       });
     }
@@ -1687,12 +1756,28 @@ export function CatalogClientView({
           <h1 className="font-display text-3xl font-bold tracking-tight">
             Catalog & Ingest
           </h1>
-          <span className="text-sm text-muted">
-            {totalProducts} source products in Shop · next item{" "}
-            <span className="font-mono font-semibold text-ink">
-              #{String(nextItemNumber).padStart(3, "0")}
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            <span>
+              {totalProducts} source products in Shop · next item{" "}
+              <span className="font-mono font-semibold text-ink">
+                #{String(nextItemNumber).padStart(3, "0")}
+              </span>
             </span>
-          </span>
+            <Link
+              href="/shop-profiles"
+              data-testid="catalog-pricing-pill"
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-bg-2 px-2.5 py-0.5 text-xs font-semibold text-ink transition hover:bg-card whitespace-nowrap"
+              title="Configure shop markup pricing rule"
+            >
+              {(() => {
+                const summary = formatPricingRuleSummary(
+                  activeShopPricing.markupMultiplier,
+                  activeShopPricing.rounding
+                );
+                return summary ? `Pricing: ${summary}` : "Set markup pricing";
+              })()}
+            </Link>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -2415,7 +2500,7 @@ export function CatalogClientView({
                         );
                       })()}
 
-                      <div className="ml-auto flex items-center">
+                      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                         {editingPriceId === p.id ? (
                           <div className="flex items-center gap-1">
                             <input
@@ -2450,9 +2535,89 @@ export function CatalogClientView({
                             }}
                             className="whitespace-nowrap font-mono text-xs font-semibold text-accent-text hover:underline"
                           >
-                            {p.quotation_price || "+ Add Price"}
+                            {p.quotation_price ? `Quote: ${p.quotation_price}` : "+ Add Price"}
                           </button>
                         )}
+
+                        {(() => {
+                          const resolved = resolveListingPrice({
+                            quotationPrice: p.quotation_price,
+                            customListingPrice: p.custom_listing_price,
+                            markupMultiplier: activeShopPricing.markupMultiplier,
+                            rounding: activeShopPricing.rounding,
+                          });
+                          if (editingSellPriceId === p.id) {
+                            return (
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  value={sellPriceInput}
+                                  onChange={(e) => setSellPriceInput(e.target.value)}
+                                  className="w-20 rounded border border-line px-1.5 py-0.5 font-mono text-xs"
+                                  placeholder="Sell price"
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleSaveCustomPrice(p.id, sellPriceInput)
+                                  }
+                                  className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
+                                >
+                                  ✓
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingSellPriceId(null)}
+                                  className="text-xs text-muted"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            );
+                          }
+                          const formattedSell = resolved
+                            ? /^[$€£]/.test(resolved.formatted)
+                              ? resolved.formatted
+                              : `$${resolved.formatted}`
+                            : null;
+                          return (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSellPriceId(p.id);
+                                  setSellPriceInput(p.custom_listing_price || "");
+                                }}
+                                className="whitespace-nowrap font-mono text-xs font-semibold text-ink hover:underline"
+                              >
+                                {formattedSell ? `Sell: ${formattedSell}` : "+ Custom Sell"}
+                              </button>
+                              {resolved && (
+                                <span
+                                  className={`rounded border border-line px-1.5 py-0.5 text-[10px] font-bold ${
+                                    resolved.source === "custom"
+                                      ? "bg-accent-soft text-ink"
+                                      : "bg-bg-2 text-muted"
+                                  }`}
+                                >
+                                  {resolved.source === "custom" ? "Custom" : "Auto"}
+                                </span>
+                              )}
+                              {resolved?.source === "custom" && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveCustomPrice(p.id, null)}
+                                  className="text-muted hover:text-ink"
+                                  title="Reset to Auto"
+                                  aria-label="Reset to Auto"
+                                >
+                                  <RotateCcw size={12} />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -2462,8 +2627,8 @@ export function CatalogClientView({
           )}
         </div>
 
-        {/* Desktop Table (>= 1280px, fits inside ~968px with zero horizontal scroll) */}
-        <div className="hidden xl:block">
+        {/* Desktop Table (>= 1280px, overflow-x-auto prevents clipping) */}
+        <div className="hidden xl:block overflow-x-auto">
           <table className="w-full table-auto border-collapse text-left text-sm">
             <thead>
               <tr className="border-b-2 border-line bg-bg-2 text-xs font-semibold text-muted">
@@ -2481,13 +2646,14 @@ export function CatalogClientView({
                 <th className="px-2 py-2.5 whitespace-nowrap">COPY</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">SCENES</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">QUOTATION</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">SELL PRICE</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap">ACTIONS</th>
               </tr>
             </thead>
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-12 text-center text-muted">
+                  <td colSpan={9} className="p-12 text-center text-muted">
                     No products found. Paste AliExpress URLs or drop raw supplier
                     photos to begin.
                   </td>
@@ -2629,6 +2795,94 @@ export function CatalogClientView({
                             {p.quotation_price || "+ Add Price"}
                           </button>
                         )}
+                      </td>
+
+                      {/* Sell Price (Auto or Custom Override) */}
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        {(() => {
+                          const resolved = resolveListingPrice({
+                            quotationPrice: p.quotation_price,
+                            customListingPrice: p.custom_listing_price,
+                            markupMultiplier: activeShopPricing.markupMultiplier,
+                            rounding: activeShopPricing.rounding,
+                          });
+                          if (editingSellPriceId === p.id) {
+                            return (
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  value={sellPriceInput}
+                                  onChange={(e) => setSellPriceInput(e.target.value)}
+                                  className="w-20 rounded border border-line px-1.5 py-0.5 text-xs font-mono"
+                                  placeholder="Sell price"
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleSaveCustomPrice(p.id, sellPriceInput)
+                                  }
+                                  className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
+                                >
+                                  ✓
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingSellPriceId(null)}
+                                  className="text-xs text-muted"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            );
+                          }
+                          const formattedSell = resolved
+                            ? /^[$€£]/.test(resolved.formatted)
+                              ? resolved.formatted
+                              : `$${resolved.formatted}`
+                            : null;
+                          return (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSellPriceId(p.id);
+                                  setSellPriceInput(p.custom_listing_price || "");
+                                }}
+                                className="whitespace-nowrap font-mono text-xs font-semibold text-ink hover:underline"
+                                title={
+                                  resolved
+                                    ? "Click to set a custom sell price override"
+                                    : "Set custom sell price"
+                                }
+                              >
+                                {formattedSell || "+ Custom"}
+                              </button>
+                              {resolved && (
+                                <span
+                                  className={`rounded border border-line px-1.5 py-0.5 text-[10px] font-bold ${
+                                    resolved.source === "custom"
+                                      ? "bg-accent-soft text-ink"
+                                      : "bg-bg-2 text-muted"
+                                  }`}
+                                >
+                                  {resolved.source === "custom" ? "Custom" : "Auto"}
+                                </span>
+                              )}
+                              {resolved?.source === "custom" && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleSaveCustomPrice(p.id, null)}
+                                  className="text-muted hover:text-ink"
+                                  title="Reset to Auto"
+                                  aria-label="Reset to Auto"
+                                >
+                                  <RotateCcw size={12} />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       {/* Actions */}

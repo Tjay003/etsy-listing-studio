@@ -65,7 +65,8 @@ export async function PATCH(
     }
 
     // A price change on a listing already in the sheet re-sends its row.
-    const priceSent = body.quotation_price !== undefined;
+    const priceSent =
+      body.quotation_price !== undefined || body.custom_listing_price !== undefined;
     const before = priceSent
       ? await readSheetSyncState(authCtx.client, params.workspaceId, params.productId)
       : null;
@@ -78,7 +79,11 @@ export async function PATCH(
     );
 
     let sheetResync = false;
-    if (before && normalizeSheetPrice(updated.quotation_price) !== before.quotationPrice) {
+    const priceChanged =
+      before != null &&
+      (normalizeSheetPrice(updated.quotation_price) !== before.quotationPrice ||
+        normalizeSheetPrice(updated.custom_listing_price) !== before.customListingPrice);
+    if (priceChanged) {
       sheetResync = shouldResyncSheetRow({
         wasSynced: Boolean(before.lastSyncedAt),
         hasApprovedDraft: before.hasApprovedDraft,

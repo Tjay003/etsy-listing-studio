@@ -1,6 +1,7 @@
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 import { galleryFileName, orderGalleryPhotos, sceneLabel } from "@/lib/domain/photo-order";
 import { resolveAltText } from "@/lib/domain/alt-text";
+import { resolveExportPrice, type PricingRounding } from "@/lib/domain/pricing";
 import type { ListingExportRow } from "@/lib/export/listing-export";
 
 export interface ListingExportProduct {
@@ -172,8 +173,8 @@ export async function buildListingExportData(
   const { data: products, error } = await client
     .from("source_products")
     .select(
-      `id, item_number, source_key, title, description_text, quotation_price,
-       shop_profile:shop_profiles!source_products_shop_profile_id_fkey(shop_name)`
+      `id, item_number, source_key, title, description_text, quotation_price, custom_listing_price,
+       shop_profile:shop_profiles!source_products_shop_profile_id_fkey(shop_name, pricing_markup_multiplier, pricing_rounding)`
     )
     .eq("workspace_id", workspaceId)
     .is("trashed_at", null)
@@ -203,7 +204,12 @@ export async function buildListingExportData(
       title,
       description: draft?.description || product.description_text || "",
       tags: Array.isArray(draft?.tags) ? draft.tags : [],
-      price: product.quotation_price || "",
+      price: resolveExportPrice({
+        quotationPrice: product.quotation_price,
+        customListingPrice: product.custom_listing_price,
+        markupMultiplier: product.shop_profile?.pricing_markup_multiplier ?? null,
+        rounding: (product.shop_profile?.pricing_rounding as PricingRounding | undefined) ?? "none",
+      }),
       category: draft?.category || "",
       copyApproved: draft?.review_status === "approved",
       shopName: product.shop_profile?.shop_name || "",

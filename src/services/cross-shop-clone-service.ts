@@ -283,6 +283,7 @@ export async function cloneProductsToShop(
           title: src.title,
           supplier_price: src.supplier_price,
           quotation_price: src.quotation_price,
+          custom_listing_price: null,
           specs: (src.specs ?? {}) as NonNullable<Json>,
           description_text: src.description_text ?? "",
           notes: src.notes ?? "",

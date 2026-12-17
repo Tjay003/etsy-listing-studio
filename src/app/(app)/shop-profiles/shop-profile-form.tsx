@@ -600,7 +600,7 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
                 id="pricing_markup_multiplier"
                 name="pricing_markup_multiplier"
                 type="number"
-                step="0.05"
+                step="0.01"
                 min="0.01"
                 max="100"
                 value={markupMultiplier}

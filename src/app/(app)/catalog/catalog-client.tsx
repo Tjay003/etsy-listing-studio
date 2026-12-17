@@ -72,13 +72,27 @@ import {
   resolveListingPrice,
   type PricingRounding,
 } from "@/lib/domain/pricing";
+import {
+  isProductListed,
+  planBulkListedUpdates,
+  resolveListedToggleStatus,
+} from "@/lib/domain/listed-status";
 
 /** Batch actions send at most this many requests at once. */
 const BATCH_CONCURRENCY = 3;
 
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
+  hasApprovedDraft?: boolean;
   latestJob: JobRecord | null;
+}
+
+function productHasApprovedDraft(
+  entry: ProductCopyStatus | undefined
+): boolean {
+  return (
+    entry?.hasApprovedDraft ?? entry?.latestDraft?.review_status === "approved"
+  );
 }
 
 export interface ProductSceneStatus {
@@ -162,6 +176,10 @@ export function CatalogClientView({
   const [pendingTrashIds, setPendingTrashIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [pendingListedIds, setPendingListedIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [isBulkUpdatingListed, setIsBulkUpdatingListed] = useState(false);
   const [activeStatus, setActiveStatus] = useState(currentStatus);
   const [search, setSearch] = useState(initialSearch);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -715,6 +733,172 @@ export function CatalogClientView({
       setPendingTrashIds((prev) => {
         const next = new Set(prev);
         next.delete(product.id);
+        return next;
+      });
+    }
+  }
+
+  async function handleToggleListed(product: ProductWithDetails) {
+    if (product.trashed_at || pendingListedIds.has(product.id)) return;
+    const previousStatus = product.status;
+    const nextListed = !isProductListed(product.status);
+    const nextStatus = resolveListedToggleStatus({
+      nextListed,
+      hasApprovedDraft: productHasApprovedDraft(copyStatusMap[product.id]),
+    });
+
+    setPendingListedIds((prev) => {
+      const next = new Set(prev);
+      next.add(product.id);
+      return next;
+    });
+    setProducts((prev) =>
+      prev.map((item) =>
+        item.id === product.id ? { ...item, status: nextStatus } : item
+      )
+    );
+
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Listed status update failed");
+      }
+      showToast({
+        tone: "ok",
+        title: nextListed
+          ? `Marked ${product.itemNumberFormatted} as listed`
+          : `Unmarked ${product.itemNumberFormatted} as listed`,
+      });
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Listed toggle failed:", err);
+      setProducts((prev) =>
+        prev.map((item) =>
+          item.id === product.id ? { ...item, status: previousStatus } : item
+        )
+      );
+      showToast({
+        tone: "error",
+        title: `Failed to update ${product.itemNumberFormatted}`,
+        detail:
+          err instanceof Error
+            ? err.message
+            : "Restored row to its previous state.",
+      });
+    } finally {
+      setPendingListedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(product.id);
+        return next;
+      });
+    }
+  }
+
+  async function handleBulkSetListed(nextListed: boolean) {
+    if (isBulkUpdatingListed) return;
+    const targets = planBulkListedUpdates(
+      products.map((p) => ({
+        id: p.id,
+        status: p.status,
+        trashed_at: p.trashed_at,
+        hasApprovedDraft: productHasApprovedDraft(copyStatusMap[p.id]),
+      })),
+      selectedIds,
+      nextListed
+    );
+    if (targets.length === 0) return;
+
+    const targetMap = new Map(targets.map((t) => [t.id, t]));
+    setIsBulkUpdatingListed(true);
+    setPendingListedIds((prev) => {
+      const next = new Set(prev);
+      for (const t of targets) next.add(t.id);
+      return next;
+    });
+    setProducts((prev) =>
+      prev.map((item) => {
+        const target = targetMap.get(item.id);
+        return target ? { ...item, status: target.nextStatus } : item;
+      })
+    );
+
+    try {
+      const results = await runPool(targets, BATCH_CONCURRENCY, (target) =>
+        fetch(`/api/workspaces/${workspaceId}/products/${target.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: target.nextStatus }),
+        }).then(ensureOk)
+      );
+
+      const rollbackById = new Map<string, ProductWithDetails["status"]>();
+      results.forEach((result, index) => {
+        if (result.status === "rejected") {
+          const target = targets[index];
+          if (target.previousStatus != null) {
+            rollbackById.set(target.id, target.previousStatus);
+          }
+        }
+      });
+
+      if (rollbackById.size > 0) {
+        setProducts((prev) =>
+          prev.map((item) =>
+            rollbackById.has(item.id)
+              ? { ...item, status: rollbackById.get(item.id)! }
+              : item
+          )
+        );
+      }
+
+      const summary = summarizeBatch(results, {
+        ok: (n) =>
+          nextListed
+            ? `Marked ${n} product(s) as listed`
+            : `Marked ${n} product(s) as unlisted`,
+        failed: nextListed ? "Mark listed failed" : "Mark unlisted failed",
+      });
+
+      showToast({
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail,
+      });
+
+      setSelectedIds((prev) => prev.filter((id) => rollbackById.has(id)));
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Bulk listed update failed:", err);
+      setProducts((prev) =>
+        prev.map((item) => {
+          const target = targetMap.get(item.id);
+          return target && target.previousStatus != null
+            ? { ...item, status: target.previousStatus }
+            : item;
+        })
+      );
+      showToast({
+        tone: "error",
+        title: nextListed ? "Mark listed failed" : "Mark unlisted failed",
+        detail: "Restored selected products to their previous state.",
+      });
+    } finally {
+      setIsBulkUpdatingListed(false);
+      setPendingListedIds((prev) => {
+        const next = new Set(prev);
+        for (const t of targets) next.delete(t.id);
         return next;
       });
     }
@@ -2216,6 +2400,29 @@ export function CatalogClientView({
                 </>
               )}
 
+              {activeStatus !== "trashed" && selectedCount > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkSetListed(true)}
+                    disabled={isBulkUpdatingListed}
+                    className="btn-secondary min-h-[36px] px-3 text-xs focus-ring"
+                  >
+                    <Check size={14} aria-hidden="true" />
+                    <span>Mark Listed</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkSetListed(false)}
+                    disabled={isBulkUpdatingListed}
+                    className="btn-secondary min-h-[36px] px-3 text-xs focus-ring"
+                  >
+                    <X size={14} aria-hidden="true" />
+                    <span>Mark Unlisted</span>
+                  </button>
+                </>
+              )}
+
               {activeStatus !== "trashed" && (
                 <button
                   type="button"
@@ -2499,6 +2706,21 @@ export function CatalogClientView({
                           </span>
                         );
                       })()}
+                      {!isTrashed && (
+                        <SelectCheckbox
+                          checked={isProductListed(p.status)}
+                          disabled={pendingListedIds.has(p.id)}
+                          onToggle={() => void handleToggleListed(p)}
+                          label={`Mark ${p.itemNumberFormatted} listed`}
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                            isProductListed(p.status)
+                              ? "border-line bg-ok-bg text-ok-fg"
+                              : "border-hair bg-bg-2"
+                          }`}
+                        >
+                          <span>Listed</span>
+                        </SelectCheckbox>
+                      )}
 
                       <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                         {editingPriceId === p.id ? (
@@ -2647,13 +2869,14 @@ export function CatalogClientView({
                 <th className="px-2 py-2.5 whitespace-nowrap">SCENES</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">QUOTATION</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">SELL PRICE</th>
+                <th className="px-2 py-2.5 text-center whitespace-nowrap">LISTED</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap">ACTIONS</th>
               </tr>
             </thead>
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="p-12 text-center text-muted">
+                  <td colSpan={10} className="p-12 text-center text-muted">
                     No products found. Paste AliExpress URLs or drop raw supplier
                     photos to begin.
                   </td>
@@ -2883,6 +3106,26 @@ export function CatalogClientView({
                             </div>
                           );
                         })()}
+                      </td>
+
+                      {/* Listed */}
+                      <td className="px-2 py-2.5 text-center">
+                        <SelectCheckbox
+                          checked={isProductListed(p.status)}
+                          disabled={isTrashed || pendingListedIds.has(p.id)}
+                          onToggle={() => void handleToggleListed(p)}
+                          label={`Mark ${p.itemNumberFormatted} listed`}
+                          title={
+                            isTrashed
+                              ? "Restore from Trash to change listed status"
+                              : isProductListed(p.status)
+                                ? "Marked listed on Etsy — click to unmark"
+                                : "Mark listed on Etsy"
+                          }
+                          className={
+                            isProductListed(p.status) ? "text-ok-fg" : ""
+                          }
+                        />
                       </td>
 
                       {/* Actions */}

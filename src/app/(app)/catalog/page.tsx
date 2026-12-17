@@ -84,6 +84,7 @@ export default async function CatalogPage(
     const latestI2I = status?.latestPromptsJob ?? null;
     copyStatusMap[pid] = {
       latestDraft: status?.latestDraft ?? null,
+      hasApprovedDraft: status?.hasApprovedDraft ?? false,
       latestJob: latestCopy,
     };
     sceneStatusMap[pid] = {

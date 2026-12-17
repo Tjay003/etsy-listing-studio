@@ -43,6 +43,7 @@ import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
 import { listingExportToast } from "@/lib/export/listing-export";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { resolveStatusAfterDraftApproval } from "@/lib/domain/listed-status";
 import { resolveListingPrice, type PricingRounding } from "@/lib/domain/pricing";
 
 export interface CopywriterPaneProps {
@@ -64,6 +65,7 @@ export interface CopywriterPaneProps {
   product?: {
     quotation_price?: string | null;
     custom_listing_price?: string | null;
+    status?: string | null;
   };
   siblingDrafts?: SiblingDraftContext[];
   onDraftApproved?: (draft: ListingDraftRecord) => void;
@@ -612,7 +614,7 @@ export function CopywriterPane({
         try {
           const saved = await saveProductFields({
             quotation_price: quotationPrice.trim() || null,
-            status: "approved",
+            status: resolveStatusAfterDraftApproval(product?.status),
           });
           sheetResync = sheetResync || saved.sheetResync;
           showToast(`Version v${currentDraft.version} approved!`);

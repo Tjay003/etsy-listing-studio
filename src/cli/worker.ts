@@ -520,7 +520,7 @@ interface ExecuteJobParams {
   exec: CommandExecutor;
   evidenceRoot?: string;
   loadContextAndSheet: () => Promise<{
-    context: Pick<JobContext, "product" | "shopProfile" | "parentDraft">;
+    context: Pick<JobContext, "product" | "shopProfile" | "parentDraft" | "siblingContext">;
     sheetBuffer: Buffer;
     sheetManifest: EvidenceSheetResult["manifest"];
     tileBuffers?: Array<{ position: number; id: string; buffer: Buffer }>;
@@ -665,7 +665,9 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
         specs: context.product.specs || {},
         supplierDescription: context.product.description_text,
         sceneDesignTheme: context.shopProfile?.scene_design_theme,
+        brandProfile: context.shopProfile?.brand_profile,
         sceneSlots: context.shopProfile?.scene_slots,
+        siblingScenes: context.siblingContext?.scenes,
         sheetPath: "./contact-sheet.jpg",
         tileZoomGuidance,
       });
@@ -728,6 +730,7 @@ async function executeJobWithCli(params: ExecuteJobParams): Promise<{ provider: 
       parentDraft: context.parentDraft,
       targetFields: job.target_fields || [],
       tileZoomGuidance,
+      siblingDrafts: context.siblingContext?.drafts,
     });
     const promptPath = path.join(dir, "prompt.md");
     fs.writeFileSync(
@@ -902,6 +905,7 @@ interface HttpJobContextPayload {
   product: JobContext["product"];
   shopProfile: JobContext["shopProfile"];
   parentDraft?: JobContext["parentDraft"];
+  siblingContext?: JobContext["siblingContext"];
   evidenceSheet?: {
     contactSheetBase64: string;
     manifest: EvidenceSheetResult["manifest"];
@@ -1023,6 +1027,7 @@ export async function runHttpWorker(
               product: ctx.product,
               shopProfile: ctx.shopProfile,
               parentDraft: ctx.parentDraft,
+              siblingContext: ctx.siblingContext,
             },
             sheetBuffer: Buffer.from(ctx.evidenceSheet.contactSheetBase64, "base64"),
             sheetManifest: ctx.evidenceSheet.manifest,

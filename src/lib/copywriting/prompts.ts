@@ -1,9 +1,14 @@
 import {
+  fenceSiblingData,
   fenceSupplierData,
   sanitizeUntrusted,
   SUPPLIER_DESCRIPTION_MAX,
   SUPPLIER_TITLE_MAX,
 } from "@/lib/cli-sandbox";
+import {
+  MAX_SIBLING_SHOPS,
+  type SiblingDraftContext,
+} from "@/services/sibling-context-service";
 
 export const COPYWRITING_SYSTEM_PROMPT = `You are an expert Etsy search copywriter and visual evidence analyst for an e-commerce studio.
 Your goal is to inspect product images (including a numbered 6-column contact sheet) and supplier metadata, extract a defensible Evidence Ledger, and generate an Etsy-compliant, customer-ready listing draft.
@@ -117,6 +122,7 @@ export function buildCopywritingPrompt(params: {
   parentDraft?: any;
   targetFields?: string[];
   tileZoomGuidance?: string;
+  siblingDrafts?: SiblingDraftContext[];
 }): string {
   const parts: string[] = [];
 
@@ -147,6 +153,39 @@ export function buildCopywritingPrompt(params: {
     if (params.shopProfile.policy_footer && params.shopProfile.require_policy_footer) {
       parts.push(`- Mandatory Policy Footer (must be placed at end of description):\n${params.shopProfile.policy_footer}`);
     }
+  }
+
+  const siblingDrafts = (params.siblingDrafts ?? []).slice(0, MAX_SIBLING_SHOPS);
+  if (siblingDrafts.length > 0) {
+    parts.push(`\nDIFFERENTIATE FROM SIBLING SHOP(S):`);
+    parts.push(
+      `This item also appears in sibling shop(s) within the same workspace. Write strictly in the target Shop Profile's voice above with a fresh title angle, opening hook, and varied tag mix so each storefront reads as a distinct brand.`
+    );
+    parts.push(
+      `Do NOT reuse sibling titles, opening hooks, or tag lists verbatim. Natural, unavoidable factual product nouns and confirmed specs (such as material, dimensions, or product type) may overlap.`
+    );
+    const siblingLines: string[] = [];
+    for (const sibling of siblingDrafts) {
+      siblingLines.push(`- Sibling Shop: ${sanitizeUntrusted(sibling.shopName || "Sibling Shop", 80)}`);
+      if (sibling.title) {
+        siblingLines.push(`  Title: ${sanitizeUntrusted(sibling.title, 160)}`);
+      }
+      if (sibling.tags && sibling.tags.length > 0) {
+        const cleanTags = sibling.tags
+          .slice(0, 13)
+          .map((tag) => sanitizeUntrusted(tag, 40))
+          .filter(Boolean);
+        if (cleanTags.length > 0) {
+          siblingLines.push(`  Tags: ${cleanTags.join(", ")}`);
+        }
+      }
+      if (sibling.descriptionExcerpt) {
+        siblingLines.push(
+          `  Opening Description Excerpt: ${sanitizeUntrusted(sibling.descriptionExcerpt, 240)}`
+        );
+      }
+    }
+    parts.push(fenceSiblingData(siblingLines.join("\n")));
   }
 
   if (params.isTweak && params.parentDraft) {

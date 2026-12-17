@@ -2,11 +2,15 @@ import { requireAppSession } from "@/lib/app-session";
 import {
   estimateCloudBatchCreditsPerProduct,
   estimateCloudPromptsBatchCreditsPerProduct,
+  estimateCloudScenePromptCallCredits,
+  estimateCloudTextCallCredits,
 } from "@/lib/ai-usage-pricing";
 import { resolveEffectiveSceneSlots, type SceneSlotConfig } from "@/lib/scene-blueprint";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import type { JobRecord } from "@/services/copywriting-service";
+import { totalAvailableCredits } from "@/services/credit-wallet-service";
 import { listSourceProducts } from "@/services/ingest-service";
+import { loadCatalogSiblingShops } from "@/services/product-lineage-service";
 import { loadCatalogProductStatus } from "@/services/product-status-service";
 import {
   CatalogClientView,
@@ -22,7 +26,7 @@ export default async function CatalogPage(
   }
 ) {
   const searchParams = await props.searchParams;
-  const { db, workspace, activeShop } = await requireAppSession();
+  const { db, workspace, shopProfiles, activeShop, wallet } = await requireAppSession();
 
   const currentStatus = searchParams?.status || "all";
   const initialSearch = searchParams?.search || "";
@@ -37,6 +41,18 @@ export default async function CatalogPage(
     }),
     loadCatalogProductStatus(db, workspace.id, activeShop.id),
   ]);
+
+  let siblingShopsByProduct: Record<string, string[]> = {};
+  try {
+    siblingShopsByProduct = await loadCatalogSiblingShops(db, {
+      workspaceId: workspace.id,
+      activeShopProfileId: activeShop.id,
+      products,
+      shopProfiles,
+    });
+  } catch (err) {
+    console.warn("[catalog] failed to load sibling shops:", err);
+  }
 
   const pipelineCounts: Record<string, number> = {
     draft: 0,
@@ -85,11 +101,18 @@ export default async function CatalogPage(
   const cloudCreditsPerProduct = estimateCloudBatchCreditsPerProduct(sceneCount);
   const cloudPromptsCreditsPerProduct =
     estimateCloudPromptsBatchCreditsPerProduct();
+  const cloudCopyCreditsPerProduct = estimateCloudTextCallCredits();
+  const cloudScenePromptCreditsPerProduct =
+    estimateCloudScenePromptCallCredits();
 
   return (
     <CatalogClientView
       workspaceId={workspace.id}
       shopProfileId={activeShop.id}
+      shopProfiles={shopProfiles.map((s) => ({
+        id: s.id,
+        shop_name: s.shop_name,
+      }))}
       nextItemNumber={activeShop.next_item_number}
       products={products}
       pipelineCounts={pipelineCounts}
@@ -98,14 +121,18 @@ export default async function CatalogPage(
       billingEnabled={isBillingEnabled()}
       scenesEnabled={aiCapabilities.scenesEnabled}
       cloudCopyEnabled={aiCapabilities.copywritingApiEnabled}
+      creditBalance={totalAvailableCredits(wallet)}
       cloudCreditsPerProduct={cloudCreditsPerProduct}
       cloudPromptsCreditsPerProduct={cloudPromptsCreditsPerProduct}
+      cloudCopyCreditsPerProduct={cloudCopyCreditsPerProduct}
+      cloudScenePromptCreditsPerProduct={cloudScenePromptCreditsPerProduct}
       copywritingMode={
         (workspace.copywriting_mode as "cli_queue" | "direct_api") || "cli_queue"
       }
       initialJobs={initialJobs}
       copyStatusMap={copyStatusMap}
       sceneStatusMap={sceneStatusMap}
+      siblingShopsByProduct={siblingShopsByProduct}
     />
   );
 }

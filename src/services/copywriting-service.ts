@@ -38,6 +38,10 @@ import {
   type VisionTextResult,
 } from "./cloud-vision-client";
 import { describeProviderError, providerDeadline } from "@/lib/provider-timeout";
+import {
+  loadSiblingDifferentiationContext,
+  type SiblingDifferentiationContext,
+} from "./sibling-context-service";
 
 export interface JobRecord {
   id: string;
@@ -98,6 +102,7 @@ export interface JobContext {
   images: any[];
   parentDraft?: ListingDraftRecord | null;
   evidenceSheet?: EvidenceSheetResult;
+  siblingContext?: SiblingDifferentiationContext;
 }
 
 /**
@@ -318,6 +323,7 @@ export async function getJobContext(db: Db, jobId: string): Promise<JobContext> 
   const { data: product, error: prodErr } = await db
     .from("source_products")
     .select("*")
+    .eq("workspace_id", job.workspace_id)
     .eq("id", job.product_id)
     .maybeSingle();
 
@@ -328,12 +334,14 @@ export async function getJobContext(db: Db, jobId: string): Promise<JobContext> 
   const { data: shopProfile } = await db
     .from("shop_profiles")
     .select("*")
+    .eq("workspace_id", job.workspace_id)
     .eq("id", product.shop_profile_id)
     .maybeSingle();
 
   const { data: images } = await db
     .from("product_images")
     .select("*")
+    .eq("workspace_id", job.workspace_id)
     .eq("product_id", product.id)
     .order("sort_index", { ascending: true });
 
@@ -342,6 +350,7 @@ export async function getJobContext(db: Db, jobId: string): Promise<JobContext> 
     const { data: pDraft } = await db
       .from("listing_drafts")
       .select("*")
+      .eq("workspace_id", job.workspace_id)
       .eq("id", job.parent_draft_id)
       .maybeSingle();
     parentDraft = pDraft as ListingDraftRecord | null;
@@ -369,6 +378,16 @@ export async function getJobContext(db: Db, jobId: string): Promise<JobContext> 
     // If image fetching fails, continue without evidenceSheet
   }
 
+  let siblingContext: SiblingDifferentiationContext = { drafts: [], scenes: [] };
+  try {
+    siblingContext = await loadSiblingDifferentiationContext(db, {
+      workspaceId: job.workspace_id,
+      product,
+    });
+  } catch (err) {
+    console.warn(`[copywriting] failed to load sibling context for job ${jobId}:`, err);
+  }
+
   return {
     job,
     product,
@@ -376,6 +395,7 @@ export async function getJobContext(db: Db, jobId: string): Promise<JobContext> 
     images: images || [],
     parentDraft,
     evidenceSheet,
+    siblingContext,
   };
 }
 
@@ -1191,6 +1211,7 @@ async function generateCopywritingDraftWithVision(
       isTweak,
       parentDraft: context.parentDraft,
       targetFields,
+      siblingDrafts: context.siblingContext?.drafts,
     });
     const prompt = repairHint
       ? `${basePrompt}\n\nVALIDATION REPAIR REQUIRED: ${repairHint}`

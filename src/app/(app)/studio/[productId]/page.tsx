@@ -9,12 +9,14 @@ export default async function StudioProductPage(
   }
 ) {
   const params = await props.params;
-  const { db, workspace, activeShop } = await requireAppSession();
+  const { db, workspace, shopProfiles, activeShop, wallet } = await requireAppSession();
 
   return loadStudioProductView({
     db,
     workspace,
+    shopProfiles,
     activeShop,
+    wallet,
     productId: params.productId,
   });
 }

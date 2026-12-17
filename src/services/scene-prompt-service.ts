@@ -1,4 +1,5 @@
 import {
+  fenceSiblingData,
   fenceSupplierData,
   sanitizeUntrusted,
   SUPPLIER_DESCRIPTION_MAX,
@@ -42,6 +43,12 @@ import {
   resolveEffectiveSceneSlots,
   type SceneSlotConfig,
 } from "@/lib/scene-blueprint";
+import {
+  loadSiblingDifferentiationContext,
+  MAX_SIBLING_SHOPS,
+  type SiblingDifferentiationContext,
+  type SiblingSceneContext,
+} from "./sibling-context-service";
 
 export interface PromptPackImageSource {
   id: string;
@@ -296,7 +303,9 @@ export function buildScenePromptPackInstruction(params: {
   specs?: Record<string, unknown>;
   supplierDescription?: string | null;
   sceneDesignTheme?: string | null;
+  brandProfile?: string | null;
   sceneSlots?: SceneSlotConfig[] | null;
+  siblingScenes?: SiblingSceneContext[];
   sheetPath: string;
   tileZoomGuidance?: string;
 }): string {
@@ -305,6 +314,32 @@ export function buildScenePromptPackInstruction(params: {
       ? JSON.stringify(params.specs, null, 2)
       : "{}";
   const trimmedTheme = params.sceneDesignTheme?.trim() ?? "";
+  const trimmedBrandProfile = params.brandProfile?.trim() ?? "";
+  const siblingScenes = (params.siblingScenes ?? []).slice(0, MAX_SIBLING_SHOPS);
+  let siblingScenesBlock = "";
+  if (siblingScenes.length > 0) {
+    const siblingDataLines: string[] = [];
+    for (const sib of siblingScenes) {
+      siblingDataLines.push(`- Sibling Shop: ${sanitizeUntrusted(sib.shopName || "Sibling Shop", 80)}`);
+      if (sib.flowPromptExcerpt) {
+        siblingDataLines.push(`  Flow Prompt Excerpt: ${sanitizeUntrusted(sib.flowPromptExcerpt, 220)}`);
+      }
+      if (sib.slotSummaries && sib.slotSummaries.length > 0) {
+        const cleanSlots = sib.slotSummaries
+          .slice(0, 6)
+          .map((slot) => sanitizeUntrusted(slot, 110))
+          .filter(Boolean);
+        if (cleanSlots.length > 0) {
+          siblingDataLines.push(`  Scene Slots: ${cleanSlots.join(" | ")}`);
+        }
+      }
+    }
+    siblingScenesBlock = [
+      "DIFFERENTIATE FROM SIBLING SHOP SCENES (soft visual differentiation — keep target Shop Scene Design Theme and Scene Slots primary):",
+      "Vary camera angles, room architecture, surfaces, lighting mood, props, and staging from the sibling shop scenes below so each storefront feels visually distinct while keeping product geometry and specs accurate.",
+      fenceSiblingData(siblingDataLines.join("\n")),
+    ].join("\n");
+  }
   const effectiveSlots = resolveEffectiveSceneSlots(params.sceneSlots);
   const slotLines = effectiveSlots.map((slot, idx) => {
     const custom = slot.mode === "custom" ? slot.prompt.trim() : "";
@@ -338,6 +373,10 @@ export function buildScenePromptPackInstruction(params: {
     trimmedTheme
       ? `Shop Scene Design Theme / Inspo Baseline:\n${trimmedTheme}\nFollow this aesthetic, lighting, surface, and mood across all generated scene prompts.`
       : "",
+    trimmedBrandProfile
+      ? `Shop Brand Profile (Secondary Visual Context — keep Scene Design Theme and Scene Slots as primary visual directives):\n${sanitizeUntrusted(trimmedBrandProfile, 4000)}`
+      : "",
+    siblingScenesBlock,
     params.tileZoomGuidance ? `\n${params.tileZoomGuidance}` : "",
     "",
     "Requirements:",
@@ -1090,7 +1129,7 @@ export async function planScenePromptsViaCloudApi(
 ): Promise<{ pack: ScenePromptPackPayload; job: JobRecord; creditsDeducted: number }> {
   const { data: product, error: prodErr } = await db
     .from("source_products")
-    .select("id, shop_profile_id, title, specs, description_text, reference_image_id")
+    .select("id, shop_profile_id, product_group_id, source_key, title, specs, description_text, reference_image_id")
     .eq("workspace_id", workspaceId)
     .eq("id", productId)
     .maybeSingle();
@@ -1152,15 +1191,33 @@ async function runCloudScenePlanning(
   usage: { model: string; promptTokens: number; outputTokens: number; thinkingTokens: number };
 }> {
   let sceneDesignTheme: string | null = null;
+  let brandProfile: string | null = null;
   let sceneSlots: SceneSlotConfig[] | null = null;
   if (product.shop_profile_id) {
     const { data: shop } = await db
       .from("shop_profiles")
-      .select("scene_design_theme, scene_slots")
+      .select("brand_profile, scene_design_theme, scene_slots")
+      .eq("workspace_id", workspaceId)
       .eq("id", String(product.shop_profile_id))
       .maybeSingle();
+    brandProfile = (shop?.brand_profile as string | null) ?? null;
     sceneDesignTheme = (shop?.scene_design_theme as string | null) ?? null;
     sceneSlots = (shop?.scene_slots as unknown as SceneSlotConfig[] | null) ?? null;
+  }
+
+  let siblingContext: SiblingDifferentiationContext = { drafts: [], scenes: [] };
+  try {
+    siblingContext = await loadSiblingDifferentiationContext(db, {
+      workspaceId,
+      product: {
+        id: productId,
+        shop_profile_id: (product.shop_profile_id as string | null) ?? null,
+        product_group_id: (product.product_group_id as string | null) ?? null,
+        source_key: (product.source_key as string | null) ?? null,
+      },
+    });
+  } catch (err) {
+    console.warn(`[scene-prompts] failed to load sibling context for product ${productId}:`, err);
   }
 
   const evidenceSheet = await prepareEvidenceSheet({
@@ -1175,7 +1232,9 @@ async function runCloudScenePlanning(
     specs: (product.specs as Record<string, unknown>) || {},
     supplierDescription: (product.description_text as string | null) ?? null,
     sceneDesignTheme,
+    brandProfile,
     sceneSlots,
+    siblingScenes: siblingContext.scenes,
     sheetPath: "the attached 48-tile contact sheet image",
   });
 

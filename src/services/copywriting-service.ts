@@ -1821,7 +1821,7 @@ export async function auditAndPolishListingDraft(
         2
       ),
       `\nTASK:`,
-      `1. Grade 0-100 on: faithfulness (no unconfirmed claims), highTicketTone (calm architectural/tactile buyer copy, zero AI clichés), seoAndClarity (13 unique multi-word tags <=20 chars, front-loaded <=140-char title, clear buyer details & policy footer).`,
+      `1. Grade 0-100 on: faithfulness (no unconfirmed claims), highTicketTone (calm architectural/tactile buyer copy, zero AI clichés), seoAndClarity (13 unique multi-word tags <=20 chars not duplicating category segments, non-repetitive <=140-char title front-loaded in first 55 chars, clean 160-char Google/Pinterest description opener, 3+ level leaf category, clear buyer details & policy footer).`,
       `2. List concrete 'findings' (empty array if >=85 and clean).`,
       `3. Set 'needsPolish' = true if score < 85 or findings.length > 0.`,
       `4. When 'needsPolish' is true, output 'polishedListing' fixing all findings while keeping only verified facts, price: null, and any required policy footer.`,

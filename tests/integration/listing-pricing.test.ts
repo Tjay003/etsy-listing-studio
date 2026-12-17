@@ -142,5 +142,70 @@ describe("Automated markup pricing & custom override (local Supabase)", () => {
     // Export for Shop B uses Shop B's 3x (.95) rule: 18.50 * 3 = 55.50 -> 55.95
     const shopBExport = await buildListingExportData(opA.client, workspaceId, [clonedId]);
     expect(shopBExport[0]?.price).toBe("55.95");
+
+    // Shop owner updates pricing_markup_multiplier and pricing_rounding, and <= 0 multiplier is rejected
+    const updatedShopA = await updateShopProfile(opA.client, workspaceId, shopA.id, {
+      pricing_markup_multiplier: 3.25,
+      pricing_rounding: "whole",
+    });
+    expect(Number(updatedShopA.pricing_markup_multiplier)).toBe(3.25);
+    expect(updatedShopA.pricing_rounding).toBe("whole");
+
+    await expect(
+      updateShopProfile(opA.client, workspaceId, shopA.id, {
+        pricing_markup_multiplier: 0,
+      })
+    ).rejects.toThrow();
+
+    await expect(
+      updateShopProfile(opA.client, workspaceId, shopA.id, {
+        pricing_markup_multiplier: -1.5,
+      })
+    ).rejects.toThrow();
+
+    // PATCH status: "published" toggle + revert on source_products
+    const publishRes = await patchProductRoute(
+      new Request(`http://localhost/api/workspaces/${workspaceId}/products/${product.id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({ status: "published" }),
+      }),
+      { params: Promise.resolve({ workspaceId, productId: product.id }) }
+    );
+    expect(publishRes.status).toBe(200);
+    expect((await publishRes.json()).product.status).toBe("published");
+
+    const revertRes = await patchProductRoute(
+      new Request(`http://localhost/api/workspaces/${workspaceId}/products/${product.id}`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${tokenA}`,
+        },
+        body: JSON.stringify({ status: "approved" }),
+      }),
+      { params: Promise.resolve({ workspaceId, productId: product.id }) }
+    );
+    expect(revertRes.status).toBe(200);
+    expect((await revertRes.json()).product.status).toBe("approved");
+
+    // PATCH rejects invalid custom_listing_price (formula injection & non-string) with 400
+    for (const invalidPrice of ["=SUM(A1)", { amount: 10 }]) {
+      const badRes = await patchProductRoute(
+        new Request(`http://localhost/api/workspaces/${workspaceId}/products/${product.id}`, {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${tokenA}`,
+          },
+          body: JSON.stringify({ custom_listing_price: invalidPrice }),
+        }),
+        { params: Promise.resolve({ workspaceId, productId: product.id }) }
+      );
+      expect(badRes.status).toBe(400);
+    }
   });
 });

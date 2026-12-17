@@ -183,6 +183,21 @@ describe("GoogleSheetsSyncService (Seam B)", () => {
       });
       expect(customPayload.listing_price).toBe("59.00");
       expect(customPayload.listingPrice).toBe("59.00");
+
+      for (const badPrice of ["=SUM(A1)", "+10", "-5", "@cmd", "\t=1", "\r=1", "TBD"]) {
+        const unsafePayload = build13ColumnPayload({
+          product: { ...mockProduct, quotation_price: "$18.50", custom_listing_price: badPrice },
+          shopProfile: {
+            ...mockShopProfile,
+            pricing_markup_multiplier: 2.5,
+            pricing_rounding: "99",
+          },
+          draft: mockDraft,
+          scenes: [],
+        });
+        expect(unsafePayload.listing_price).toBe("");
+        expect(unsafePayload.listingPrice).toBe("");
+      }
     });
   });
 

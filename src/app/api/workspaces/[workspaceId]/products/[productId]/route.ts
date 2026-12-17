@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { getApiAuthContext } from "@/lib/api-auth";
+import { parseQuotationPrice } from "@/lib/domain/pricing";
 import {
   getSourceProduct,
   updateProduct,
@@ -36,6 +38,43 @@ export async function GET(
   }
 }
 
+const PRODUCT_STATUS_VALUES = [
+  "draft",
+  "approved",
+  "published",
+  "archived",
+  "rejected",
+] as const;
+
+const PatchProductSchema = z.object({
+  trashed: z.boolean().optional(),
+  reference_image_id: z.string().optional(),
+  title: z.string().optional(),
+  quotation_price: z.string().nullable().optional(),
+  custom_listing_price: z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((val, ctx) => {
+      if (val === undefined || val === null) return val;
+      const trimmed = val.trim();
+      if (trimmed === "") return null;
+      if (trimmed.length > 64 || parseQuotationPrice(trimmed) === null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            "custom_listing_price must be a positive numeric price (max 64 characters) or null",
+        });
+        return z.NEVER;
+      }
+      return trimmed;
+    }),
+  supplier_price: z.string().nullable().optional(),
+  status: z.enum(PRODUCT_STATUS_VALUES).optional(),
+  notes: z.string().optional(),
+  sizing_image_ids: z.array(z.string()).optional(),
+  edited_photos_ready: z.boolean().optional(),
+});
+
 export async function PATCH(
   request: Request,
   props: { params: Promise<{ workspaceId: string; productId: string }> }
@@ -43,14 +82,28 @@ export async function PATCH(
   const params = await props.params;
   try {
     const authCtx = await getApiAuthContext(request, params.workspaceId);
-    const body = await request.json();
+    const rawBody = await request.json().catch(() => null);
+    const parsed = PatchProductSchema.safeParse(rawBody);
+    if (!parsed.success || Object.keys(parsed.data).length === 0) {
+      return NextResponse.json(
+        {
+          error:
+            parsed.success
+              ? "No valid fields to update"
+              : parsed.error.issues[0]?.message ?? "Invalid product update payload",
+        },
+        { status: 400 }
+      );
+    }
+
+    const body = parsed.data;
 
     if (body.trashed !== undefined) {
       await softDeleteProduct(
         authCtx.client,
         params.workspaceId,
         params.productId,
-        Boolean(body.trashed)
+        body.trashed
       );
       return NextResponse.json({ ok: true });
     }

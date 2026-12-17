@@ -68,7 +68,9 @@ import { TRASH_RETENTION_DAYS } from "@/lib/trash-retention";
 import { ensureOk, summarizeBatch } from "@/lib/batch-summary";
 import { LISTING_EXPORT_MAX_ROWS, listingExportToast } from "@/lib/export/listing-export";
 import {
+  formatAutoPriceBadge,
   formatPricingRuleSummary,
+  formatSellPriceDisplay,
   resolveListingPrice,
   type PricingRounding,
 } from "@/lib/domain/pricing";
@@ -941,23 +943,37 @@ export function CatalogClientView({
     }
   }
 
-  async function handleSavePrice(productId: string) {
+  async function saveProductPriceField(
+    productId: string,
+    field: "quotation_price" | "custom_listing_price",
+    nextValue: string | null
+  ) {
     const target = products.find((item) => item.id === productId);
-    const previousPrice = target?.quotation_price ?? null;
-    const nextPrice = priceInput.trim() || null;
+    const previousValue = target?.[field] ?? null;
+    const normalizedValue = nextValue?.trim() || null;
     const itemLabel = target?.itemNumberFormatted || "product";
+    const isCustom = field === "custom_listing_price";
 
-    setEditingPriceId(null);
+    if (isCustom) {
+      setEditingSellPriceId(null);
+    } else {
+      setEditingPriceId(null);
+    }
+
     setProducts((prev) =>
       prev.map((item) =>
-        item.id === productId ? { ...item, quotation_price: nextPrice } : item
+        item.id === productId ? { ...item, [field]: normalizedValue } : item
       )
     );
     showToast({
       tone: "ok",
-      title: nextPrice
-        ? `Saved price ${nextPrice} on ${itemLabel}`
-        : `Cleared price on ${itemLabel}`,
+      title: isCustom
+        ? normalizedValue
+          ? `Set custom sell price ${normalizedValue} on ${itemLabel}`
+          : `Reset sell price to Auto on ${itemLabel}`
+        : normalizedValue
+          ? `Saved price ${normalizedValue} on ${itemLabel}`
+          : `Cleared price on ${itemLabel}`,
     });
 
     try {
@@ -966,11 +982,15 @@ export function CatalogClientView({
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ quotation_price: nextPrice }),
+          body: JSON.stringify({ [field]: normalizedValue }),
         }
       );
       if (!res.ok) {
-        throw new Error("Save price failed");
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(
+          errBody?.error ||
+            (isCustom ? "Save sell price failed" : "Save price failed")
+        );
       }
       const data = await res.json().catch(() => ({}));
       startTransition(() => {
@@ -986,78 +1006,24 @@ export function CatalogClientView({
         });
       }
     } catch (err) {
-      console.error("Save price failed:", err);
+      console.error(
+        isCustom ? "Save sell price failed:" : "Save price failed:",
+        err
+      );
       setProducts((prev) =>
         prev.map((item) =>
-          item.id === productId
-            ? { ...item, quotation_price: previousPrice }
-            : item
+          item.id === productId ? { ...item, [field]: previousValue } : item
         )
       );
       showToast({
         tone: "error",
-        title: `Failed to save price on ${itemLabel}`,
-        detail: "Reverted to previous value.",
-      });
-    }
-  }
-
-  async function handleSaveCustomPrice(productId: string, rawNextPrice: string | null) {
-    const target = products.find((item) => item.id === productId);
-    const previousCustomPrice = target?.custom_listing_price ?? null;
-    const nextCustomPrice = rawNextPrice?.trim() || null;
-    const itemLabel = target?.itemNumberFormatted || "product";
-
-    setEditingSellPriceId(null);
-    setProducts((prev) =>
-      prev.map((item) =>
-        item.id === productId ? { ...item, custom_listing_price: nextCustomPrice } : item
-      )
-    );
-    showToast({
-      tone: "ok",
-      title: nextCustomPrice
-        ? `Set custom sell price ${nextCustomPrice} on ${itemLabel}`
-        : `Reset sell price to Auto on ${itemLabel}`,
-    });
-
-    try {
-      const res = await fetch(
-        `/api/workspaces/${workspaceId}/products/${productId}`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ custom_listing_price: nextCustomPrice }),
-        }
-      );
-      if (!res.ok) {
-        throw new Error("Save sell price failed");
-      }
-      const data = await res.json().catch(() => ({}));
-      startTransition(() => {
-        router.refresh();
-      });
-      if (data?.sheetResync === true) {
-        void resyncSheetRow(workspaceId, productId).then((result) => {
-          showToast(sheetResyncToast(result));
-          startTransition(() => {
-            router.refresh();
-          });
-        });
-      }
-    } catch (err) {
-      console.error("Save sell price failed:", err);
-      setProducts((prev) =>
-        prev.map((item) =>
-          item.id === productId
-            ? { ...item, custom_listing_price: previousCustomPrice }
-            : item
-        )
-      );
-      showToast({
-        tone: "error",
-        title: `Failed to save sell price on ${itemLabel}`,
-        detail: "Reverted to previous value.",
+        title: isCustom
+          ? `Failed to save sell price on ${itemLabel}`
+          : `Failed to save price on ${itemLabel}`,
+        detail:
+          err instanceof Error && err.message
+            ? `${err.message} Reverted to previous value.`
+            : "Reverted to previous value.",
       });
     }
   }
@@ -2735,7 +2701,13 @@ export function CatalogClientView({
                             />
                             <button
                               type="button"
-                              onClick={() => handleSavePrice(p.id)}
+                              onClick={() =>
+                                void saveProductPriceField(
+                                  p.id,
+                                  "quotation_price",
+                                  priceInput
+                                )
+                              }
                               className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
                             >
                               ✓
@@ -2782,7 +2754,11 @@ export function CatalogClientView({
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    void handleSaveCustomPrice(p.id, sellPriceInput)
+                                    void saveProductPriceField(
+                                      p.id,
+                                      "custom_listing_price",
+                                      sellPriceInput
+                                    )
                                   }
                                   className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
                                 >
@@ -2799,9 +2775,7 @@ export function CatalogClientView({
                             );
                           }
                           const formattedSell = resolved
-                            ? /^[$€£]/.test(resolved.formatted)
-                              ? resolved.formatted
-                              : `$${resolved.formatted}`
+                            ? formatSellPriceDisplay(resolved.formatted)
                             : null;
                           return (
                             <div className="flex items-center gap-1">
@@ -2823,13 +2797,23 @@ export function CatalogClientView({
                                       : "bg-bg-2 text-muted"
                                   }`}
                                 >
-                                  {resolved.source === "custom" ? "Custom" : "Auto"}
+                                  {resolved.source === "custom"
+                                    ? "Custom"
+                                    : formatAutoPriceBadge(
+                                        activeShopPricing.markupMultiplier
+                                      )}
                                 </span>
                               )}
                               {resolved?.source === "custom" && (
                                 <button
                                   type="button"
-                                  onClick={() => void handleSaveCustomPrice(p.id, null)}
+                                  onClick={() =>
+                                    void saveProductPriceField(
+                                      p.id,
+                                      "custom_listing_price",
+                                      null
+                                    )
+                                  }
                                   className="text-muted hover:text-ink"
                                   title="Reset to Auto"
                                   aria-label="Reset to Auto"
@@ -2995,7 +2979,13 @@ export function CatalogClientView({
                               autoFocus
                             />
                             <button
-                              onClick={() => handleSavePrice(p.id)}
+                              onClick={() =>
+                                void saveProductPriceField(
+                                  p.id,
+                                  "quotation_price",
+                                  priceInput
+                                )
+                              }
                               className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
                             >
                               ✓
@@ -3043,7 +3033,11 @@ export function CatalogClientView({
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    void handleSaveCustomPrice(p.id, sellPriceInput)
+                                    void saveProductPriceField(
+                                      p.id,
+                                      "custom_listing_price",
+                                      sellPriceInput
+                                    )
                                   }
                                   className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
                                 >
@@ -3060,9 +3054,7 @@ export function CatalogClientView({
                             );
                           }
                           const formattedSell = resolved
-                            ? /^[$€£]/.test(resolved.formatted)
-                              ? resolved.formatted
-                              : `$${resolved.formatted}`
+                            ? formatSellPriceDisplay(resolved.formatted)
                             : null;
                           return (
                             <div className="flex items-center gap-1.5">
@@ -3089,13 +3081,23 @@ export function CatalogClientView({
                                       : "bg-bg-2 text-muted"
                                   }`}
                                 >
-                                  {resolved.source === "custom" ? "Custom" : "Auto"}
+                                  {resolved.source === "custom"
+                                    ? "Custom"
+                                    : formatAutoPriceBadge(
+                                        activeShopPricing.markupMultiplier
+                                      )}
                                 </span>
                               )}
                               {resolved?.source === "custom" && (
                                 <button
                                   type="button"
-                                  onClick={() => void handleSaveCustomPrice(p.id, null)}
+                                  onClick={() =>
+                                    void saveProductPriceField(
+                                      p.id,
+                                      "custom_listing_price",
+                                      null
+                                    )
+                                  }
                                   className="text-muted hover:text-ink"
                                   title="Reset to Auto"
                                   aria-label="Reset to Auto"

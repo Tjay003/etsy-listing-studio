@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   PRICING_ROUNDING_OPTIONS,
   applyPricingRounding,
+  formatAutoPriceBadge,
   formatPricingRuleSummary,
+  formatSellPriceDisplay,
+  normalizePricingRounding,
   parseQuotationPrice,
   resolveExportPrice,
   resolveListingPrice,
@@ -154,6 +157,24 @@ describe("pricing domain", () => {
           rounding: "none",
         })
       ).toBe("");
+
+      expect(
+        resolveExportPrice({
+          quotationPrice: "18-22",
+          customListingPrice: null,
+          markupMultiplier: null,
+          rounding: "none",
+        })
+      ).toBe("");
+
+      expect(
+        resolveExportPrice({
+          quotationPrice: "TBD",
+          customListingPrice: null,
+          markupMultiplier: null,
+          rounding: "none",
+        })
+      ).toBe("");
     });
 
     it("returns blank when markupMultiplier is set but quote is blank or unparseable", () => {
@@ -185,6 +206,34 @@ describe("pricing domain", () => {
       expect(formatPricingRuleSummary(2.5, "99")).toBe("2.5x (.99)");
       expect(formatPricingRuleSummary(2.5, "95")).toBe("2.5x (.95)");
       expect(formatPricingRuleSummary(2, "whole")).toBe("2x (whole)");
+    });
+  });
+
+  describe("normalizePricingRounding", () => {
+    it("keeps valid rounding options and falls back to none otherwise", () => {
+      expect(normalizePricingRounding("99")).toBe("99");
+      expect(normalizePricingRounding("95")).toBe("95");
+      expect(normalizePricingRounding("whole")).toBe("whole");
+      expect(normalizePricingRounding("none")).toBe("none");
+      expect(normalizePricingRounding("invalid")).toBe("none");
+      expect(normalizePricingRounding(null)).toBe("none");
+      expect(normalizePricingRounding(undefined)).toBe("none");
+    });
+  });
+
+  describe("formatSellPriceDisplay & formatAutoPriceBadge", () => {
+    it("prefixes $ unless already starting with $, €, or £", () => {
+      expect(formatSellPriceDisplay("46.99")).toBe("$46.99");
+      expect(formatSellPriceDisplay("$46.99")).toBe("$46.99");
+      expect(formatSellPriceDisplay("€46.99")).toBe("€46.99");
+      expect(formatSellPriceDisplay("£46.99")).toBe("£46.99");
+    });
+
+    it("formats multiplier auto badge with fallback", () => {
+      expect(formatAutoPriceBadge(2.5)).toBe("2.5x Auto");
+      expect(formatAutoPriceBadge(3)).toBe("3x Auto");
+      expect(formatAutoPriceBadge(null)).toBe("Auto");
+      expect(formatAutoPriceBadge(0)).toBe("Auto");
     });
   });
 });

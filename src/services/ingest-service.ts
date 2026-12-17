@@ -884,8 +884,14 @@ export async function updateProduct(
   if (patch.title !== undefined) allowedUpdates.title = patch.title;
   if (patch.quotation_price !== undefined) allowedUpdates.quotation_price = patch.quotation_price;
   if (patch.custom_listing_price !== undefined) {
-    const trimmed = String(patch.custom_listing_price ?? "").trim();
-    allowedUpdates.custom_listing_price = trimmed === "" ? null : trimmed.slice(0, 64);
+    if (patch.custom_listing_price === null) {
+      allowedUpdates.custom_listing_price = null;
+    } else if (typeof patch.custom_listing_price === "string") {
+      const trimmed = patch.custom_listing_price.trim();
+      allowedUpdates.custom_listing_price = trimmed === "" ? null : trimmed.slice(0, 64);
+    } else {
+      throw new ValidationError("custom_listing_price must be a string or null");
+    }
   }
   if (patch.supplier_price !== undefined) allowedUpdates.supplier_price = patch.supplier_price;
   if (patch.status !== undefined) allowedUpdates.status = patch.status;

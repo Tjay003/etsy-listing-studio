@@ -1,7 +1,7 @@
 import { formatItemNumber } from "@/lib/domain/item-numbering";
 import { galleryFileName, orderGalleryPhotos, sceneLabel } from "@/lib/domain/photo-order";
 import { resolveAltText } from "@/lib/domain/alt-text";
-import { resolveExportPrice, type PricingRounding } from "@/lib/domain/pricing";
+import { normalizePricingRounding, resolveExportPrice } from "@/lib/domain/pricing";
 import type { ListingExportRow } from "@/lib/export/listing-export";
 
 export interface ListingExportProduct {
@@ -208,7 +208,7 @@ export async function buildListingExportData(
         quotationPrice: product.quotation_price,
         customListingPrice: product.custom_listing_price,
         markupMultiplier: product.shop_profile?.pricing_markup_multiplier ?? null,
-        rounding: (product.shop_profile?.pricing_rounding as PricingRounding | undefined) ?? "none",
+        rounding: normalizePricingRounding(product.shop_profile?.pricing_rounding),
       }),
       category: draft?.category || "",
       copyApproved: draft?.review_status === "approved",

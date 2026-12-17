@@ -44,7 +44,13 @@ import { listingExportToast } from "@/lib/export/listing-export";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
 import { ConfirmDialog } from "@/components/confirm-dialog";
 import { resolveStatusAfterDraftApproval } from "@/lib/domain/listed-status";
-import { resolveListingPrice, type PricingRounding } from "@/lib/domain/pricing";
+import {
+  formatAutoPriceBadge,
+  formatSellPriceDisplay,
+  normalizePricingRounding,
+  resolveListingPrice,
+  type PricingRounding,
+} from "@/lib/domain/pricing";
 
 export interface CopywriterPaneProps {
   workspaceId: string;
@@ -1569,8 +1575,7 @@ export function CopywriterPane({
             quotationPrice,
             customListingPrice,
             markupMultiplier: shopProfile?.pricing_markup_multiplier ?? null,
-            rounding:
-              (shopProfile?.pricing_rounding as PricingRounding | undefined) ?? "none",
+            rounding: normalizePricingRounding(shopProfile?.pricing_rounding),
           });
           const saveCustomSell = async (rawNext: string | null) => {
             const nextVal = rawNext?.trim() || null;
@@ -1620,9 +1625,7 @@ export function CopywriterPane({
           }
 
           const formattedSell = resolvedSell
-            ? /^[$€£]/.test(resolvedSell.formatted)
-              ? resolvedSell.formatted
-              : `$${resolvedSell.formatted}`
+            ? formatSellPriceDisplay(resolvedSell.formatted)
             : "—";
 
           return (
@@ -1647,7 +1650,9 @@ export function CopywriterPane({
                       : "bg-bg-2 text-muted"
                   }`}
                 >
-                  {resolvedSell.source === "custom" ? "Custom" : "Auto"}
+                  {resolvedSell.source === "custom"
+                    ? "Custom"
+                    : formatAutoPriceBadge(shopProfile?.pricing_markup_multiplier)}
                 </span>
               )}
               {resolvedSell?.source === "custom" && (

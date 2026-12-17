@@ -6,4 +6,5 @@ alter table public.shop_profiles
     check (pricing_rounding in ('none', '99', '95', 'whole'));
 
 alter table public.source_products
-  add column if not exists custom_listing_price text;
+  add column if not exists custom_listing_price text
+    check (custom_listing_price is null or char_length(custom_listing_price) <= 64);

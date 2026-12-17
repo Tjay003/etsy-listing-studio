@@ -6,7 +6,7 @@ import {
   estimateCloudTextCallCredits,
 } from "@/lib/ai-usage-pricing";
 import { resolveEffectiveSceneSlots, type SceneSlotConfig } from "@/lib/scene-blueprint";
-import type { PricingRounding } from "@/lib/domain/pricing";
+import { normalizePricingRounding } from "@/lib/domain/pricing";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import type { JobRecord } from "@/services/copywriting-service";
 import { totalAvailableCredits } from "@/services/credit-wallet-service";
@@ -117,7 +117,7 @@ export default async function CatalogPage(
       }))}
       activeShopPricing={{
         markupMultiplier: activeShop.pricing_markup_multiplier ?? null,
-        rounding: (activeShop.pricing_rounding as PricingRounding) ?? "none",
+        rounding: normalizePricingRounding(activeShop.pricing_rounding),
       }}
       nextItemNumber={activeShop.next_item_number}
       products={products}

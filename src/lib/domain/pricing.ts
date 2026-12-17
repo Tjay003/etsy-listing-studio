@@ -2,6 +2,27 @@ export const PRICING_ROUNDING_OPTIONS = ["none", "99", "95", "whole"] as const;
 
 export type PricingRounding = (typeof PRICING_ROUNDING_OPTIONS)[number];
 
+export function normalizePricingRounding(
+  raw: string | null | undefined
+): PricingRounding {
+  return PRICING_ROUNDING_OPTIONS.includes(raw as PricingRounding)
+    ? (raw as PricingRounding)
+    : "none";
+}
+
+export function formatSellPriceDisplay(formatted: string): string {
+  return /^[$€£]/.test(formatted) ? formatted : `$${formatted}`;
+}
+
+export function formatAutoPriceBadge(
+  multiplier: number | null | undefined
+): string {
+  if (multiplier == null || !Number.isFinite(multiplier) || multiplier <= 0) {
+    return "Auto";
+  }
+  return `${Number(multiplier.toFixed(2))}x Auto`;
+}
+
 export interface ResolveListingPriceInput {
   quotationPrice?: string | null;
   customListingPrice?: string | null;
@@ -71,8 +92,11 @@ export function resolveListingPrice(
 export function resolveExportPrice(input: ResolveListingPriceInput): string {
   const resolved = resolveListingPrice(input);
   if (resolved) return resolved.formatted;
-  if (input.markupMultiplier == null) {
-    return input.quotationPrice?.trim() || "";
+  if (
+    input.markupMultiplier == null &&
+    parseQuotationPrice(input.quotationPrice) !== null
+  ) {
+    return input.quotationPrice!.trim();
   }
   return "";
 }

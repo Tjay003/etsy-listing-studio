@@ -5,7 +5,11 @@ import {
   isAppsScriptWebhookUrl,
 } from "@/lib/apps-script-webhook";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
-import { resolveListingPrice, type PricingRounding } from "@/lib/domain/pricing";
+import {
+  normalizePricingRounding,
+  resolveListingPrice,
+  type PricingRounding,
+} from "@/lib/domain/pricing";
 import type { ListingStatusOption } from "@/lib/export/google-apps-script-template";
 import { buildSignedStorageUrl } from "@/lib/storage-links";
 import { NotFoundError, ValidationError, type Db } from "./errors";
@@ -204,9 +208,15 @@ export function build13ColumnPayload(options: BuildPayloadOptions): GoogleSheets
     quotationPrice: product.quotation_price,
     customListingPrice: product.custom_listing_price,
     markupMultiplier: shopProfile.pricing_markup_multiplier ?? null,
-    rounding: (shopProfile.pricing_rounding as PricingRounding | undefined) ?? "none",
+    rounding: normalizePricingRounding(shopProfile.pricing_rounding),
   });
-  const listingPriceStr = resolvedListingPrice?.formatted ?? "";
+  const candidateListingPrice =
+    resolvedListingPrice && resolvedListingPrice.amount !== null
+      ? resolvedListingPrice.formatted
+      : "";
+  const listingPriceStr = /^[=+\-@\t\r]/.test(candidateListingPrice)
+    ? ""
+    : candidateListingPrice;
   const folderSlug = product.source_key || formattedItemNum;
   const shopName = (shopProfile.shop_name || "Listings").trim();
   const gallery = listingGalleryPhotos(scenes ?? [], titleStr);

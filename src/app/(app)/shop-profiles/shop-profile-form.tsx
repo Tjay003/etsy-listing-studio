@@ -22,6 +22,7 @@ import { StorageFullNotice } from "@/components/storage-full-notice";
 import { submitKeepingEdits } from "@/lib/submit-keeping-edits";
 import {
   PRICING_ROUNDING_OPTIONS,
+  normalizePricingRounding,
   resolveListingPrice,
   type PricingRounding,
 } from "@/lib/domain/pricing";
@@ -48,8 +49,8 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
   const [markupMultiplier, setMarkupMultiplier] = useState<string>(
     shop.pricing_markup_multiplier != null ? String(shop.pricing_markup_multiplier) : ""
   );
-  const [pricingRounding, setPricingRounding] = useState<PricingRounding>(
-    (shop.pricing_rounding as PricingRounding) ?? "none"
+  const [pricingRounding, setPricingRounding] = useState<PricingRounding>(() =>
+    normalizePricingRounding(shop.pricing_rounding)
   );
   const [analyzingTheme, setAnalyzingTheme] = useState(false);
   const [analyzingSlotId, setAnalyzingSlotId] = useState<string | null>(null);
@@ -75,7 +76,7 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
     setMarkupMultiplier(
       shop.pricing_markup_multiplier != null ? String(shop.pricing_markup_multiplier) : ""
     );
-    setPricingRounding((shop.pricing_rounding as PricingRounding) ?? "none");
+    setPricingRounding(normalizePricingRounding(shop.pricing_rounding));
     setAnalyzeError(null);
   }, [
     shop.id,
@@ -616,7 +617,7 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
                 id="pricing_rounding"
                 name="pricing_rounding"
                 value={pricingRounding}
-                onChange={(e) => setPricingRounding(e.target.value as PricingRounding)}
+                onChange={(e) => setPricingRounding(normalizePricingRounding(e.target.value))}
                 className="input"
               >
                 {PRICING_ROUNDING_OPTIONS.map((opt) => (

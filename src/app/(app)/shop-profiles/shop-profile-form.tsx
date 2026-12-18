@@ -6,6 +6,7 @@ import { useFormStatus } from "react-dom";
 import { saveShopProfileAction, type FormState } from "../actions";
 import type { ShopProfile } from "@/services/shop-profile-service";
 import {
+  cloneSceneSlots,
   DEFAULT_SCENE_SLOTS,
   ETSY_6_SCENE_SLOTS,
   type SceneSlotConfig,
@@ -38,7 +39,19 @@ function Save() {
 
 const initial: FormState = {};
 
-export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
+export interface CopyableShopSlots {
+  id: string;
+  shop_name: string;
+  scene_slots: SceneSlotConfig[];
+}
+
+export default function ShopProfileForm({
+  shop,
+  otherShops = [],
+}: {
+  shop: ShopProfile;
+  otherShops?: CopyableShopSlots[];
+}) {
   const [state, action] = useActionState(saveShopProfileAction.bind(null, shop.id), initial);
   const [sceneTheme, setSceneTheme] = useState(shop.scene_design_theme ?? "");
   const [sceneSlots, setSceneSlots] = useState<SceneSlotConfig[]>(
@@ -56,6 +69,7 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
   const [analyzingSlotId, setAnalyzingSlotId] = useState<string | null>(null);
   const [uploadingTemplateSlotId, setUploadingTemplateSlotId] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [copiedSlotsNotice, setCopiedSlotsNotice] = useState<string | null>(null);
   const [storageFull, setStorageFull] = useState<{
     message: string;
     trashUrl: string | null;
@@ -78,6 +92,7 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
     );
     setPricingRounding(normalizePricingRounding(shop.pricing_rounding));
     setAnalyzeError(null);
+    setCopiedSlotsNotice(null);
   }, [
     shop.id,
     shop.scene_design_theme,
@@ -380,6 +395,29 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
                 >
                   Etsy Full (6)
                 </button>
+                {otherShops.length > 0 && (
+                  <select
+                    aria-label="Copy scene slots from another shop"
+                    value=""
+                    onChange={(e) => {
+                      const source = otherShops.find((s) => s.id === e.target.value);
+                      if (!source) return;
+                      const cloned = cloneSceneSlots(source.scene_slots);
+                      setSceneSlots(cloned);
+                      setCopiedSlotsNotice(
+                        `Copied ${cloned.length} slots from ${source.shop_name} — click Save profile to apply.`
+                      );
+                    }}
+                    className="rounded-control border bg-card px-2.5 py-1 text-xs font-bold text-ink focus-ring cursor-pointer"
+                  >
+                    <option value="">Copy from shop…</option>
+                    {otherShops.map((other) => (
+                      <option key={other.id} value={other.id}>
+                        {other.shop_name} ({other.scene_slots.length})
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   disabled={sceneSlots.length >= 10}
@@ -552,6 +590,11 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
             <p className="mt-2 text-xs text-muted">
               Auto slots adapt to each product&apos;s Visual Conclusion + your Global Baseline above. Custom slots lock specific shots or angles across your shop.
             </p>
+            {copiedSlotsNotice && (
+              <p role="status" className="mt-1.5 text-xs font-semibold text-ok-fg">
+                {copiedSlotsNotice}
+              </p>
+            )}
           </div>
         </div>
         <div className="md:col-span-2">

@@ -19,6 +19,7 @@ export const SCHEMA_COLUMNS: SchemaColumn[] = [
   { key: "last_synced", header: "Last Synced" },
   { key: "drive_folder", header: "Photos (Drive)" },
   { key: "alt_texts", header: "Alt Texts" },
+  { key: "listing_price", header: "Sell Price" },
 ];
 
 export const STATUS_OPTIONS = [
@@ -57,6 +58,7 @@ export const GOOGLE_APPS_SCRIPT_TEMPLATE = `/**
  * 13. Last Synced (Sync Timestamp)
  * 14. Photos (Drive) (Link to the product's Google Drive photo folder)
  * 15. Alt Texts (One line per photo, numbered like the photo files)
+ * 16. Sell Price (Effective Etsy Sell Price)
  * 
  * FIRST TIME OR UPDATING FROM v3: pick "authorizeDrive" in the function list above,
  * click Run and allow access, so this script can save photos to your Google Drive.
@@ -157,7 +159,8 @@ var SCHEMA_COLUMNS = [
   { key: "folder_name", header: "Folder Name" },
   { key: "last_synced", header: "Last Synced" },
   { key: "drive_folder", header: "Photos (Drive)" },
-  { key: "alt_texts", header: "Alt Texts" }
+  { key: "alt_texts", header: "Alt Texts" },
+  { key: "listing_price", header: "Sell Price" }
 ];
 
 // Columns 1-13 have fixed positions. The ones after them are found by their header.
@@ -276,6 +279,7 @@ function ensureHeaderRow(sheet) {
     sheet.setColumnWidth(13, 150); // Last Synced
     sheet.setColumnWidth(14, 130); // Photos (Drive)
     sheet.setColumnWidth(15, 320); // Alt Texts
+    sheet.setColumnWidth(16, 110); // Sell Price
     return;
   }
 
@@ -295,7 +299,14 @@ function ensureHeaderRow(sheet) {
     cell.setBackground("#1e293b");
     cell.setFontColor("#ffffff");
     if (!isCore) {
-      sheet.setColumnWidth(nextCol, SCHEMA_COLUMNS[i].key === "alt_texts" ? 320 : 130);
+      sheet.setColumnWidth(
+        nextCol,
+        SCHEMA_COLUMNS[i].key === "alt_texts"
+          ? 320
+          : SCHEMA_COLUMNS[i].key === "listing_price"
+            ? 110
+            : 130
+      );
     }
     nextCol++;
   }
@@ -369,6 +380,10 @@ function formatItemRow(sheet, item) {
 function writeItemRow(sheet, row, rowValues, item) {
   sheet.getRange(row, 1, 1, rowValues.length).setValues([rowValues]);
   sheet.getRange(row, findColumn(sheet, "alt_texts")).setValues([[item.alt_texts || ""]]);
+  var sellCol = findColumn(sheet, "listing_price");
+  if (sellCol > 0) {
+    sheet.getRange(row, sellCol).setValues([[item.listing_price || item.listingPrice || ""]]);
+  }
   applyRowValidation(sheet, row);
 }
 

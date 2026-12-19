@@ -1,11 +1,16 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { ListObjectsV2Command, type S3Client } from "@aws-sdk/client-s3";
+import { CopyObjectCommand, ListObjectsV2Command, type S3Client } from "@aws-sdk/client-s3";
 import {
+  LocalDiskStorageService,
   MemoryStorageService,
   S3StorageService,
   createStorageService,
+  encodeS3CopySource,
   type StorageService,
 } from "@/services/storage-service";
+import { promises as fs } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 describe("StorageService", () => {
   let storage: StorageService;
@@ -191,5 +196,79 @@ describe("StorageService.list", () => {
       "workspaces/a/p-1/x.jpg",
       "workspaces/a/p-10/y.jpg",
     ]);
+  });
+});
+
+describe("StorageService.copyObject", () => {
+  it("encodes each S3 CopySource segment without escaping slashes", () => {
+    expect(
+      encodeS3CopySource("my bucket", "workspaces/ws-1/raw/0_Side Table (100%).jpg")
+    ).toBe("my%20bucket/workspaces/ws-1/raw/0_Side%20Table%20(100%25).jpg");
+  });
+
+  it("S3 copyObject sends CopyObjectCommand with encoded CopySource and contentType", async () => {
+    const sent: CopyObjectCommand[] = [];
+    const mockS3 = {
+      send: async (cmd: CopyObjectCommand) => {
+        sent.push(cmd);
+        return {};
+      },
+    } as unknown as S3Client;
+
+    const r2 = new S3StorageService({
+      accessKeyId: "k",
+      secretAccessKey: "s",
+      bucketName: "etsy-assets",
+      publicBaseUrl: "https://cdn.example.com",
+      s3Client: mockS3,
+    });
+
+    const res = await r2.copyObject({
+      sourceKey: "workspaces/ws-1/products/p1/raw/0_a b.jpg",
+      destinationKey: "workspaces/ws-1/products/p2/raw/0_a b.jpg",
+      contentType: "image/jpeg",
+    });
+
+    expect(res).toEqual({
+      key: "workspaces/ws-1/products/p2/raw/0_a b.jpg",
+      publicUrl: "https://cdn.example.com/workspaces/ws-1/products/p2/raw/0_a b.jpg",
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toBeInstanceOf(CopyObjectCommand);
+    expect(sent[0]!.input).toMatchObject({
+      Bucket: "etsy-assets",
+      CopySource: "etsy-assets/workspaces/ws-1/products/p1/raw/0_a%20b.jpg",
+      Key: "workspaces/ws-1/products/p2/raw/0_a b.jpg",
+      ContentType: "image/jpeg",
+      MetadataDirective: "REPLACE",
+    });
+  });
+
+  it("Memory and LocalDisk copyObject duplicate bytes independently", async () => {
+    const mem = new MemoryStorageService();
+    await mem.upload({ key: "workspaces/a/src.jpg", body: Buffer.from("hello") });
+    await mem.copyObject({
+      sourceKey: "workspaces/a/src.jpg",
+      destinationKey: "workspaces/a/dst.jpg",
+    });
+    expect((await mem.download("workspaces/a/dst.jpg")).toString()).toBe("hello");
+
+    const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "els-copy-"));
+    try {
+      const disk = new LocalDiskStorageService(tmpRoot);
+      await disk.upload({
+        key: "workspaces/a/src.jpg",
+        body: Buffer.from("disk-bytes"),
+        contentType: "image/jpeg",
+      });
+      await disk.copyObject({
+        sourceKey: "workspaces/a/src.jpg",
+        destinationKey: "workspaces/a/dst.jpg",
+      });
+      expect((await disk.download("workspaces/a/dst.jpg")).toString()).toBe("disk-bytes");
+      expect(await disk.getContentType("workspaces/a/dst.jpg")).toBe("image/jpeg");
+    } finally {
+      await fs.rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

@@ -6,8 +6,10 @@ import { getStorageService, type StorageService } from "./storage-service";
 import { assertWorkspaceHasRoom } from "./storage-quota-service";
 import { isKeyInProductPrefix } from "./storage-delete";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
+import { runPool } from "@/lib/run-pool";
 
 const ID_LOOKUP_CHUNK = 100;
+const IMAGE_COPY_CONCURRENCY = 8;
 
 export interface CloneProductsToShopParams {
   workspaceId: string;
@@ -223,7 +225,7 @@ export async function cloneProductsToShop(
     }
 
     // Pre-flight R2 quota check across the entire toCopy batch before any writes.
-    let totalR2Bytes = 0;
+    const r2ToStat: Array<{ productId: string; key: string }> = [];
     for (const src of toCopy) {
       const imgs = imagesByProductId.get(src.id) ?? [];
       imgs.sort((a, b) => a.sort_index - b.sort_index);
@@ -232,9 +234,22 @@ export async function cloneProductsToShop(
           if (!isKeyInProductPrefix(img.r2_key, workspaceId, src.id)) {
             throw new UnsupportedImageSourceError("Storage key is outside this product");
           }
-          const stat = await storage.stat(img.r2_key);
-          totalR2Bytes += stat?.size ?? 0;
+          r2ToStat.push({ productId: src.id, key: img.r2_key });
         }
+      }
+    }
+
+    const sizeByKey = new Map<string, number>();
+    let totalR2Bytes = 0;
+    if (r2ToStat.length > 0) {
+      const statResults = await runPool(r2ToStat, IMAGE_COPY_CONCURRENCY, async (entry) => {
+        const stat = await storage.stat(entry.key);
+        return { key: entry.key, size: stat?.size ?? 0 };
+      });
+      for (const res of statResults) {
+        if (res.status === "rejected") throw res.reason;
+        sizeByKey.set(res.value.key, res.value.size);
+        totalR2Bytes += res.value.size;
       }
     }
 
@@ -283,6 +298,7 @@ export async function cloneProductsToShop(
           title: src.title,
           supplier_price: src.supplier_price,
           quotation_price: src.quotation_price,
+          custom_listing_price: null,
           specs: (src.specs ?? {}) as NonNullable<Json>,
           description_text: src.description_text ?? "",
           notes: src.notes ?? "",
@@ -308,48 +324,76 @@ export async function cloneProductsToShop(
 
       try {
         if (srcImages.length > 0) {
+          const r2Entries = srcImages
+            .map((img, idx) => ({ img, idx }))
+            .filter(
+              (e): e is { img: ProductImageRecord & { r2_key: string }; idx: number } =>
+                e.img.storage_kind === "r2" && Boolean(e.img.r2_key)
+            );
+
+          for (const { img } of r2Entries) {
+            if (!isKeyInProductPrefix(img.r2_key, workspaceId, src.id)) {
+              throw new UnsupportedImageSourceError("Storage key is outside this product");
+            }
+          }
+
+          const copiedKeyByIdx = new Map<number, string>();
+          if (r2Entries.length > 0) {
+            const copyResults = await runPool(
+              r2Entries,
+              IMAGE_COPY_CONCURRENCY,
+              async ({ img, idx }) => {
+                const basename = r2Basename(img.r2_key);
+                const newKey = `workspaces/${workspaceId}/products/${newProduct.id}/raw/${img.sort_index}_${basename}`;
+                const contentType = inferImageContentType(basename);
+                if (storage.copyObject) {
+                  await storage.copyObject({
+                    sourceKey: img.r2_key,
+                    destinationKey: newKey,
+                    contentType,
+                    knownSizeBytes: sizeByKey.get(img.r2_key),
+                  });
+                } else {
+                  const body = await storage.download(img.r2_key);
+                  await storage.upload({ key: newKey, body, contentType });
+                }
+                uploadedKeys.push(newKey);
+                return { idx, newKey };
+              }
+            );
+            for (const res of copyResults) {
+              if (res.status === "rejected") throw res.reason;
+              copiedKeyByIdx.set(res.value.idx, res.value.newKey);
+            }
+          }
+
           const imageRows: Array<
             Database["public"]["Tables"]["product_images"]["Insert"]
-          > = [];
-
-          for (const img of srcImages) {
-            if (img.storage_kind === "r2" && img.r2_key) {
-              if (!isKeyInProductPrefix(img.r2_key, workspaceId, src.id)) {
-                throw new UnsupportedImageSourceError("Storage key is outside this product");
-              }
-              const basename = r2Basename(img.r2_key);
-              const body = await storage.download(img.r2_key);
-              const newKey = `workspaces/${workspaceId}/products/${newProduct.id}/raw/${img.sort_index}_${basename}`;
-              await storage.upload({
-                key: newKey,
-                body,
-                contentType: inferImageContentType(basename),
-              });
-              uploadedKeys.push(newKey);
-
-              imageRows.push({
+          > = srcImages.map((img, idx) => {
+            const copiedKey = copiedKeyByIdx.get(idx);
+            if (copiedKey) {
+              return {
                 product_id: newProduct.id,
                 workspace_id: workspaceId,
                 role: img.role,
                 sort_index: img.sort_index,
                 storage_kind: "r2",
                 remote_url: null,
-                r2_key: newKey,
+                r2_key: copiedKey,
                 variation_name: img.variation_name ?? null,
-              });
-            } else {
-              imageRows.push({
-                product_id: newProduct.id,
-                workspace_id: workspaceId,
-                role: img.role,
-                sort_index: img.sort_index,
-                storage_kind: img.storage_kind,
-                remote_url: img.remote_url ?? null,
-                r2_key: null,
-                variation_name: img.variation_name ?? null,
-              });
+              };
             }
-          }
+            return {
+              product_id: newProduct.id,
+              workspace_id: workspaceId,
+              role: img.role,
+              sort_index: img.sort_index,
+              storage_kind: img.storage_kind,
+              remote_url: img.remote_url ?? null,
+              r2_key: null,
+              variation_name: img.variation_name ?? null,
+            };
+          });
 
           const { data: insertedImages, error: imgInsertErr } = await db
             .from("product_images")

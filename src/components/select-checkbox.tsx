@@ -17,6 +17,7 @@ export function SelectCheckbox({
   onToggle,
   label,
   title,
+  disabled = false,
   className = "",
   children,
 }: {
@@ -24,10 +25,12 @@ export function SelectCheckbox({
   onToggle: () => void;
   label?: string;
   title?: string;
+  disabled?: boolean;
   className?: string;
   children?: ReactNode;
 }) {
   const Icon = checked === true ? CheckSquare : Square;
+  const hasTextColor = /\btext-/.test(className);
   return (
     <button
       type="button"
@@ -35,8 +38,9 @@ export function SelectCheckbox({
       aria-checked={checked}
       aria-label={label}
       title={title}
+      disabled={disabled}
       onClick={onToggle}
-      className={`cursor-pointer text-ink ${className}`}
+      className={`${disabled ? "cursor-not-allowed opacity-50" : "cursor-pointer"} ${hasTextColor ? "" : "text-ink"} ${className}`}
     >
       <Icon size={16} aria-hidden="true" />
       {children}

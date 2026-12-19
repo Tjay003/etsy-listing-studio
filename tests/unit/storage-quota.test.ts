@@ -141,3 +141,25 @@ describe("formatStorageFullMessage", () => {
     );
   });
 });
+
+describe("QuotaGuardedStorageService.copyObject", () => {
+  it("reserves bytes and objects on copyObject and rolls back on inner failure", async () => {
+    const { guarded, store } = setup({ quotaBytes: 200 });
+    await guarded.upload({ key: keyA("src"), body: Buffer.alloc(60) });
+    await guarded.copyObject({
+      sourceKey: keyA("src"),
+      destinationKey: keyA("dst"),
+      knownSizeBytes: 60,
+    });
+    expect(await store.get(WS_A)).toEqual({ bytes: 120, objects: 2 });
+
+    await expect(
+      guarded.copyObject({
+        sourceKey: keyA("missing"),
+        destinationKey: keyA("dst-fail"),
+        knownSizeBytes: 40,
+      })
+    ).rejects.toThrow(/Object not found/);
+    expect(await store.get(WS_A)).toEqual({ bytes: 120, objects: 2 });
+  });
+});

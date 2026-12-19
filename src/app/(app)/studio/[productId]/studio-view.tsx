@@ -4,6 +4,7 @@ import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -32,6 +33,11 @@ import type { SceneVariantRecord } from "@/services/scene-generation-service";
 import type { ListingDraftRecord, JobRecord } from "@/services/copywriting-service";
 import type { SiblingDraftContext } from "@/services/sibling-context-service";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
+import {
+  isProductListed,
+  resolveListedToggleStatus,
+  resolveStatusAfterDraftApproval,
+} from "@/lib/domain/listed-status";
 import { SupplierImage } from "@/components/supplier-image";
 import type { AiCapabilities } from "@/lib/feature-flags";
 
@@ -121,11 +127,71 @@ export function StudioView({
   const [desktopRailOpen, setDesktopRailOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [railItems, setRailItems] = useState<StudioRailProduct[]>(railProducts);
+  const [productStatus, setProductStatus] = useState<string>(
+    product.status ?? "draft"
+  );
+  const [isUpdatingListed, setIsUpdatingListed] = useState(false);
+  const [listedError, setListedError] = useState<string | null>(null);
   const router = useRouter();
 
   useEffect(() => {
     setRailItems(railProducts);
   }, [railProducts]);
+
+  useEffect(() => {
+    setProductStatus(product.status ?? "draft");
+    setListedError(null);
+  }, [product.id, product.status]);
+
+  const hasApprovedDraft = drafts.some((d) => d.review_status === "approved");
+  const isListed = isProductListed(productStatus);
+
+  async function handleToggleListed() {
+    if (isUpdatingListed || product.trashed_at) return;
+    const previousStatus = productStatus;
+    const nextListed = !isProductListed(productStatus);
+    const nextStatus = resolveListedToggleStatus({
+      nextListed,
+      hasApprovedDraft,
+    });
+    setListedError(null);
+    setIsUpdatingListed(true);
+    setProductStatus(nextStatus);
+    setRailItems((prev) =>
+      prev.map((item) =>
+        item.id === product.id ? { ...item, status: nextStatus } : item
+      )
+    );
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(
+          data.error || `Failed to update listed status (HTTP ${res.status})`
+        );
+      }
+      router.refresh();
+    } catch (err) {
+      setProductStatus(previousStatus);
+      setRailItems((prev) =>
+        prev.map((item) =>
+          item.id === product.id ? { ...item, status: previousStatus } : item
+        )
+      );
+      setListedError(
+        err instanceof Error ? err.message : "Failed to update listed status."
+      );
+    } finally {
+      setIsUpdatingListed(false);
+    }
+  }
 
   function handleRailProductsApproved(approvedIds: string[]) {
     if (approvedIds.length === 0) return;
@@ -135,7 +201,7 @@ export function StudioView({
         approvedSet.has(item.id)
           ? {
               ...item,
-              status: "approved",
+              status: resolveStatusAfterDraftApproval(item.status),
               latestDraft: {
                 version: item.latestDraft?.version ?? 1,
                 review_status: "approved",
@@ -145,6 +211,7 @@ export function StudioView({
       )
     );
     if (approvedSet.has(product.id)) {
+      setProductStatus((prev) => resolveStatusAfterDraftApproval(prev));
       router.refresh();
     }
   }
@@ -231,6 +298,22 @@ export function StudioView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+          {/* Listed on Etsy Toggle */}
+          <button
+            type="button"
+            onClick={() => void handleToggleListed()}
+            disabled={isUpdatingListed || Boolean(product.trashed_at)}
+            aria-pressed={isListed}
+            className={`inline-flex items-center gap-1.5 h-8 px-3 rounded-control border-2 font-display text-xs font-bold shadow-hard-xs transition-colors cursor-pointer focus-ring disabled:opacity-60 disabled:cursor-not-allowed ${
+              isListed
+                ? "bg-ok-bg text-ok-fg border-line"
+                : "bg-card text-ink border-line hover:bg-bg-2"
+            }`}
+          >
+            <Check size={14} aria-hidden="true" />
+            <span>Listed on Etsy</span>
+          </button>
+
           {/* Scraped Details Inspector Button */}
           <button
             type="button"
@@ -298,6 +381,15 @@ export function StudioView({
           </div>
         </div>
       </header>
+
+      {listedError && (
+        <p
+          role="alert"
+          className="mb-4 rounded-control border-2 border-line bg-danger-bg px-3 py-2 text-xs font-semibold text-danger-fg"
+        >
+          {listedError}
+        </p>
+      )}
 
       {copySummary && (
         <div className="mb-4">
@@ -539,15 +631,16 @@ export function StudioView({
               initialDrafts={drafts}
               initialActiveJob={activeJob}
               shopProfile={shopProfile}
-              product={product}
+              product={{ ...product, status: productStatus }}
               siblingDrafts={siblingDrafts}
               onDraftApproved={(approvedDraft) => {
+                setProductStatus((prev) => resolveStatusAfterDraftApproval(prev));
                 setRailItems((prev) =>
                   prev.map((item) =>
                     item.id === product.id
                       ? {
                           ...item,
-                          status: "approved",
+                          status: resolveStatusAfterDraftApproval(item.status),
                           latestDraft: {
                             version:
                               approvedDraft?.version ??

@@ -733,12 +733,12 @@ describe("cloneProductsToShop", () => {
     await guarded.upload({ key: k0, body: Buffer.alloc(15) });
     await guarded.upload({ key: k1, body: Buffer.alloc(20) });
 
-    let uploadAttempts = 0;
-    const origUpload = guarded.upload.bind(guarded);
-    vi.spyOn(guarded, "upload").mockImplementation(async (p) => {
-      uploadAttempts++;
-      if (uploadAttempts === 2) throw new Error("Simulated R2 failure");
-      return origUpload(p);
+    let copyAttempts = 0;
+    const origCopy = guarded.copyObject.bind(guarded);
+    vi.spyOn(guarded, "copyObject").mockImplementation(async (p) => {
+      copyAttempts++;
+      if (copyAttempts === 2) throw new Error("Simulated R2 failure");
+      return origCopy(p);
     });
 
     await expect(
@@ -826,5 +826,73 @@ describe("cloneProductsToShop", () => {
     const cloned = products.find((p) => p.id === result.copied[0].targetProductId)!;
     expect(cloned.quotation_price).toBe("$18.50");
     expect(cloned.custom_listing_price).toBeNull();
+  });
+
+  it("uses server-side storage.copyObject without download/upload and preserves sort_index order", async () => {
+    const prodId = "60000000-0000-4000-8000-000000000010";
+    const key0 = `workspaces/${WS_A}/products/${prodId}/raw/0_first.jpg`;
+    const key1 = `workspaces/${WS_A}/products/${prodId}/raw/1_second.jpg`;
+    const prod = makeProduct({
+      id: prodId,
+      reference_image_id: "img-1",
+      sizing_image_ids: ["img-0"],
+    });
+    const { db, images, products } = createMockDb({
+      shops: baseShops(),
+      products: [prod],
+      images: [
+        {
+          id: "img-0",
+          product_id: prodId,
+          workspace_id: WS_A,
+          role: "main",
+          sort_index: 0,
+          storage_kind: "r2",
+          remote_url: null,
+          r2_key: key0,
+          variation_name: null,
+        },
+        {
+          id: "img-1",
+          product_id: prodId,
+          workspace_id: WS_A,
+          role: "variation",
+          sort_index: 1,
+          storage_kind: "r2",
+          remote_url: null,
+          r2_key: key1,
+          variation_name: "Oak",
+        },
+      ],
+    });
+
+    const storage = new MemoryStorageService();
+    await storage.upload({ key: key0, body: Buffer.from("img-zero") });
+    await storage.upload({ key: key1, body: Buffer.from("img-one") });
+    const copySpy = vi.spyOn(storage, "copyObject");
+    const downloadSpy = vi.spyOn(storage, "download");
+    const uploadSpy = vi.spyOn(storage, "upload");
+
+    const result = await cloneProductsToShop(db, {
+      workspaceId: WS_A,
+      sourceProductIds: [prodId],
+      targetShopProfileId: SHOP_B,
+      storage,
+    });
+
+    expect(copySpy).toHaveBeenCalledTimes(2);
+    expect(downloadSpy).not.toHaveBeenCalled();
+    expect(uploadSpy).not.toHaveBeenCalled();
+
+    const targetId = result.copied[0].targetProductId;
+    const clonedImgs = images
+      .filter((i) => i.product_id === targetId)
+      .sort((a, b) => a.sort_index - b.sort_index);
+    expect(clonedImgs).toHaveLength(2);
+    expect(clonedImgs[0].r2_key).toContain("0_first.jpg");
+    expect(clonedImgs[1].r2_key).toContain("1_second.jpg");
+    const clonedProd = products.find((p) => p.id === targetId)!;
+    expect(clonedProd.reference_image_id).toBe(clonedImgs[1].id);
+    expect(clonedProd.sizing_image_ids).toEqual([clonedImgs[0].id]);
   });
 });

@@ -182,6 +182,7 @@ export function CatalogClientView({
     () => new Set()
   );
   const [isBulkUpdatingListed, setIsBulkUpdatingListed] = useState(false);
+  const [isBulkTrashing, setIsBulkTrashing] = useState(false);
   const [activeStatus, setActiveStatus] = useState(currentStatus);
   const [search, setSearch] = useState(initialSearch);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -195,6 +196,7 @@ export function CatalogClientView({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [confirmState, setConfirmState] = useState<
     | { kind: "trash" | "delete-forever"; product: ProductWithDetails }
+    | { kind: "bulk-trash" | "bulk-delete-forever"; products: ProductWithDetails[] }
     | { kind: "reset"; scopeLabel: string }
     | null
   >(null);
@@ -940,6 +942,127 @@ export function CatalogClientView({
       });
     } finally {
       setIsDeletingForever(false);
+    }
+  }
+
+  async function handleBulkSetTrashed(
+    targets: ProductWithDetails[],
+    nextTrashed: boolean
+  ) {
+    if (targets.length === 0 || isBulkTrashing) return;
+    const prevById = new Map(targets.map((p) => [p.id, p.trashed_at]));
+    const nextStamp = nextTrashed ? new Date().toISOString() : null;
+
+    setIsBulkTrashing(true);
+    setProducts((prev) =>
+      prev.map((item) =>
+        prevById.has(item.id) ? { ...item, trashed_at: nextStamp } : item
+      )
+    );
+
+    try {
+      const results = await runPool(targets, BATCH_CONCURRENCY, (p) =>
+        fetch(`/api/workspaces/${workspaceId}/products/${p.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ trashed: nextTrashed }),
+        }).then(ensureOk)
+      );
+
+      const failedIds = new Set<string>();
+      results.forEach((res, idx) => {
+        if (res.status === "rejected") failedIds.add(targets[idx]!.id);
+      });
+
+      if (failedIds.size > 0) {
+        setProducts((prev) =>
+          prev.map((item) =>
+            failedIds.has(item.id)
+              ? { ...item, trashed_at: prevById.get(item.id) ?? null }
+              : item
+          )
+        );
+      }
+
+      const summary = summarizeBatch(results, {
+        ok: (n) =>
+          nextTrashed
+            ? `Moved ${n} product(s) to Trash`
+            : `Restored ${n} product(s)`,
+        failed: nextTrashed ? "Move to Trash failed" : "Restore failed",
+      });
+      showToast({
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail,
+      });
+
+      setSelectedIds((prev) => prev.filter((id) => failedIds.has(id)));
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Bulk trash update failed:", err);
+      setProducts((prev) =>
+        prev.map((item) =>
+          prevById.has(item.id)
+            ? { ...item, trashed_at: prevById.get(item.id) ?? null }
+            : item
+        )
+      );
+      showToast({
+        tone: "error",
+        title: nextTrashed ? "Move to Trash failed" : "Restore failed",
+        detail: "Restored selected rows to their previous state.",
+      });
+    } finally {
+      setIsBulkTrashing(false);
+    }
+  }
+
+  async function handleBulkDeleteForever(targets: ProductWithDetails[]) {
+    if (targets.length === 0 || isBulkTrashing) return;
+    setIsBulkTrashing(true);
+
+    try {
+      const results = await runPool(targets, BATCH_CONCURRENCY, (p) =>
+        fetch(`/api/workspaces/${workspaceId}/products/${p.id}`, {
+          method: "DELETE",
+        }).then(ensureOk)
+      );
+
+      const deletedIds = new Set<string>();
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled") deletedIds.add(targets[idx]!.id);
+      });
+
+      if (deletedIds.size > 0) {
+        setProducts((prev) => prev.filter((item) => !deletedIds.has(item.id)));
+        setSelectedIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+      }
+
+      const summary = summarizeBatch(results, {
+        ok: (n) => `Deleted ${n} product(s) forever`,
+        failed: "Delete forever failed",
+      });
+      showToast({
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail,
+      });
+
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Bulk delete forever failed:", err);
+      showToast({
+        tone: "error",
+        title: "Delete forever failed",
+        detail: "Please try again.",
+      });
+    } finally {
+      setIsBulkTrashing(false);
     }
   }
 
@@ -2389,6 +2512,63 @@ export function CatalogClientView({
                 </>
               )}
 
+              {activeStatus !== "trashed" && selectedCount > 0 && (() => {
+                const selectedActive = products.filter(
+                  (p) => !p.trashed_at && selectedIds.includes(p.id)
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmState({
+                        kind: "bulk-trash",
+                        products: selectedActive,
+                      })
+                    }
+                    disabled={isBulkTrashing || selectedActive.length === 0}
+                    className="btn-secondary min-h-[36px] px-3 text-xs text-danger-fg hover:bg-danger-bg focus-ring"
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>Move to Trash ({selectedActive.length})</span>
+                  </button>
+                );
+              })()}
+
+              {activeStatus === "trashed" && selectedCount > 0 && (() => {
+                const selectedTrashed = products.filter(
+                  (p) => Boolean(p.trashed_at) && selectedIds.includes(p.id)
+                );
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleBulkSetTrashed(selectedTrashed, false)
+                      }
+                      disabled={isBulkTrashing || selectedTrashed.length === 0}
+                      className="btn-secondary min-h-[36px] px-3 text-xs focus-ring"
+                    >
+                      <RotateCcw size={14} aria-hidden="true" />
+                      <span>Restore ({selectedTrashed.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          kind: "bulk-delete-forever",
+                          products: selectedTrashed,
+                        })
+                      }
+                      disabled={isBulkTrashing || selectedTrashed.length === 0}
+                      className="btn-secondary min-h-[36px] px-3 text-xs text-danger-fg hover:bg-danger-bg focus-ring"
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      <span>Delete forever ({selectedTrashed.length})</span>
+                    </button>
+                  </>
+                );
+              })()}
+
               {activeStatus !== "trashed" && (
                 <button
                   type="button"
@@ -3319,26 +3499,40 @@ export function CatalogClientView({
         title={
           confirmState?.kind === "reset"
             ? "Reset built records?"
-            : confirmState?.kind === "delete-forever"
-              ? "Delete forever?"
-              : "Move listing to Trash?"
+            : confirmState?.kind === "bulk-delete-forever"
+              ? `Delete ${confirmState.products.length} listing(s) forever?`
+              : confirmState?.kind === "bulk-trash"
+                ? `Move ${confirmState.products.length} listing(s) to Trash?`
+                : confirmState?.kind === "delete-forever"
+                  ? "Delete forever?"
+                  : "Move listing to Trash?"
         }
         description={
           confirmState?.kind === "reset"
             ? `Reset built drafts/versions, jobs, and scenes for ${confirmState.scopeLabel}? Scene images are deleted permanently. Scraped products and supplier photos are kept.`
-            : confirmState?.kind === "delete-forever"
-              ? `Permanently delete "${(confirmState.product.title || "this listing").slice(0, 72)}" and all its photos and scenes? This can't be undone.`
-              : `Move "${(confirmState?.product.title || "this listing").slice(0, 72)}" to Trash? You can restore it for ${TRASH_RETENTION_DAYS} days. After that it is deleted for good, with its photos.`
+            : confirmState?.kind === "bulk-delete-forever"
+              ? `Permanently delete ${confirmState.products.length} selected listing(s) and all their photos and scenes? This can't be undone.`
+              : confirmState?.kind === "bulk-trash"
+                ? `Move ${confirmState.products.length} selected listing(s) to Trash? You can restore them for ${TRASH_RETENTION_DAYS} days. After that they are deleted for good, with their photos.`
+                : confirmState?.kind === "delete-forever"
+                  ? `Permanently delete "${(confirmState.product.title || "this listing").slice(0, 72)}" and all its photos and scenes? This can't be undone.`
+                  : confirmState?.kind === "trash"
+                    ? `Move "${(confirmState.product.title || "this listing").slice(0, 72)}" to Trash? You can restore it for ${TRASH_RETENTION_DAYS} days. After that it is deleted for good, with its photos.`
+                    : ""
         }
         confirmLabel={
           confirmState?.kind === "reset"
             ? "Reset Built"
-            : confirmState?.kind === "delete-forever"
-              ? "Delete forever"
-              : "Move to Trash"
+            : confirmState?.kind === "bulk-delete-forever"
+              ? `Delete ${confirmState.products.length} forever`
+              : confirmState?.kind === "bulk-trash"
+                ? `Move ${confirmState.products.length} to Trash`
+                : confirmState?.kind === "delete-forever"
+                  ? "Delete forever"
+                  : "Move to Trash"
         }
         tone="danger"
-        pending={isResetting || isDeletingForever}
+        pending={isResetting || isDeletingForever || isBulkTrashing}
         onCancel={() => setConfirmState(null)}
         onConfirm={async () => {
           if (!confirmState) return;
@@ -3348,7 +3542,15 @@ export function CatalogClientView({
             void handleToggleTrash(target);
             return;
           }
-          if (confirmState.kind === "delete-forever") {
+          if (confirmState.kind === "bulk-trash") {
+            const targets = confirmState.products;
+            setConfirmState(null);
+            void handleBulkSetTrashed(targets, true);
+            return;
+          }
+          if (confirmState.kind === "bulk-delete-forever") {
+            await handleBulkDeleteForever(confirmState.products);
+          } else if (confirmState.kind === "delete-forever") {
             await handleDeleteForever(confirmState.product);
           } else {
             await executeResetBuilt();

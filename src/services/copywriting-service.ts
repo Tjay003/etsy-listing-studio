@@ -663,6 +663,30 @@ export async function cancelJob(db: Db, jobId: string): Promise<JobRecord> {
   return data as JobRecord;
 }
 
+export async function cancelQueuedJobs(
+  db: Db,
+  workspaceId: string
+): Promise<{ cancelledCount: number; jobs: JobRecord[] }> {
+  const now = new Date().toISOString();
+  const { data, error } = await db
+    .from("jobs")
+    .update({
+      status: "cancelled",
+      finished_at: now,
+      updated_at: now,
+    })
+    .eq("workspace_id", workspaceId)
+    .eq("status", "queued")
+    .select();
+
+  if (error) {
+    throw new Error(`Failed to cancel queued jobs: ${error.message}`);
+  }
+
+  const jobs = (data ?? []) as JobRecord[];
+  return { cancelledCount: jobs.length, jobs };
+}
+
 /** A Cloud copy job that ended `failed`; carries the failed job row for the API response. */
 export class CloudCopyJobFailedError extends Error {
   readonly job: JobRecord;

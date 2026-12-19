@@ -202,6 +202,7 @@ export function CatalogClientView({
   >(null);
   const [isDeletingForever, setIsDeletingForever] = useState(false);
   const [isClearingHistory, setIsClearingHistory] = useState(false);
+  const [isCancellingAllQueued, setIsCancellingAllQueued] = useState(false);
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [priceInput, setPriceInput] = useState("");
   const [editingSellPriceId, setEditingSellPriceId] = useState<string | null>(null);
@@ -2021,6 +2022,67 @@ export function CatalogClientView({
     }
   }
 
+  async function handleCancelAllQueued() {
+    if (isCancellingAllQueued) return;
+    setIsCancellingAllQueued(true);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/jobs/cancel-all`,
+        { method: "POST" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast({
+          tone: "error",
+          title: "Cancel queued failed",
+          detail: data.error || "Failed to cancel queued jobs.",
+        });
+        return;
+      }
+
+      const cancelledJobs: JobRecord[] = Array.isArray(data.jobs) ? data.jobs : [];
+      const cancelledById = new Map<string, JobRecord>(
+        cancelledJobs.map((j) => [j.id, j])
+      );
+
+      setJobs((prev) => prev.map((j) => cancelledById.get(j.id) ?? j));
+      setCopyStatusMap((prev) => {
+        let changed = false;
+        const next: Record<string, ProductCopyStatus> = { ...prev };
+        for (const [id, entry] of Object.entries(prev)) {
+          if (entry.latestJob && cancelledById.has(entry.latestJob.id)) {
+            next[id] = {
+              ...entry,
+              latestJob: cancelledById.get(entry.latestJob.id)!,
+            };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      startTransition(() => {
+        router.refresh();
+      });
+      const n = Number(data.cancelledCount ?? cancelledById.size);
+      showToast({
+        tone: "info",
+        title:
+          n > 0
+            ? `Cancelled ${n} queued ${n === 1 ? "job" : "jobs"}`
+            : "No queued jobs to cancel",
+      });
+    } catch (err) {
+      console.error("Failed to cancel queued jobs:", err);
+      showToast({
+        tone: "error",
+        title: "Cancel queued failed",
+        detail: "Failed to cancel queued jobs.",
+      });
+    } finally {
+      setIsCancellingAllQueued(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       {/* Top Banner & Quick Actions */}
@@ -3448,6 +3510,8 @@ export function CatalogClientView({
           setFlowModalProductId(productId);
         }}
         onCancelJob={handleCancelJob}
+        onCancelAllQueued={handleCancelAllQueued}
+        cancellingAllQueued={isCancellingAllQueued}
         onRetryJob={handleRetryJob}
         onClearHistory={handleClearQueueHistory}
         clearingHistory={isClearingHistory}

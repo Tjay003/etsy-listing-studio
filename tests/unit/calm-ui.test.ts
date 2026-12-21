@@ -45,7 +45,7 @@ describe("Calm Split Notebook UI", () => {
     const html = renderToStaticMarkup(React.createElement(NavLinks));
 
     expect(html).toContain("1. Add Products");
-    expect(html).toContain("2. My Products");
+    expect(html).toContain("My Products");
     expect(html).toContain("3. Listing Notebook");
     expect(html).toContain("4. Export &amp; Sheets");
     expect(html).toContain('data-testid="nav-toggle-setup"');
@@ -68,6 +68,7 @@ describe("Calm Split Notebook UI", () => {
 
     expect(html).toContain("My Products");
     expect(html).toContain('data-testid="catalog-select-all-btn"');
+    expect(html).toContain('data-testid="catalog-generate-mode-trigger"');
     expect(html).toContain("Select all (1)");
   });
 

@@ -15,7 +15,9 @@ import ShopSwitcher from "./shop-switcher";
 import ExtensionStatusDot from "./extension-status-dot";
 import MobileBottomDock from "./mobile-bottom-dock";
 import { BrandLogo } from "@/components/brand-logo";
-import { ThemeToggle } from "@/components/theme-toggle";
+
+type TextSizePreset = "normal" | "comfort" | "large";
+const TEXT_SIZE_STORAGE_KEY = "etsy_studio_text_size";
 
 interface ShopItem {
   id: string;
@@ -53,16 +55,34 @@ export default function AppShell({
 }: AppShellProps) {
   const [collapsed, setCollapsed] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [textSize, setTextSize] = useState<TextSizePreset>("comfort");
   const userMenuRef = useRef<HTMLDivElement>(null);
   const displayName = discordUsername ? `@${discordUsername}` : userEmail;
 
   useEffect(() => {
     try {
       setCollapsed(window.localStorage.getItem(STORAGE_KEY) === "true");
+      const savedSize = window.localStorage.getItem(TEXT_SIZE_STORAGE_KEY);
+      if (savedSize === "normal" || savedSize === "comfort" || savedSize === "large") {
+        setTextSize(savedSize);
+        document.documentElement.setAttribute("data-text-size", savedSize);
+      } else {
+        document.documentElement.setAttribute("data-text-size", "comfort");
+      }
     } catch {
       // ignore storage errors
     }
   }, []);
+
+  const handleSelectTextSize = (nextSize: TextSizePreset) => {
+    setTextSize(nextSize);
+    document.documentElement.setAttribute("data-text-size", nextSize);
+    try {
+      window.localStorage.setItem(TEXT_SIZE_STORAGE_KEY, nextSize);
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   useEffect(() => {
     if (!userMenuOpen) return;
@@ -271,11 +291,38 @@ export default function AppShell({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between border-t border-hair py-2.5">
+                  <div className="flex flex-col gap-1.5 border-t border-hair py-2.5">
                     <span className="text-xs font-semibold text-ink">
-                      Theme
+                      Text Size
                     </span>
-                    <ThemeToggle />
+                    <div
+                      role="group"
+                      aria-label="Text size"
+                      className="grid grid-cols-3 gap-1 rounded-control border border-line bg-bg-2 p-1"
+                    >
+                      {(
+                        [
+                          { id: "normal", label: "14px" },
+                          { id: "comfort", label: "16px" },
+                          { id: "large", label: "18px" },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          tabIndex={userMenuOpen ? 0 : -1}
+                          aria-pressed={textSize === opt.id}
+                          onClick={() => handleSelectTextSize(opt.id)}
+                          className={`min-h-[30px] rounded-[7px] px-2 text-xs font-bold transition-colors cursor-pointer ${
+                            textSize === opt.id
+                              ? "bg-accent text-accent-on"
+                              : "text-ink hover:bg-card"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
 
                   {discordInviteUrl && (

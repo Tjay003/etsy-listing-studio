@@ -1,6 +1,5 @@
 /* Listing Studio design tokens
- * Light = "Marketplace Orange" (Etsy-style #F1641E). Dark = "Warm Charcoal".
- * Usage: <html data-theme="light|dark">. Without the attribute, the OS preference decides.
+ * Light-only "Marketplace Orange" (Etsy-style #F1641E) for calm, high-contrast readability.
  */
 
 :root,
@@ -26,36 +25,6 @@
   --info-bg: #E0E8FD;   --info-fg: #1E3A8A;
   --danger-bg: #FDE3E1; --danger-fg: #7F1D1D;
   --live-dot: #22A05A;  /* extension connected, harvest running */
-}
-
-:root[data-theme="dark"] {
-  --bg: #121110;
-  --bg-2: #1A1917;
-  --card: #1F1D1A;
-  --ink: #F4EFE6;
-  --muted: #A8A196;
-  --line: #4A453E;
-  --hair: #2E2B27;
-  --shadow: #2E2A25;
-  --accent: #FF7A3D;
-  --accent-text: #FF9A66;
-  --accent-soft: #3A2416;
-  --on-accent: #18181B;
-  --ok-bg: #14301F;     --ok-fg: #86EFAC;
-  --warn-bg: #33280F;   --warn-fg: #FCD34D;
-  --info-bg: #172340;   --info-fg: #A5BFFF;
-  --danger-bg: #3A1717; --danger-fg: #FCA5A5;
-  --live-dot: #22A05A;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #121110; --bg-2: #1A1917; --card: #1F1D1A; --ink: #F4EFE6; --muted: #A8A196;
-    --line: #4A453E; --hair: #2E2B27; --shadow: #2E2A25; --accent: #FF7A3D; --accent-text: #FF9A66;
-    --accent-soft: #3A2416; --on-accent: #18181B;
-    --ok-bg: #14301F; --ok-fg: #86EFAC; --warn-bg: #33280F; --warn-fg: #FCD34D;
-    --info-bg: #172340; --info-fg: #A5BFFF; --danger-bg: #3A1717; --danger-fg: #FCA5A5;
-  }
 }
 
 :root {
@@ -97,8 +66,18 @@
   --dur-panel: 260ms;
 }
 
+:root[data-text-size="normal"] {
+  --text-base: 14px;
+}
+:root[data-text-size="comfort"] {
+  --text-base: 16px;
+}
+:root[data-text-size="large"] {
+  --text-base: 18px;
+}
+
 /* ---------------------------------------------------------------------------
- * Theme-aware display helpers (Logo & Icon visibility across SSR + Client)
+ * Light-only display helpers (keep brand mark classes stable)
  * --------------------------------------------------------------------------- */
 
 .brand-logo-dark {
@@ -108,41 +87,9 @@
   display: inline-block !important;
 }
 
-:root[data-theme="dark"] .brand-logo-dark {
-  display: inline-block !important;
-}
-:root[data-theme="dark"] .brand-logo-light {
-  display: none !important;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .brand-logo-dark {
-    display: inline-block !important;
-  }
-  :root:not([data-theme="light"]) .brand-logo-light {
-    display: none !important;
-  }
-}
-
 .theme-dark-only {
   display: none !important;
 }
 .theme-light-only {
   display: inline-block !important;
-}
-
-:root[data-theme="dark"] .theme-dark-only {
-  display: inline-block !important;
-}
-:root[data-theme="dark"] .theme-light-only {
-  display: none !important;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .theme-dark-only {
-    display: inline-block !important;
-  }
-  :root:not([data-theme="light"]) .theme-light-only {
-    display: none !important;
-  }
 }

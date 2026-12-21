@@ -364,10 +364,10 @@ export function ListingRailContent({
         })}
         {workspaceId &&
           !selectMode &&
-          filter === "needs_review" &&
           filteredProducts.length > 0 && (
             <button
               type="button"
+              data-testid="rail-select-all-btn"
               onClick={() => {
                 setSelectMode(true);
                 setSelectedIds(filteredProducts.map((p) => p.id));

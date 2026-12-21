@@ -11,6 +11,7 @@ import {
   Search,
   ExternalLink,
   CheckSquare,
+  Square,
   Loader2,
   Eye,
   AlertTriangle,
@@ -2089,11 +2090,11 @@ export function CatalogClientView({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1.5">
           <h1 className="font-display text-3xl font-bold tracking-tight">
-            Catalog & Ingest
+            My Products
           </h1>
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
             <span>
-              {totalProducts} source products in Shop · next item{" "}
+              {totalProducts} products in shop · next{" "}
               <span className="font-mono font-semibold text-ink">
                 #{String(nextItemNumber).padStart(3, "0")}
               </span>
@@ -2241,6 +2242,25 @@ export function CatalogClientView({
         </form>
 
         <div className="flex flex-wrap items-center gap-2">
+          {filteredProducts.length > 0 && (
+            <button
+              type="button"
+              data-testid="catalog-select-all-btn"
+              onClick={toggleSelectAll}
+              className="btn-secondary min-h-[44px] flex items-center gap-2 whitespace-nowrap"
+            >
+              {allSelected === true ? (
+                <CheckSquare size={16} aria-hidden="true" />
+              ) : (
+                <Square size={16} aria-hidden="true" />
+              )}
+              <span>
+                {allSelected === true
+                  ? `Deselect all (${selectedCount})`
+                  : `Select all (${filteredProducts.length})`}
+              </span>
+            </button>
+          )}
           <span className="whitespace-nowrap text-xs text-muted">
             Showing {filteredProducts.length} items
           </span>

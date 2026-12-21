@@ -61,10 +61,7 @@ import {
 import { useLeaveWarning } from "@/hooks/use-leave-warning";
 import { useWorkerPresence } from "@/hooks/use-worker-presence";
 import { isQueuedWithoutWorker } from "@/lib/worker-presence";
-import {
-  WorkerNudge,
-  WorkerPresenceBadge,
-} from "@/components/studio/worker-presence-badge";
+import { WorkerNudge } from "@/components/studio/worker-presence-badge";
 import { buildRetryRequest } from "@/lib/job-retry";
 import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
 import { runPool } from "@/lib/run-pool";
@@ -2112,24 +2109,25 @@ export function CatalogClientView({
   }
 
   return (
-    <div className={`flex flex-col gap-5 ${selectedCount > 0 ? "pb-28 lg:pb-24" : ""}`}>
-      {/* Top Banner & Quick Actions */}
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-col gap-1.5">
+    <div className={`flex flex-col gap-4 ${selectedCount > 0 ? "pb-28 lg:pb-24" : ""}`}>
+      {/* Editorial Header Row */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-1">
           <h1 className="font-display text-3xl font-bold tracking-tight">
             My Products
           </h1>
-          <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm text-muted">
             <span>
-              {totalProducts} products in shop · next{" "}
+              {totalProducts} in shop · next{" "}
               <span className="font-mono font-semibold text-ink">
                 #{String(nextItemNumber).padStart(3, "0")}
               </span>
             </span>
+            <span aria-hidden="true">·</span>
             <Link
               href="/shop-profiles"
               data-testid="catalog-pricing-pill"
-              className="inline-flex items-center gap-1 rounded-full border border-line bg-bg-2 px-2.5 py-0.5 text-xs font-semibold text-ink transition hover:bg-card whitespace-nowrap"
+              className="font-semibold text-muted underline decoration-hair underline-offset-4 transition hover:text-ink hover:decoration-line whitespace-nowrap"
               title="Configure shop markup pricing rule"
             >
               {(() => {
@@ -2140,38 +2138,50 @@ export function CatalogClientView({
                 return summary ? `Pricing: ${summary}` : "Set markup pricing";
               })()}
             </Link>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              data-testid="catalog-oneshot-guide-toggle"
+              aria-expanded={guideOpen}
+              onClick={() => setGuideVisibility(!guideOpen)}
+              className={`inline-flex items-center gap-1 font-semibold underline decoration-hair underline-offset-4 transition hover:text-ink hover:decoration-line whitespace-nowrap cursor-pointer ${
+                guideOpen ? "text-ink decoration-accent" : "text-muted"
+              }`}
+              title="Show or hide the 4-step One-Shot workflow guide"
+            >
+              <BookOpen size={13} aria-hidden="true" />
+              <span>{guideOpen ? "Hide Guide" : "How to One-Shot"}</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            data-testid="catalog-oneshot-guide-toggle"
-            aria-expanded={guideOpen}
-            onClick={() => setGuideVisibility(!guideOpen)}
-            className={`btn-secondary flex items-center gap-2 whitespace-nowrap ${
-              guideOpen ? "bg-accent-soft text-ink" : ""
-            }`}
-            title="Show or hide the 4-step One-Shot workflow guide"
-          >
-            <BookOpen size={16} aria-hidden="true" />
-            <span>How to One-Shot</span>
-          </button>
-
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setBatchModalOpen(true)}
-            className="btn-secondary flex items-center gap-2 whitespace-nowrap"
-            title="Inspect overall batch copywriting queue progress"
+            className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-control border border-hair bg-card px-3 text-xs font-semibold text-ink transition hover:border-line hover:bg-bg-2 whitespace-nowrap"
+            title={
+              workerPresence?.state === "online"
+                ? "Local worker connected · Inspect batch queue"
+                : "No local worker seen · Inspect batch queue"
+            }
           >
-            <Layers size={16} />
+            <span
+              className={`h-2 w-2 rounded-full ${
+                workerPresence?.state === "online"
+                  ? "bg-live-dot"
+                  : "bg-warn-fg"
+              }`}
+              aria-hidden="true"
+            />
+            <Layers size={14} aria-hidden="true" />
             <span>Queue</span>
             {batchTotalCount > 0 && (
               <span
-                className={`rounded px-1.5 py-0.5 font-mono text-xs font-semibold whitespace-nowrap ${
+                className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold whitespace-nowrap ${
                   batchActiveCount > 0
                     ? "bg-accent text-accent-on"
-                    : "bg-bg-2 text-ink border border-line"
+                    : "bg-bg-2 text-ink"
                 }`}
               >
                 {batchActiveCount}/{batchTotalCount}
@@ -2179,11 +2189,250 @@ export function CatalogClientView({
             )}
           </button>
 
-          <WorkerPresenceBadge presence={workerPresence} />
+          {/* Style 1: Split Button + Popover Menu */}
+          {filteredProducts.length > 0 && (() => {
+            const targetCount =
+              selectedCount > 0 ? selectedCount : ungeneratedProducts.length;
+            return (
+              <div className="relative inline-flex" ref={generateMenuRef}>
+                {batchMode === "cloud" && scenesEnabled ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleBatchCloudAutoBuild({ skipImages: false })}
+                    disabled={isCloudAutoBuilding || targetCount === 0}
+                    className="btn-secondary min-h-[40px] rounded-r-none border-r-0 px-3.5 text-xs whitespace-nowrap"
+                  >
+                    {isCloudAutoBuilding ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Zap size={14} aria-hidden="true" />
+                    )}
+                    <span>
+                      {selectedCount > 0
+                        ? "Auto-Build (Cloud)"
+                        : ungeneratedProducts.length > 0
+                          ? `One-Shot ${ungeneratedProducts.length} Unbuilt (Cloud)`
+                          : "All Built"}
+                    </span>
+                  </button>
+                ) : batchMode === "cloud-prompts" && cloudCopyEnabled ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleBatchCloudAutoBuild({ skipImages: true })}
+                    disabled={isCloudAutoBuilding || targetCount === 0}
+                    className="btn-secondary min-h-[40px] rounded-r-none border-r-0 px-3.5 text-xs whitespace-nowrap"
+                  >
+                    {isCloudAutoBuilding ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Wand2 size={14} aria-hidden="true" />
+                    )}
+                    <span>
+                      {selectedCount > 0
+                        ? "Copy + I2I (Cloud)"
+                        : ungeneratedProducts.length > 0
+                          ? `One-Shot ${ungeneratedProducts.length} Unbuilt (Cloud Prompts)`
+                          : "All Built"}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleBatchGenerateCopyAndPrompts}
+                    disabled={isBatchQueueingI2I || targetCount === 0}
+                    className="btn-secondary min-h-[40px] rounded-r-none border-r-0 px-3.5 text-xs whitespace-nowrap"
+                  >
+                    {isBatchQueueingI2I ? (
+                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Sparkles size={14} aria-hidden="true" />
+                    )}
+                    <span>
+                      {selectedCount > 0
+                        ? "Copy + I2I ($0)"
+                        : ungeneratedProducts.length > 0
+                          ? `One-Shot ${ungeneratedProducts.length} Unbuilt ($0)`
+                          : "All Built"}
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  data-testid="catalog-generate-mode-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={generateMenuOpen}
+                  aria-label="Choose generate mode"
+                  onClick={() => setGenerateMenuOpen((prev) => !prev)}
+                  className="btn-secondary min-h-[40px] rounded-l-none px-2.5 text-xs"
+                >
+                  <ChevronDown
+                    size={15}
+                    className={`transition-transform duration-150 ${generateMenuOpen ? "rotate-180" : ""}`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {generateMenuOpen && (
+                  <div
+                    role="menu"
+                    data-testid="catalog-generate-mode-menu"
+                    className="absolute right-0 top-full z-40 mt-2 w-[min(340px,calc(100vw-2rem))] rounded-card border-2 border-line bg-card p-2.5 text-ink shadow-hard-lg flex flex-col gap-2"
+                  >
+                    <div className="mono-head px-1">Choose Generate Mode</div>
+                    <div
+                      role="tablist"
+                      aria-label="Batch workflow mode"
+                      onKeyDown={handleBatchModeKeyDown}
+                      className="flex flex-col gap-1.5"
+                    >
+                      {scenesEnabled && (
+                        <button
+                          ref={cloudModeTabRef}
+                          type="button"
+                          role="tab"
+                          aria-selected={batchMode === "cloud"}
+                          onClick={() => {
+                            setBatchMode("cloud");
+                            setGenerateMenuOpen(false);
+                          }}
+                          className={`flex flex-col gap-0.5 rounded-control border-2 px-3 py-2 text-left transition cursor-pointer ${
+                            batchMode === "cloud"
+                              ? "border-line bg-accent-soft shadow-hard-xs"
+                              : "border-hair bg-bg hover:border-line"
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-ink">
+                            <Zap size={13} aria-hidden="true" />
+                            Auto Words + Photos (Cloud)
+                          </span>
+                          <span className="text-[11px] text-muted">
+                            Writes Etsy copy &amp; renders clean scene photos automatically.
+                          </span>
+                        </button>
+                      )}
+                      {cloudCopyEnabled && (
+                        <button
+                          ref={cloudPromptsModeTabRef}
+                          type="button"
+                          role="tab"
+                          aria-selected={batchMode === "cloud-prompts"}
+                          onClick={() => {
+                            setBatchMode("cloud-prompts");
+                            setGenerateMenuOpen(false);
+                          }}
+                          className={`flex flex-col gap-0.5 rounded-control border-2 px-3 py-2 text-left transition cursor-pointer ${
+                            batchMode === "cloud-prompts"
+                              ? "border-line bg-accent-soft shadow-hard-xs"
+                              : "border-hair bg-bg hover:border-line"
+                          }`}
+                        >
+                          <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-ink">
+                            <Wand2 size={13} aria-hidden="true" />
+                            Cloud Prompts
+                          </span>
+                          <span className="text-[11px] text-muted">
+                            Writes copy &amp; prompts in Cloud; download Flow ZIP for free photos.
+                          </span>
+                        </button>
+                      )}
+                      <button
+                        ref={flowModeTabRef}
+                        type="button"
+                        role="tab"
+                        aria-selected={batchMode === "flow"}
+                        onClick={() => {
+                          setBatchMode("flow");
+                          setGenerateMenuOpen(false);
+                        }}
+                        className={`flex flex-col gap-0.5 rounded-control border-2 px-3 py-2 text-left transition cursor-pointer ${
+                          batchMode === "flow"
+                            ? "border-line bg-accent-soft shadow-hard-xs"
+                            : "border-hair bg-bg hover:border-line"
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-ink">
+                          <Sparkles size={13} aria-hidden="true" />
+                          $0 Free Helper
+                        </span>
+                        <span className="text-[11px] text-muted">
+                          Uses your local helper at $0 API cost + Flow ZIP photos.
+                        </span>
+                      </button>
+                    </div>
+
+                    {(batchMode === "flow" ||
+                      (batchMode === "cloud-prompts" && cloudCopyEnabled)) && (
+                      <div className="border-t border-hair pt-2 flex flex-col gap-1.5">
+                        <div className="mono-head px-1">Photo Pack Tools</div>
+                        <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setGenerateMenuOpen(false);
+                              void handleBatchDownloadFlowZip();
+                            }}
+                            disabled={isDownloadingBatchZip || selectedCount === 0}
+                            className="btn-secondary min-h-[36px] flex-1 px-2.5 text-xs"
+                          >
+                            {isDownloadingBatchZip ? (
+                              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Download size={13} aria-hidden="true" />
+                            )}
+                            <span>
+                              {selectedCount > 0
+                                ? `Flow ZIP (${selectedCount})`
+                                : "Flow ZIP (Select rows)"}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setGenerateMenuOpen(false);
+                              setBatchUploadModalOpen(true);
+                            }}
+                            disabled={selectedCount === 0 && needsImagesProducts.length === 0}
+                            className="btn-secondary min-h-[36px] flex-1 px-2.5 text-xs"
+                          >
+                            <Upload size={13} aria-hidden="true" />
+                            <span>Upload Scenes</span>
+                          </button>
+                        </div>
+                        {needsImagesProducts.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const batch = needsImagesProducts.slice(0, 30);
+                              setSelectedIds(batch.map((p) => p.id));
+                              setGenerateMenuOpen(false);
+                              if (needsImagesProducts.length > 30) {
+                                showToast({
+                                  tone: "info",
+                                  title: "Selected first 30 listings",
+                                  detail: `Batch Flow ZIP supports up to 30 listings per download (${needsImagesProducts.length} total need images).`,
+                                });
+                              }
+                            }}
+                            className="btn-secondary min-h-[36px] w-full px-2.5 text-xs"
+                          >
+                            <CheckSquare size={13} aria-hidden="true" />
+                            <span>
+                              Select Needs Images ({Math.min(needsImagesProducts.length, 30)})
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <Link
             href="/harvest"
-            className="btn-primary flex items-center gap-2 whitespace-nowrap"
+            className="btn-primary min-h-[40px] flex items-center gap-1.5 whitespace-nowrap"
           >
             <Plus size={16} />
             <span>Add Products</span>
@@ -2208,9 +2457,9 @@ export function CatalogClientView({
         />
       )}
 
-      {/* Status Filter Strip */}
+      {/* Editorial Underline Status Tabs */}
       <div
-        className="flex flex-wrap items-center gap-2"
+        className="flex items-center gap-1 overflow-x-auto border-b border-hair"
         role="tablist"
         aria-label="Filter products by status"
       >
@@ -2221,148 +2470,83 @@ export function CatalogClientView({
               key={stage.statusKey}
               type="button"
               onClick={() => handleFilter(stage.statusKey)}
-              className={`inline-flex min-h-[36px] cursor-pointer items-center gap-2 rounded-control border-2 px-3 py-1.5 text-xs font-semibold transition ${
+              className={`-mb-px inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-sm whitespace-nowrap transition ${
                 isActive
-                  ? "border-line bg-accent text-accent-on shadow-hard-xs"
-                  : "border-hair bg-card text-ink hover:border-line hover:bg-bg-2"
+                  ? "border-accent font-bold text-ink"
+                  : `border-transparent font-semibold text-muted hover:text-ink ${
+                      stage.count === 0 ? "opacity-60" : ""
+                    }`
               }`}
             >
+              <span>{stage.label}</span>
               <span
-                className="h-2 w-2 rounded-full border border-line"
-                style={{ background: stage.bg }}
-              />
-              <span>
-                {stage.label} ({stage.count})
+                className={`font-mono text-xs ${
+                  isActive ? "text-accent-text" : "text-muted"
+                }`}
+              >
+                ({stage.count})
               </span>
             </button>
           );
         })}
       </div>
 
-      {/* Filter, Search & Compact Split-Button Generate Bar */}
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+      {/* Single Inline Search & Quiet Tools Strip */}
+      <div
+        data-testid="catalog-oneshot-toolbar"
+        className="flex flex-wrap items-center justify-between gap-2.5"
+      >
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
           <form
             onSubmit={handleSearchSubmit}
-            className="flex min-w-0 w-full flex-1 items-center gap-2 sm:w-auto sm:max-w-md"
+            className="relative min-w-[200px] flex-1 sm:max-w-xs"
           >
-            <div className="relative min-w-0 flex-1">
-              <Search
-                size={16}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
-              />
-              <input
-                type="text"
-                aria-label="Search products"
-                value={search}
-                onChange={(e) => {
-                  const next = e.target.value;
-                  setSearch(next);
-                  syncSearchUrl(next);
-                }}
-                placeholder="Search item #, title, supplier link..."
-                className="input pl-9"
-              />
-            </div>
-            <button type="submit" className="btn-secondary min-h-[44px] whitespace-nowrap">
-              Search
-            </button>
+            <Search
+              size={15}
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-muted"
+            />
+            <input
+              type="text"
+              aria-label="Search products"
+              value={search}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSearch(next);
+                syncSearchUrl(next);
+              }}
+              placeholder="Search #item, title, supplier..."
+              className="h-[38px] w-full rounded-control border border-hair bg-card pl-9 pr-3 text-sm text-ink transition focus:border-line focus-visible:outline-2 focus-visible:outline-accent"
+            />
           </form>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {filteredProducts.length > 0 && (
-              <button
-                type="button"
-                data-testid="catalog-select-all-btn"
-                onClick={toggleSelectAll}
-                className="btn-secondary min-h-[44px] flex items-center gap-2 whitespace-nowrap"
-              >
-                {allSelected === true ? (
-                  <CheckSquare size={16} aria-hidden="true" />
-                ) : (
-                  <Square size={16} aria-hidden="true" />
-                )}
-                <span>
-                  {allSelected === true
-                    ? `Deselect all (${selectedCount})`
-                    : `Select all (${filteredProducts.length})`}
-                </span>
-              </button>
-            )}
-            <div
-              role="group"
-              aria-label="Product list view"
-              className="inline-flex rounded-control border-2 border-line bg-bg-2 p-0.5 shadow-hard-xs"
-            >
-              <button
-                type="button"
-                onClick={() => setViewMode("cards")}
-                aria-pressed={viewMode === "cards"}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-[7px] px-3 text-xs font-bold transition cursor-pointer ${
-                  viewMode === "cards"
-                    ? "bg-accent text-accent-on"
-                    : "text-ink hover:bg-card"
-                }`}
-              >
-                <LayoutGrid size={14} aria-hidden="true" />
-                <span>Cards</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("table")}
-                aria-pressed={viewMode === "table"}
-                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-[7px] px-3 text-xs font-bold transition cursor-pointer ${
-                  viewMode === "table"
-                    ? "bg-accent text-accent-on"
-                    : "text-ink hover:bg-card"
-                }`}
-              >
-                <List size={14} aria-hidden="true" />
-                <span>Table</span>
-              </button>
-            </div>
-            <span className="whitespace-nowrap text-xs text-muted">
-              Showing {filteredProducts.length} items
-            </span>
-          </div>
-        </div>
-
-        {/* Compact Action Row + Style 1 Split Button (Generate ▾) */}
-        {filteredProducts.length > 0 && (() => {
-          const targetCount =
-            selectedCount > 0 ? selectedCount : ungeneratedProducts.length;
-          const activeCreditsPerProduct =
-            batchMode === "cloud" && scenesEnabled
-              ? cloudCreditsPerProduct
-              : batchMode === "cloud-prompts" && cloudCopyEnabled
-              ? cloudPromptsCreditsPerProduct
-              : 0;
-          const activeSelectedCredits = selectedCount * activeCreditsPerProduct;
-          const activeOneShotCredits = targetCount * activeCreditsPerProduct;
-          const activeModeLabel =
-            batchMode === "cloud" && scenesEnabled
-              ? "Auto Words + Photos (Cloud)"
-              : batchMode === "cloud-prompts" && cloudCopyEnabled
-                ? "Cloud Prompts"
-                : "$0 Free Helper";
-
-          return (
-            <div
-              data-testid="catalog-oneshot-toolbar"
-              className="flex flex-wrap items-center justify-between gap-2.5 rounded-card border-2 border-line bg-card px-3.5 py-2.5 shadow-hard-xs"
-            >
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
-                <span className="font-mono font-bold text-ink">
+          {filteredProducts.length > 0 && (() => {
+            const targetCount =
+              selectedCount > 0 ? selectedCount : ungeneratedProducts.length;
+            const activeCreditsPerProduct =
+              batchMode === "cloud" && scenesEnabled
+                ? cloudCreditsPerProduct
+                : batchMode === "cloud-prompts" && cloudCopyEnabled
+                ? cloudPromptsCreditsPerProduct
+                : 0;
+            const activeSelectedCredits = selectedCount * activeCreditsPerProduct;
+            const activeOneShotCredits = targetCount * activeCreditsPerProduct;
+            const activeModeLabel =
+              batchMode === "cloud" && scenesEnabled
+                ? "Auto Words + Photos (Cloud)"
+                : batchMode === "cloud-prompts" && cloudCopyEnabled
+                  ? "Cloud Prompts"
+                  : "$0 Free Helper";
+            return (
+              <div className="hidden lg:flex items-center gap-2 text-xs text-muted">
+                <span className="font-mono font-semibold text-ink">
                   {selectedCount > 0
                     ? `${selectedCount} selected${billingEnabled && activeCreditsPerProduct > 0 ? ` · ~${activeSelectedCredits} cr` : ""}`
                     : ungeneratedProducts.length > 0
                       ? `${ungeneratedProducts.length} ready to one-shot${billingEnabled && activeCreditsPerProduct > 0 ? ` · ~${activeOneShotCredits} cr` : ""}`
                       : `All ${filteredProducts.length} built`}
                 </span>
-                <span aria-hidden="true" className="hidden sm:inline">·</span>
-                <span className="hidden sm:inline">
-                  Mode: <strong className="text-ink">{activeModeLabel}</strong>
-                </span>
+                <span aria-hidden="true">·</span>
+                <span>{activeModeLabel}</span>
                 {selectedCount === 0 && ungeneratedProducts.length > 0 && (
                   <button
                     type="button"
@@ -2373,280 +2557,98 @@ export function CatalogClientView({
                   </button>
                 )}
               </div>
+            );
+          })()}
+        </div>
 
-              <div className="flex flex-wrap items-center gap-2 ml-auto">
-                {selectedCount === 0 && activeStatus !== "trashed" && (
-                  <button
-                    type="button"
-                    onClick={() => setCopyModalOpen(true)}
-                    disabled={copyTargetProducts.length === 0}
-                    className="btn-secondary min-h-[40px] px-3 text-xs whitespace-nowrap"
-                  >
-                    <Copy size={14} aria-hidden="true" />
-                    <span>Copy to Shop...</span>
-                  </button>
-                )}
+        <div className="flex flex-wrap items-center gap-2">
+          {filteredProducts.length > 0 && (
+            <button
+              type="button"
+              data-testid="catalog-select-all-btn"
+              onClick={toggleSelectAll}
+              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-control border border-hair bg-card px-3 text-xs font-semibold text-ink transition hover:border-line hover:bg-bg-2 whitespace-nowrap"
+            >
+              {allSelected === true ? (
+                <CheckSquare size={14} aria-hidden="true" />
+              ) : (
+                <Square size={14} aria-hidden="true" />
+              )}
+              <span>
+                {allSelected === true
+                  ? `Deselect all (${selectedCount})`
+                  : `Select all (${filteredProducts.length})`}
+              </span>
+            </button>
+          )}
 
-                {(batchMode === "flow" ||
-                  (batchMode === "cloud-prompts" && cloudCopyEnabled)) && (
-                  <button
-                    type="button"
-                    onClick={() => void handleBatchDownloadFlowZip()}
-                    disabled={isDownloadingBatchZip || selectedCount === 0}
-                    title="Select rows with generated I2I prompts to download Flow ZIP"
-                    className="btn-secondary min-h-[40px] px-3 text-xs whitespace-nowrap"
-                  >
-                    {isDownloadingBatchZip ? (
-                      <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Download size={14} aria-hidden="true" />
-                    )}
-                    <span>
-                      {selectedCount > 0
-                        ? `Flow ZIP (${selectedCount})`
-                        : "Flow ZIP (Select rows)"}
-                    </span>
-                  </button>
-                )}
+          {selectedCount === 0 && activeStatus !== "trashed" && (
+            <button
+              type="button"
+              onClick={() => setCopyModalOpen(true)}
+              disabled={copyTargetProducts.length === 0}
+              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-control border border-hair bg-card px-3 text-xs font-semibold text-ink transition hover:border-line hover:bg-bg-2 disabled:opacity-50 whitespace-nowrap"
+            >
+              <Copy size={13} aria-hidden="true" />
+              <span>Copy to Shop...</span>
+            </button>
+          )}
 
-                {/* Style 1: Split Button + Popover Menu */}
-                <div className="relative inline-flex" ref={generateMenuRef}>
-                  {batchMode === "cloud" && scenesEnabled ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleBatchCloudAutoBuild({ skipImages: false })}
-                      disabled={isCloudAutoBuilding || targetCount === 0}
-                      className="btn-primary min-h-[40px] rounded-r-none border-r-0 px-3.5 text-xs whitespace-nowrap"
-                    >
-                      {isCloudAutoBuilding ? (
-                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Zap size={14} aria-hidden="true" />
-                      )}
-                      <span>
-                        {selectedCount > 0
-                          ? "Auto-Build (Cloud)"
-                          : ungeneratedProducts.length > 0
-                            ? `One-Shot ${ungeneratedProducts.length} Unbuilt (Cloud)`
-                            : "All Built"}
-                      </span>
-                    </button>
-                  ) : batchMode === "cloud-prompts" && cloudCopyEnabled ? (
-                    <button
-                      type="button"
-                      onClick={() => void handleBatchCloudAutoBuild({ skipImages: true })}
-                      disabled={isCloudAutoBuilding || targetCount === 0}
-                      className="btn-primary min-h-[40px] rounded-r-none border-r-0 px-3.5 text-xs whitespace-nowrap"
-                    >
-                      {isCloudAutoBuilding ? (
-                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Wand2 size={14} aria-hidden="true" />
-                      )}
-                      <span>
-                        {selectedCount > 0
-                          ? "Copy + I2I (Cloud)"
-                          : ungeneratedProducts.length > 0
-                            ? `One-Shot ${ungeneratedProducts.length} Unbuilt (Cloud Prompts)`
-                            : "All Built"}
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleBatchGenerateCopyAndPrompts}
-                      disabled={isBatchQueueingI2I || targetCount === 0}
-                      className="btn-primary min-h-[40px] rounded-r-none border-r-0 px-3.5 text-xs whitespace-nowrap"
-                    >
-                      {isBatchQueueingI2I ? (
-                        <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-                      ) : (
-                        <Sparkles size={14} aria-hidden="true" />
-                      )}
-                      <span>
-                        {selectedCount > 0
-                          ? "Copy + I2I ($0)"
-                          : ungeneratedProducts.length > 0
-                            ? `One-Shot ${ungeneratedProducts.length} Unbuilt ($0)`
-                            : "All Built"}
-                      </span>
-                    </button>
-                  )}
+          {(batchMode === "flow" ||
+            (batchMode === "cloud-prompts" && cloudCopyEnabled)) && (
+            <button
+              type="button"
+              onClick={() => void handleBatchDownloadFlowZip()}
+              disabled={isDownloadingBatchZip || selectedCount === 0}
+              title="Select rows with generated I2I prompts to download Flow ZIP"
+              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-control border border-hair bg-card px-3 text-xs font-semibold text-ink transition hover:border-line hover:bg-bg-2 disabled:opacity-50 whitespace-nowrap"
+            >
+              {isDownloadingBatchZip ? (
+                <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Download size={13} aria-hidden="true" />
+              )}
+              <span>
+                {selectedCount > 0
+                  ? `Flow ZIP (${selectedCount})`
+                  : "Flow ZIP (Select rows)"}
+              </span>
+            </button>
+          )}
 
-                  <button
-                    type="button"
-                    data-testid="catalog-generate-mode-trigger"
-                    aria-haspopup="menu"
-                    aria-expanded={generateMenuOpen}
-                    aria-label="Choose generate mode"
-                    onClick={() => setGenerateMenuOpen((prev) => !prev)}
-                    className="btn-primary min-h-[40px] rounded-l-none px-2.5 text-xs"
-                  >
-                    <ChevronDown
-                      size={15}
-                      className={`transition-transform duration-150 ${generateMenuOpen ? "rotate-180" : ""}`}
-                      aria-hidden="true"
-                    />
-                  </button>
-
-                  {generateMenuOpen && (
-                    <div
-                      role="menu"
-                      data-testid="catalog-generate-mode-menu"
-                      className="absolute right-0 top-full z-40 mt-2 w-[min(340px,calc(100vw-2rem))] rounded-card border-2 border-line bg-card p-2.5 text-ink shadow-hard-lg flex flex-col gap-2"
-                    >
-                      <div className="mono-head px-1">Choose Generate Mode</div>
-                      <div
-                        role="tablist"
-                        aria-label="Batch workflow mode"
-                        onKeyDown={handleBatchModeKeyDown}
-                        className="flex flex-col gap-1.5"
-                      >
-                        {scenesEnabled && (
-                          <button
-                            ref={cloudModeTabRef}
-                            type="button"
-                            role="tab"
-                            aria-selected={batchMode === "cloud"}
-                            onClick={() => {
-                              setBatchMode("cloud");
-                              setGenerateMenuOpen(false);
-                            }}
-                            className={`flex flex-col gap-0.5 rounded-control border-2 px-3 py-2 text-left transition cursor-pointer ${
-                              batchMode === "cloud"
-                                ? "border-line bg-accent-soft shadow-hard-xs"
-                                : "border-hair bg-bg hover:border-line"
-                            }`}
-                          >
-                            <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-ink">
-                              <Zap size={13} aria-hidden="true" />
-                              Auto Words + Photos (Cloud)
-                            </span>
-                            <span className="text-[11px] text-muted">
-                              Writes Etsy copy &amp; renders clean scene photos automatically.
-                            </span>
-                          </button>
-                        )}
-                        {cloudCopyEnabled && (
-                          <button
-                            ref={cloudPromptsModeTabRef}
-                            type="button"
-                            role="tab"
-                            aria-selected={batchMode === "cloud-prompts"}
-                            onClick={() => {
-                              setBatchMode("cloud-prompts");
-                              setGenerateMenuOpen(false);
-                            }}
-                            className={`flex flex-col gap-0.5 rounded-control border-2 px-3 py-2 text-left transition cursor-pointer ${
-                              batchMode === "cloud-prompts"
-                                ? "border-line bg-accent-soft shadow-hard-xs"
-                                : "border-hair bg-bg hover:border-line"
-                            }`}
-                          >
-                            <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-ink">
-                              <Wand2 size={13} aria-hidden="true" />
-                              Cloud Prompts
-                            </span>
-                            <span className="text-[11px] text-muted">
-                              Writes copy &amp; prompts in Cloud; download Flow ZIP for free photos.
-                            </span>
-                          </button>
-                        )}
-                        <button
-                          ref={flowModeTabRef}
-                          type="button"
-                          role="tab"
-                          aria-selected={batchMode === "flow"}
-                          onClick={() => {
-                            setBatchMode("flow");
-                            setGenerateMenuOpen(false);
-                          }}
-                          className={`flex flex-col gap-0.5 rounded-control border-2 px-3 py-2 text-left transition cursor-pointer ${
-                            batchMode === "flow"
-                              ? "border-line bg-accent-soft shadow-hard-xs"
-                              : "border-hair bg-bg hover:border-line"
-                          }`}
-                        >
-                          <span className="inline-flex items-center gap-1.5 font-display text-xs font-bold text-ink">
-                            <Sparkles size={13} aria-hidden="true" />
-                            $0 Free Helper
-                          </span>
-                          <span className="text-[11px] text-muted">
-                            Uses your local helper at $0 API cost + Flow ZIP photos.
-                          </span>
-                        </button>
-                      </div>
-
-                      {(batchMode === "flow" ||
-                        (batchMode === "cloud-prompts" && cloudCopyEnabled)) && (
-                        <div className="border-t border-hair pt-2 flex flex-col gap-1.5">
-                          <div className="mono-head px-1">Photo Pack Tools</div>
-                          <div className="flex flex-wrap gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setGenerateMenuOpen(false);
-                                void handleBatchDownloadFlowZip();
-                              }}
-                              disabled={isDownloadingBatchZip || selectedCount === 0}
-                              className="btn-secondary min-h-[36px] flex-1 px-2.5 text-xs"
-                            >
-                              {isDownloadingBatchZip ? (
-                                <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-                              ) : (
-                                <Download size={13} aria-hidden="true" />
-                              )}
-                              <span>
-                                {selectedCount > 0
-                                  ? `Flow ZIP (${selectedCount})`
-                                  : "Flow ZIP (Select rows)"}
-                              </span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setGenerateMenuOpen(false);
-                                setBatchUploadModalOpen(true);
-                              }}
-                              disabled={selectedCount === 0 && needsImagesProducts.length === 0}
-                              className="btn-secondary min-h-[36px] flex-1 px-2.5 text-xs"
-                            >
-                              <Upload size={13} aria-hidden="true" />
-                              <span>Upload Scenes</span>
-                            </button>
-                          </div>
-                          {needsImagesProducts.length > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const batch = needsImagesProducts.slice(0, 30);
-                                setSelectedIds(batch.map((p) => p.id));
-                                setGenerateMenuOpen(false);
-                                if (needsImagesProducts.length > 30) {
-                                  showToast({
-                                    tone: "info",
-                                    title: "Selected first 30 listings",
-                                    detail: `Batch Flow ZIP supports up to 30 listings per download (${needsImagesProducts.length} total need images).`,
-                                  });
-                                }
-                              }}
-                              className="btn-secondary min-h-[36px] w-full px-2.5 text-xs"
-                            >
-                              <CheckSquare size={13} aria-hidden="true" />
-                              <span>
-                                Select Needs Images ({Math.min(needsImagesProducts.length, 30)})
-                              </span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+          <div
+            role="group"
+            aria-label="Product list view"
+            className="inline-flex rounded-control border border-hair bg-bg-2 p-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode("cards")}
+              aria-pressed={viewMode === "cards"}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-semibold transition cursor-pointer ${
+                viewMode === "cards"
+                  ? "bg-card text-ink shadow-hard-xs"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              <LayoutGrid size={13} aria-hidden="true" />
+              <span>Cards</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("table")}
+              aria-pressed={viewMode === "table"}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-semibold transition cursor-pointer ${
+                viewMode === "table"
+                  ? "bg-card text-ink shadow-hard-xs"
+                  : "text-muted hover:text-ink"
+              }`}
+            >
+              <List size={13} aria-hidden="true" />
+              <span>Table</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Responsive Floating Bottom Bulk Bar (only shown when items are selected) */}
@@ -2869,8 +2871,10 @@ export function CatalogClientView({
               return (
                 <div
                   key={p.id}
-                  className={`flex flex-wrap items-center justify-between gap-4 rounded-card border-2 border-line p-4 shadow-hard-sm transition ${
-                    isSelected ? "bg-accent-soft" : "bg-card hover:bg-bg/40"
+                  className={`flex flex-wrap items-center justify-between gap-4 rounded-card p-3.5 transition ${
+                    isSelected
+                      ? "border-2 border-line bg-accent-soft shadow-hard-sm"
+                      : "border border-hair bg-card hover:border-line"
                   }`}
                 >
                   <div
@@ -2889,35 +2893,21 @@ export function CatalogClientView({
                       <SupplierImage
                         src={p.thumbnailUrl}
                         alt=""
-                        className="h-14 w-14 shrink-0 rounded-control border-2 border-line object-cover"
+                        className="h-14 w-14 shrink-0 rounded-control border border-hair object-cover"
                       />
                     ) : (
-                      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-control border-2 border-line bg-bg-2 font-mono text-xs">
+                      <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-control border border-hair bg-bg-2 font-mono text-xs">
                         IMG
                       </div>
                     )}
 
                     <div className="flex min-w-0 flex-1 flex-col gap-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-mono text-xs font-bold text-ink">
+                      <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                        <span className="font-mono font-bold text-ink">
                           {p.itemNumberFormatted}
                         </span>
-                        {renderCopyStatusBadge(p.id)}
-                        <span
-                          className={`chip border text-[11px] whitespace-nowrap ${
-                            isScenesReady
-                              ? "border-line bg-ok-bg text-ok-fg font-semibold"
-                              : "bg-bg-2"
-                          }`}
-                        >
-                          Scenes:{" "}
-                          {isScenesReady
-                            ? uploadedScenes > 0
-                              ? `Ready (${uploadedScenes})`
-                              : "Ready"
-                            : "0 / 4"}
-                        </span>
-                        <span className="chip border bg-bg-2 font-mono text-[11px] whitespace-nowrap">
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono">
                           {totalPhotos} {totalPhotos === 1 ? "photo" : "photos"}
                         </span>
                         {renderAlsoInBadge(p.id)}
@@ -2926,7 +2916,7 @@ export function CatalogClientView({
                             href={p.source_url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-0.5 text-[11px] text-muted hover:text-ink hover:underline"
+                            className="inline-flex items-center gap-0.5 text-muted hover:text-ink hover:underline"
                             title="Open supplier link"
                           >
                             <ExternalLink size={12} />
@@ -2939,6 +2929,22 @@ export function CatalogClientView({
                       </h3>
 
                       <div className="flex flex-wrap items-center gap-2 text-xs">
+                        {renderCopyStatusBadge(p.id)}
+                        <span
+                          className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold whitespace-nowrap ${
+                            isScenesReady
+                              ? "bg-ok-bg text-ok-fg"
+                              : "bg-bg-2 text-muted"
+                          }`}
+                        >
+                          Scenes:{" "}
+                          {isScenesReady
+                            ? uploadedScenes > 0
+                              ? `Ready (${uploadedScenes})`
+                              : "Ready"
+                            : "0 / 4"}
+                        </span>
+                        <span aria-hidden="true" className="text-muted">·</span>
                         {editingPriceId === p.id ? (
                           <div className="flex items-center gap-1">
                             <input
@@ -3073,10 +3079,10 @@ export function CatalogClientView({
                       disabled={isTrashed || pendingListedIds.has(p.id)}
                       onToggle={() => void handleToggleListed(p)}
                       label={`Mark ${p.itemNumberFormatted} listed`}
-                      className={`inline-flex min-h-[42px] items-center gap-1.5 rounded-control border-2 px-3 text-xs font-bold shadow-hard-xs ${
+                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-control border px-3 text-xs font-semibold transition ${
                         isProductListed(p.status)
                           ? "border-line bg-ok-bg text-ok-fg"
-                          : "border-line bg-bg text-ink"
+                          : "border-hair bg-card text-ink hover:border-line"
                       }`}
                     >
                       <span>Posted on Etsy</span>
@@ -3085,7 +3091,7 @@ export function CatalogClientView({
                     <button
                       type="button"
                       onClick={() => setDetailsProductId(p.id)}
-                      className="btn-secondary min-h-[42px] px-3 text-xs whitespace-nowrap"
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-control border border-hair bg-card px-3 text-xs font-semibold text-ink transition hover:border-line hover:bg-bg-2 whitespace-nowrap"
                       title="Inspect scraped details"
                     >
                       <Eye size={14} />
@@ -3094,7 +3100,7 @@ export function CatalogClientView({
 
                     <Link
                       href={`/studio/${p.id}`}
-                      className="btn-primary min-h-[42px] px-4 text-xs whitespace-nowrap"
+                      className="btn-primary min-h-[38px] px-4 text-xs whitespace-nowrap"
                       title="Open in Listing Notebook"
                     >
                       Open
@@ -3108,7 +3114,7 @@ export function CatalogClientView({
                           : setConfirmState({ kind: "trash", product: p })
                       }
                       disabled={isTrashed && pendingTrashIds.has(p.id)}
-                      className="btn-secondary min-h-[42px] px-3 text-xs text-muted hover:text-danger-fg"
+                      className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1 rounded-control border border-hair bg-card px-2.5 text-xs text-muted transition hover:border-line hover:text-danger-fg"
                       title={isTrashed ? "Restore" : "Move to Trash"}
                       aria-label={isTrashed ? "Restore" : "Move to Trash"}
                     >
@@ -3128,7 +3134,7 @@ export function CatalogClientView({
                         onClick={() =>
                           setConfirmState({ kind: "delete-forever", product: p })
                         }
-                        className="btn-secondary min-h-[42px] px-3 text-xs text-danger-fg hover:bg-danger-bg"
+                        className="inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-control border border-hair bg-card px-2.5 text-xs text-danger-fg transition hover:border-line hover:bg-danger-bg"
                         title="Delete forever"
                         aria-label="Delete forever"
                       >

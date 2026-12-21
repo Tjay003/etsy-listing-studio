@@ -27,8 +27,6 @@ import {
   Upload,
   Archive,
   Copy,
-  LayoutGrid,
-  List,
   ChevronDown,
 } from "lucide-react";
 import type { ProductWithDetails } from "@/services/ingest-service";
@@ -234,7 +232,6 @@ export function CatalogClientView({
   );
   const [copyModalOpen, setCopyModalOpen] = useState(false);
   const [copySummary, setCopySummary] = useState<CopyToShopSummary | null>(null);
-  const [viewMode, setViewMode] = useState<"cards" | "table">("cards");
   const [generateMenuOpen, setGenerateMenuOpen] = useState(false);
   const generateMenuRef = useRef<HTMLDivElement>(null);
   const [isSwitchingShop, startShopSwitchTransition] = useTransition();
@@ -2459,7 +2456,7 @@ export function CatalogClientView({
 
       {/* Editorial Underline Status Tabs */}
       <div
-        className="flex items-center gap-1 overflow-x-auto border-b border-hair"
+        className="flex flex-wrap items-center gap-1 border-b border-hair"
         role="tablist"
         aria-label="Filter products by status"
       >
@@ -2615,39 +2612,6 @@ export function CatalogClientView({
               </span>
             </button>
           )}
-
-          <div
-            role="group"
-            aria-label="Product list view"
-            className="inline-flex rounded-control border border-hair bg-bg-2 p-0.5"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode("cards")}
-              aria-pressed={viewMode === "cards"}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-semibold transition cursor-pointer ${
-                viewMode === "cards"
-                  ? "bg-card text-ink shadow-hard-xs"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              <LayoutGrid size={13} aria-hidden="true" />
-              <span>Cards</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("table")}
-              aria-pressed={viewMode === "table"}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-[7px] px-2.5 text-xs font-semibold transition cursor-pointer ${
-                viewMode === "table"
-                  ? "bg-card text-ink shadow-hard-xs"
-                  : "text-muted hover:text-ink"
-              }`}
-            >
-              <List size={13} aria-hidden="true" />
-              <span>Table</span>
-            </button>
-          </div>
         </div>
       </div>
 
@@ -2839,10 +2803,9 @@ export function CatalogClientView({
         />
       )}
 
-      {/* Product Catalog: Calm Cards (Default) & Table View */}
-      {viewMode === "cards" ? (
-        <div className="flex flex-col gap-3">
-          <span className="sr-only">LISTED</span>
+      {/* Product Catalog: Calm Cards View */}
+      <div className="flex flex-col gap-3">
+        <span className="sr-only">LISTED</span>
           {filteredProducts.length === 0 ? (
             <div className="card p-10 text-center text-sm text-muted">
               No products found. Paste AliExpress URLs or drop raw supplier
@@ -3146,377 +3109,7 @@ export function CatalogClientView({
               );
             })
           )}
-        </div>
-      ) : (
-      <div className="card overflow-hidden">
-        {/* Desktop Table (Table View) */}
-        <div className="overflow-x-auto">
-          <table className="w-full table-auto border-collapse text-left text-sm">
-            <thead>
-              <tr className="border-b-2 border-line bg-bg-2 text-xs font-semibold text-muted">
-                <th className="w-9 px-2 py-2.5 text-center">
-                  <SelectCheckbox
-                    checked={allSelected}
-                    onToggle={toggleSelectAll}
-                    label="Select all products"
-                    title="Select All"
-                  />
-                </th>
-                <th className="px-2 py-2.5 font-mono whitespace-nowrap">#ITEM</th>
-                <th className="px-2 py-2.5 min-w-0">PRODUCT / SOURCE</th>
-                <th className="px-2 py-2.5 font-mono whitespace-nowrap">PHOTOS</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">COPY</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">SCENES</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">QUOTATION</th>
-                <th className="px-2 py-2.5 whitespace-nowrap">SELL PRICE</th>
-                <th className="px-2 py-2.5 text-center whitespace-nowrap">LISTED</th>
-                <th className="px-2 py-2.5 text-right whitespace-nowrap">ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredProducts.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="p-12 text-center text-muted">
-                    No products found. Paste AliExpress URLs or drop raw supplier
-                    photos to begin.
-                  </td>
-                </tr>
-              ) : (
-                filteredProducts.map((p) => {
-                  const isSelected = selectedIds.includes(p.id);
-                  const isTrashed = Boolean(p.trashed_at);
-
-                  return (
-                    <tr
-                      key={p.id}
-                      className={`border-b border-hair transition hover:bg-card ${
-                        isSelected ? "bg-accent-soft" : ""
-                      } ${isTrashed ? "[&>td:not(:last-child)]:opacity-60" : ""}`}
-                    >
-                      {/* Checkbox */}
-                      <td className="px-2 py-2.5 text-center">
-                        <SelectCheckbox
-                          checked={isSelected}
-                          onToggle={() => toggleSelect(p.id)}
-                          label={`Select ${p.itemNumberFormatted}`}
-                        />
-                      </td>
-
-                      {/* Item # */}
-                      <td className="px-2 py-2.5 font-mono font-bold text-ink whitespace-nowrap">
-                        {p.itemNumberFormatted}
-                      </td>
-
-                      {/* Title + Thumbnail + Source */}
-                      <td className={`px-2 py-2.5 ${isTrashed ? "w-full max-w-0" : "min-w-0"}`}>
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          {p.thumbnailUrl ? (
-                            <SupplierImage
-                              src={p.thumbnailUrl}
-                              alt=""
-                              className="h-10 w-10 shrink-0 rounded-lg border border-line object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-line bg-bg-2 font-mono text-xs">
-                              IMG
-                            </div>
-                          )}
-                          <div className="flex min-w-0 flex-col gap-0.5">
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate font-semibold text-ink max-w-[200px] 2xl:max-w-[360px]">
-                                {p.title || "Untitled Product"}
-                              </span>
-                              {p.source_url && (
-                                <a
-                                  href={p.source_url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="shrink-0 text-muted hover:text-ink"
-                                  title="Open supplier link"
-                                >
-                                  <ExternalLink size={12} />
-                                </a>
-                              )}
-                            </div>
-                            {renderAlsoInBadge(p.id)}
-                          </div>
-                        </div>
-                      </td>
-
-                      {/* Total Photo Count */}
-                      <td className="px-2 py-2.5 font-mono text-xs text-muted whitespace-nowrap">
-                        {(() => {
-                          const totalPhotos =
-                            p.imageCounts.main +
-                            p.imageCounts.variation +
-                            p.imageCounts.description;
-                          return `${totalPhotos} ${totalPhotos === 1 ? "photo" : "photos"}`;
-                        })()}
-                      </td>
-
-                      {/* Copy Status */}
-                      <td className="px-2 py-2.5 whitespace-nowrap">
-                        {renderCopyStatusBadge(p.id)}
-                      </td>
-
-                      {/* Scene Status */}
-                      <td className="px-2 py-2.5 whitespace-nowrap">
-                        {(() => {
-                          const uploadedScenes = sceneStatusMap[p.id]?.sceneCount ?? 0;
-                          const isScenesReady = p.edited_photos_ready || uploadedScenes > 0;
-                          return (
-                            <span
-                              className={`chip border whitespace-nowrap ${
-                                isScenesReady
-                                  ? "border-line bg-ok-bg text-ok-fg font-semibold"
-                                  : "bg-bg-2"
-                              }`}
-                            >
-                              {isScenesReady
-                                ? uploadedScenes > 0
-                                  ? `Ready (${uploadedScenes})`
-                                  : "Ready"
-                                : "0 / 4"}
-                            </span>
-                          );
-                        })()}
-                      </td>
-
-                      {/* Quotation Price */}
-                      <td className="px-2 py-2.5 whitespace-nowrap">
-                        {editingPriceId === p.id ? (
-                          <div className="flex items-center gap-1">
-                            <input
-                              type="text"
-                              value={priceInput}
-                              onChange={(e) => setPriceInput(e.target.value)}
-                              className="w-20 rounded border border-line px-1.5 py-0.5 text-xs font-mono"
-                              placeholder="$0.00"
-                              autoFocus
-                            />
-                            <button
-                              onClick={() =>
-                                void saveProductPriceField(
-                                  p.id,
-                                  "quotation_price",
-                                  priceInput
-                                )
-                              }
-                              className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
-                            >
-                              ✓
-                            </button>
-                            <button
-                              onClick={() => setEditingPriceId(null)}
-                              className="text-xs text-muted"
-                            >
-                              ✕
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            onClick={() => {
-                              setEditingPriceId(p.id);
-                              setPriceInput(p.quotation_price || "");
-                            }}
-                            className="whitespace-nowrap font-mono text-xs font-semibold text-accent-text hover:underline"
-                          >
-                            {p.quotation_price || "+ Add Price"}
-                          </button>
-                        )}
-                      </td>
-
-                      {/* Sell Price (Auto or Custom Override) */}
-                      <td className="px-2 py-2.5 whitespace-nowrap">
-                        {(() => {
-                          const resolved = resolveListingPrice({
-                            quotationPrice: p.quotation_price,
-                            customListingPrice: p.custom_listing_price,
-                            markupMultiplier: activeShopPricing.markupMultiplier,
-                            rounding: activeShopPricing.rounding,
-                          });
-                          if (editingSellPriceId === p.id) {
-                            return (
-                              <div className="flex items-center gap-1">
-                                <input
-                                  type="text"
-                                  value={sellPriceInput}
-                                  onChange={(e) => setSellPriceInput(e.target.value)}
-                                  className="w-20 rounded border border-line px-1.5 py-0.5 text-xs font-mono"
-                                  placeholder="Sell price"
-                                  autoFocus
-                                />
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void saveProductPriceField(
-                                      p.id,
-                                      "custom_listing_price",
-                                      sellPriceInput
-                                    )
-                                  }
-                                  className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
-                                >
-                                  ✓
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setEditingSellPriceId(null)}
-                                  className="text-xs text-muted"
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            );
-                          }
-                          const formattedSell = resolved
-                            ? formatSellPriceDisplay(resolved.formatted)
-                            : null;
-                          return (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingSellPriceId(p.id);
-                                  setSellPriceInput(p.custom_listing_price || "");
-                                }}
-                                className="whitespace-nowrap font-mono text-xs font-semibold text-ink hover:underline"
-                                title={
-                                  resolved
-                                    ? "Click to set a custom sell price override"
-                                    : "Set custom sell price"
-                                }
-                              >
-                                {formattedSell || "+ Custom"}
-                              </button>
-                              {resolved && (
-                                <span
-                                  className={`rounded border border-line px-1.5 py-0.5 text-[10px] font-bold ${
-                                    resolved.source === "custom"
-                                      ? "bg-accent-soft text-ink"
-                                      : "bg-bg-2 text-muted"
-                                  }`}
-                                >
-                                  {resolved.source === "custom"
-                                    ? "Custom"
-                                    : formatAutoPriceBadge(
-                                        activeShopPricing.markupMultiplier
-                                      )}
-                                </span>
-                              )}
-                              {resolved?.source === "custom" && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    void saveProductPriceField(
-                                      p.id,
-                                      "custom_listing_price",
-                                      null
-                                    )
-                                  }
-                                  className="text-muted hover:text-ink"
-                                  title="Reset to Auto"
-                                  aria-label="Reset to Auto"
-                                >
-                                  <RotateCcw size={12} />
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })()}
-                      </td>
-
-                      {/* Listed */}
-                      <td className="px-2 py-2.5 text-center">
-                        <SelectCheckbox
-                          checked={isProductListed(p.status)}
-                          disabled={isTrashed || pendingListedIds.has(p.id)}
-                          onToggle={() => void handleToggleListed(p)}
-                          label={`Mark ${p.itemNumberFormatted} listed`}
-                          title={
-                            isTrashed
-                              ? "Restore from Trash to change listed status"
-                              : isProductListed(p.status)
-                                ? "Marked listed on Etsy — click to unmark"
-                                : "Mark listed on Etsy"
-                          }
-                          className={
-                            isProductListed(p.status) ? "text-ok-fg" : ""
-                          }
-                        />
-                      </td>
-
-                      {/* Actions */}
-                      <td className="px-2 py-2.5 text-right whitespace-nowrap">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setDetailsProductId(p.id)}
-                            className="btn-secondary min-h-[30px] whitespace-nowrap px-2 py-1 text-xs"
-                            title="Inspect scraped details"
-                          >
-                            <Eye size={13} />
-                            <span>Details</span>
-                          </button>
-
-                          <Link
-                            href={`/studio/${p.id}`}
-                            className="btn-secondary min-h-[30px] whitespace-nowrap px-2 py-1 text-xs"
-                            title="Open in Studio"
-                          >
-                            Studio
-                          </Link>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              isTrashed
-                                ? void handleToggleTrash(p)
-                                : setConfirmState({ kind: "trash", product: p })
-                            }
-                            disabled={isTrashed && pendingTrashIds.has(p.id)}
-                            className={`btn-secondary min-h-[30px] ${
-                              isTrashed
-                                ? "whitespace-nowrap px-2 py-1 text-xs"
-                                : "shrink-0 p-1.5 text-muted hover:text-danger-fg"
-                            }`}
-                            title={isTrashed ? "Restore" : "Move to Trash"}
-                            aria-label={isTrashed ? "Restore" : "Move to Trash"}
-                          >
-                            {isTrashed ? (
-                              <>
-                                <RotateCcw size={13} />
-                                <span>Restore</span>
-                              </>
-                            ) : (
-                              <Trash2 size={14} />
-                            )}
-                          </button>
-                          {isTrashed && (
-                            <button
-                              type="button"
-                              disabled={pendingTrashIds.has(p.id)}
-                              onClick={() =>
-                                setConfirmState({ kind: "delete-forever", product: p })
-                              }
-                              className="btn-secondary min-h-[30px] shrink-0 p-1.5 text-muted hover:text-danger-fg"
-                              title="Delete forever"
-                              aria-label="Delete forever"
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
       </div>
-      )}
 
       {detailsProductId && (
         <ScrapedDetailsModal

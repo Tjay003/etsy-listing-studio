@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import {
   ChevronDown,
   MessageSquare,
@@ -14,6 +15,7 @@ import NavLinks from "./nav-links";
 import ShopSwitcher from "./shop-switcher";
 import ExtensionStatusDot from "./extension-status-dot";
 import MobileBottomDock from "./mobile-bottom-dock";
+import { RouteLoadingSkeleton } from "./route-loading-skeleton";
 import { BrandLogo } from "@/components/brand-logo";
 
 type TextSizePreset = "normal" | "comfort" | "large";
@@ -53,11 +55,50 @@ export default function AppShell({
   discordInviteUrl = null,
   children,
 }: AppShellProps) {
+  const pathname = usePathname();
   const [collapsed, setCollapsed] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [pendingPath, setPendingPath] = useState<string | null>(null);
   const [textSize, setTextSize] = useState<TextSizePreset>("comfort");
   const userMenuRef = useRef<HTMLDivElement>(null);
   const displayName = discordUsername ? `@${discordUsername}` : userEmail;
+
+  useEffect(() => {
+    setPendingPath(null);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!pendingPath) return;
+    const timer = window.setTimeout(() => setPendingPath(null), 15_000);
+    return () => window.clearTimeout(timer);
+  }, [pendingPath]);
+
+  const handleStartNavigation = (
+    href: string,
+    event?: ReactMouseEvent<HTMLAnchorElement>
+  ) => {
+    if (
+      event &&
+      (event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        event.button !== 0)
+    ) {
+      return;
+    }
+    const targetPath = href.split("#")[0].split("?")[0];
+    if (targetPath === pathname) {
+      setPendingPath(null);
+      return;
+    }
+    setPendingPath(targetPath);
+    try {
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    } catch {
+      window.scrollTo(0, 0);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -140,6 +181,7 @@ export default function AppShell({
         >
           <Link
             href="/catalog"
+            onClick={(e) => handleStartNavigation("/catalog", e)}
             className="inline-flex items-center"
             title="Listing Studio"
           >
@@ -157,6 +199,8 @@ export default function AppShell({
           billingEnabled={billingEnabled}
           isPlatformAdmin={isPlatformAdmin}
           collapsed={collapsed}
+          pendingPath={pendingPath}
+          onStartNavigation={handleStartNavigation}
         />
       </aside>
 
@@ -167,6 +211,7 @@ export default function AppShell({
             <div className="flex min-w-0 items-center gap-2 sm:gap-3 text-sm">
               <Link
                 href="/catalog"
+                onClick={(e) => handleStartNavigation("/catalog", e)}
                 title="Listing Studio"
                 className="lg:hidden grid h-8 w-8 sm:h-9 sm:w-9 shrink-0 place-items-center rounded-control border-2 border-line bg-accent font-display text-xs font-bold text-accent-on shadow-hard-xs transition-transform duration-100 active:scale-95"
               >
@@ -205,6 +250,7 @@ export default function AppShell({
               >
                 <Link
                   href="/credits"
+                  onClick={(e) => handleStartNavigation("/credits", e)}
                   className="flex items-center gap-2 whitespace-nowrap bg-card px-3 py-2 font-mono text-sm font-semibold hover:bg-bg-2"
                 >
                   <Zap size={16} aria-hidden />
@@ -216,6 +262,7 @@ export default function AppShell({
                 {billingEnabled && (
                   <Link
                     href="/credits#add-credits"
+                    onClick={(e) => handleStartNavigation("/credits#add-credits", e)}
                     className="whitespace-nowrap border-l bg-accent px-3 py-2 text-sm font-bold text-accent-on"
                   >
                     Top up
@@ -387,6 +434,7 @@ export default function AppShell({
               )}
               <Link
                 href="/credits"
+                onClick={(e) => handleStartNavigation("/credits", e)}
                 className="inline-flex h-8 items-center gap-1 rounded-control border-2 border-line bg-accent px-2 font-mono text-[11px] font-bold text-accent-on shadow-hard-xs whitespace-nowrap"
               >
                 <Zap size={12} aria-hidden />
@@ -396,12 +444,22 @@ export default function AppShell({
           </div>
         </header>
 
-        <main className="p-4 pb-24 sm:p-8 sm:pb-24 lg:pb-8">{children}</main>
+        <main className="p-4 pb-24 sm:p-8 sm:pb-24 lg:pb-8">
+          {pendingPath && <RouteLoadingSkeleton route={pendingPath} />}
+          <div
+            className={pendingPath ? "hidden" : undefined}
+            aria-hidden={pendingPath ? true : undefined}
+          >
+            {children}
+          </div>
+        </main>
       </div>
 
       <MobileBottomDock
         billingEnabled={billingEnabled}
         isPlatformAdmin={isPlatformAdmin}
+        pendingPath={pendingPath}
+        onStartNavigation={handleStartNavigation}
       />
     </div>
   );

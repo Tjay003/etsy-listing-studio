@@ -1,10 +1,22 @@
+import { Suspense } from "react";
 import { requireAppSession } from "@/lib/app-session";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import { setActiveShop, setCopywritingModeAction } from "../actions";
+import { RouteLoadingSkeleton } from "../_components/route-loading-skeleton";
 import NewShopForm from "./new-shop-form";
 import ShopProfileForm from "./shop-profile-form";
 
-export default async function ShopProfilesPage() {
+export const dynamic = "force-dynamic";
+
+export default function ShopProfilesPage() {
+  return (
+    <Suspense fallback={<RouteLoadingSkeleton route="/shop-profiles" />}>
+      <ShopProfilesContent />
+    </Suspense>
+  );
+}
+
+async function ShopProfilesContent() {
   const { workspace, shopProfiles, activeShop } = await requireAppSession();
   const billingEnabled = isBillingEnabled();
   const { copywritingApiEnabled } = getAiCapabilities();

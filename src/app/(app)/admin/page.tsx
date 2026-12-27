@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { requireAppSession } from "@/lib/app-session";
 import {
@@ -9,11 +10,20 @@ import {
   getAdminSummary,
   listAdminWorkspaces,
 } from "@/services/admin-credits-service";
+import { RouteLoadingSkeleton } from "../_components/route-loading-skeleton";
 import AdminDashboardClient from "./admin-dashboard-client";
 
 export const dynamic = "force-dynamic";
 
-export default async function AdminPage() {
+export default function AdminPage() {
+  return (
+    <Suspense fallback={<RouteLoadingSkeleton route="/admin" />}>
+      <AdminContent />
+    </Suspense>
+  );
+}
+
+async function AdminContent() {
   const { user } = await requireAppSession();
   if (!isPlatformAdminEmail(user.email)) {
     redirect("/catalog");

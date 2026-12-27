@@ -1,10 +1,20 @@
+import { Suspense } from "react";
 import { requireAppSession } from "@/lib/app-session";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
+import { RouteLoadingSkeleton } from "../_components/route-loading-skeleton";
 import { HarvestClientView } from "./harvest-client";
 
 export const dynamic = "force-dynamic";
 
-export default async function HarvestPage() {
+export default function HarvestPage() {
+  return (
+    <Suspense fallback={<RouteLoadingSkeleton route="/harvest" />}>
+      <HarvestContent />
+    </Suspense>
+  );
+}
+
+async function HarvestContent() {
   const { workspace, activeShop } = await requireAppSession();
   const billingEnabled = isBillingEnabled();
   const aiCapabilities = getAiCapabilities();

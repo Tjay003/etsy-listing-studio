@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -13,7 +13,6 @@ import {
   Store,
   Settings,
   Shield,
-  Loader2,
   ChevronDown,
   ChevronUp,
   type LucideIcon,
@@ -63,19 +62,18 @@ export default function NavLinks({
   isPlatformAdmin = false,
   collapsed = false,
   onNavigate,
+  pendingPath = null,
+  onStartNavigation,
 }: {
   billingEnabled?: boolean;
   isPlatformAdmin?: boolean;
   collapsed?: boolean;
   onNavigate?: () => void;
+  pendingPath?: string | null;
+  onStartNavigation?: (href: string, event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const pathname = usePathname();
-  const [pendingHref, setPendingHref] = useState<string | null>(null);
   const [showSetup, setShowSetup] = useState(false);
-
-  useEffect(() => {
-    setPendingHref(null);
-  }, [pathname]);
 
   useEffect(() => {
     try {
@@ -85,7 +83,7 @@ export default function NavLinks({
     }
   }, []);
 
-  const effectivePath = pendingHref ?? pathname;
+  const effectivePath = pendingPath ?? pathname;
   const onSetupRoute = SETUP_ROUTES.some(
     (route) => effectivePath === route || effectivePath.startsWith(route + "/")
   );
@@ -113,9 +111,6 @@ export default function NavLinks({
       {items.map(({ href, label, icon: Icon }) => {
         const active =
           effectivePath === href || effectivePath.startsWith(href + "/");
-        const isPendingItem =
-          pendingHref === href &&
-          !(pathname === href || pathname.startsWith(href + "/"));
         const base = `flex min-h-[44px] shrink-0 items-center gap-3 rounded-control text-sm font-semibold transition-[background-color,color,transform,box-shadow] duration-150 active:translate-x-[1px] active:translate-y-[1px] ${
           collapsed ? "px-3 lg:justify-center lg:px-0 lg:w-11" : "px-3"
         }`;
@@ -123,11 +118,8 @@ export default function NavLinks({
           <Link
             key={href}
             href={href}
-            prefetch={true}
-            onClick={() => {
-              if (!(pathname === href || pathname.startsWith(href + "/"))) {
-                setPendingHref(href);
-              }
+            onClick={(event) => {
+              onStartNavigation?.(href, event);
               onNavigate?.();
             }}
             aria-current={active ? "page" : undefined}
@@ -138,11 +130,7 @@ export default function NavLinks({
                 : "text-ink hover:bg-card"
             }`}
           >
-            {isPendingItem ? (
-              <Loader2 size={18} className="animate-spin" />
-            ) : (
-              <Icon size={18} />
-            )}
+            <Icon size={18} />
             <span className={`whitespace-nowrap ${collapsed ? "lg:hidden" : ""}`}>
               {label}
             </span>

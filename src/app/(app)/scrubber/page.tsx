@@ -25,7 +25,6 @@ import {
   errorMessageOf,
   uploadFilesOneByOne,
 } from "@/lib/single-file-upload";
-import JSZip from "jszip";
 
 interface ScrubbedFileItem {
   id: string;
@@ -150,6 +149,7 @@ export default function ScrubberPage() {
 
   const handleDownloadAllZip = async () => {
     if (scrubbedFiles.length === 0) return;
+    const { default: JSZip } = await import("jszip");
     const zip = new JSZip();
 
     for (const item of scrubbedFiles) {

@@ -1,4 +1,6 @@
+import { Suspense } from "react";
 import { requireAppSession } from "@/lib/app-session";
+import { RouteLoadingSkeleton } from "../_components/route-loading-skeleton";
 import {
   estimateCloudBatchCreditsPerProduct,
   estimateCloudPromptsBatchCreditsPerProduct,
@@ -21,11 +23,19 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default async function CatalogPage(
-  props: {
-    searchParams?: Promise<{ search?: string; status?: string }>;
-  }
-) {
+export default function CatalogPage(props: {
+  searchParams?: Promise<{ search?: string; status?: string }>;
+}) {
+  return (
+    <Suspense fallback={<RouteLoadingSkeleton route="/catalog" />}>
+      <CatalogContent searchParams={props.searchParams} />
+    </Suspense>
+  );
+}
+
+async function CatalogContent(props: {
+  searchParams?: Promise<{ search?: string; status?: string }>;
+}) {
   const searchParams = await props.searchParams;
   const { db, workspace, shopProfiles, activeShop, wallet } = await requireAppSession();
 

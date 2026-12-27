@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { requireAppSession } from "@/lib/app-session";
@@ -6,6 +7,9 @@ import { actionLabel, creditsSpent, formatDelta } from "@/lib/ledger-format";
 import { listLedger, totalAvailableCredits } from "@/services/credit-wallet-service";
 import { getDiscordConfig } from "@/services/discord-service";
 import { topUpAction } from "../actions";
+import { RouteLoadingSkeleton } from "../_components/route-loading-skeleton";
+
+export const dynamic = "force-dynamic";
 
 const PACKS = [
   { credits: 500, products: 31, featured: false },
@@ -22,7 +26,15 @@ const COSTS = [
 
 const when = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 
-export default async function CreditsPage() {
+export default function CreditsPage() {
+  return (
+    <Suspense fallback={<RouteLoadingSkeleton route="/credits" />}>
+      <CreditsContent />
+    </Suspense>
+  );
+}
+
+async function CreditsContent() {
   const { db, user, workspace, wallet } = await requireAppSession();
   const billingEnabled = isBillingEnabled();
   const { inviteUrl: discordInviteUrl } = getDiscordConfig();

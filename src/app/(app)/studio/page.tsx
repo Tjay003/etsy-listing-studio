@@ -1,15 +1,25 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { requireAppSession } from "@/lib/app-session";
 import { Sparkles, PackagePlus } from "lucide-react";
+import { RouteLoadingSkeleton } from "../_components/route-loading-skeleton";
 import { loadStudioProductView } from "./_lib/load-studio-view";
 
 export const dynamic = "force-dynamic";
 
-export default async function StudioIndexPage(
-  props: {
-    searchParams?: Promise<{ product?: string }>;
-  }
-) {
+export default function StudioIndexPage(props: {
+  searchParams?: Promise<{ product?: string }>;
+}) {
+  return (
+    <Suspense fallback={<RouteLoadingSkeleton route="/studio" />}>
+      <StudioIndexContent searchParams={props.searchParams} />
+    </Suspense>
+  );
+}
+
+async function StudioIndexContent(props: {
+  searchParams?: Promise<{ product?: string }>;
+}) {
   const searchParams = await props.searchParams;
   const { db, workspace, shopProfiles, activeShop, wallet } = await requireAppSession();
 

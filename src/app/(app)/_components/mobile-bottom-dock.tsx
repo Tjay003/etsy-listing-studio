@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ChevronRight, LayoutGrid, Loader2, X } from "lucide-react";
+import { ChevronRight, LayoutGrid, X } from "lucide-react";
 import { getVisibleNavItems } from "./nav-links";
 
 const PRIMARY_DOCK_HREFS = ["/catalog", "/harvest", "/studio", "/sheets"];
@@ -15,16 +15,18 @@ function isRouteActive(pathname: string | null, href: string): boolean {
 
 export default function MobileBottomDock({
   isPlatformAdmin = false,
+  pendingPath = null,
+  onStartNavigation,
 }: {
   billingEnabled?: boolean;
   isPlatformAdmin?: boolean;
+  pendingPath?: string | null;
+  onStartNavigation?: (href: string, event: MouseEvent<HTMLAnchorElement>) => void;
 }) {
   const pathname = usePathname();
   const [moreOpen, setMoreOpen] = useState(false);
-  const [pendingHref, setPendingHref] = useState<string | null>(null);
 
   useEffect(() => {
-    setPendingHref(null);
     setMoreOpen(false);
   }, [pathname]);
 
@@ -39,7 +41,7 @@ export default function MobileBottomDock({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [moreOpen]);
 
-  const effectivePath = pendingHref ?? pathname;
+  const effectivePath = pendingPath ?? pathname;
   const visibleItems = getVisibleNavItems(isPlatformAdmin);
   const primaryItems = PRIMARY_DOCK_HREFS.map((href) =>
     visibleItems.find((item) => item.href === href)
@@ -94,19 +96,14 @@ export default function MobileBottomDock({
           <div className="mt-2 flex flex-col gap-1.5">
             {overflowItems.map(({ href, label, subtitle, icon: Icon }, idx) => {
               const active = isRouteActive(effectivePath, href);
-              const isPendingItem =
-                pendingHref === href && !isRouteActive(pathname, href);
               return (
                 <Link
                   key={href}
                   href={href}
-                  prefetch={true}
                   tabIndex={moreOpen ? 0 : -1}
                   aria-current={active ? "page" : undefined}
-                  onClick={() => {
-                    if (!isRouteActive(pathname, href)) {
-                      setPendingHref(href);
-                    }
+                  onClick={(event) => {
+                    onStartNavigation?.(href, event);
                     setMoreOpen(false);
                   }}
                   style={{
@@ -125,11 +122,7 @@ export default function MobileBottomDock({
                       active ? "bg-card text-ink" : "bg-bg-2 text-ink"
                     }`}
                   >
-                    {isPendingItem ? (
-                      <Loader2 size={16} className="animate-spin" aria-hidden />
-                    ) : (
-                      <Icon size={16} aria-hidden />
-                    )}
+                    <Icon size={16} aria-hidden />
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-display text-sm font-bold leading-tight">
@@ -177,18 +170,13 @@ export default function MobileBottomDock({
             {primaryItems.map(({ href, label, icon: Icon }) => {
               const isActive =
                 !moreOpen && isRouteActive(effectivePath, href);
-              const isPendingItem =
-                pendingHref === href && !isRouteActive(pathname, href);
               return (
                 <Link
                   key={href}
                   href={href}
-                  prefetch={true}
                   aria-current={isActive ? "page" : undefined}
-                  onClick={() => {
-                    if (!isRouteActive(pathname, href)) {
-                      setPendingHref(href);
-                    }
+                  onClick={(event) => {
+                    onStartNavigation?.(href, event);
                     setMoreOpen(false);
                   }}
                   className={`relative z-10 flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-[12px] px-1 py-1.5 text-[10.5px] font-display font-bold leading-none tracking-[-0.01em] transition-colors duration-150 active:scale-[0.94] ${
@@ -197,15 +185,11 @@ export default function MobileBottomDock({
                       : "text-muted hover:text-ink"
                   }`}
                 >
-                  {isPendingItem ? (
-                    <Loader2 size={18} className="animate-spin" aria-hidden />
-                  ) : (
-                    <Icon
-                      size={18}
-                      strokeWidth={isActive ? 2.4 : 2}
-                      aria-hidden
-                    />
-                  )}
+                  <Icon
+                    size={18}
+                    strokeWidth={isActive ? 2.4 : 2}
+                    aria-hidden
+                  />
                   <span className="truncate max-w-full">{label}</span>
                 </Link>
               );

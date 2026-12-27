@@ -1,12 +1,24 @@
+import { Suspense } from "react";
 import { requireAppSession } from "@/lib/app-session";
 import { getAiCapabilities, isBillingEnabled } from "@/lib/feature-flags";
 import { totalAvailableCredits } from "@/services/credit-wallet-service";
 import { getDiscordConfig } from "@/services/discord-service";
 import { getUserProfile, type UserProfile } from "@/services/user-profile-service";
 import { listWorkerTokens, type WorkerTokenRecord } from "@/services/worker-token-service";
+import { RouteLoadingSkeleton } from "../_components/route-loading-skeleton";
 import SettingsClient from "./settings-client";
 
-export default async function SettingsPage() {
+export const dynamic = "force-dynamic";
+
+export default function SettingsPage() {
+  return (
+    <Suspense fallback={<RouteLoadingSkeleton route="/settings" />}>
+      <SettingsContent />
+    </Suspense>
+  );
+}
+
+async function SettingsContent() {
   const { db, user, workspace, wallet } = await requireAppSession();
 
   const [profile, tokens] = await Promise.all([

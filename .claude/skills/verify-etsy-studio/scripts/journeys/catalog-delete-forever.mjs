@@ -15,9 +15,9 @@ export default async function (ctx) {
   const usageBefore = await usage();
 
   await page.goto("/catalog");
-  await page.getByRole("heading", { name: "Catalog & Ingest" }).waitFor();
-  // lg+ viewport: the desktop <table> is the visible list; the mobile list is not made of rows.
-  const row = page.getByRole("row").filter({ hasText: doomed.title });
+  await page.getByRole("heading", { name: "My Products" }).waitFor();
+  // Cards-only Catalog view: products render as catalog-product-card elements.
+  const row = page.getByTestId("catalog-product-card").filter({ hasText: doomed.title });
   await row.waitFor();
   const deleteButton = row.getByRole("button", { name: "Delete forever", exact: true });
   assert.equal(await deleteButton.count(), 0, "a live row has no Delete forever button");
@@ -79,9 +79,9 @@ export default async function (ctx) {
   fact("other product untouched", true);
 
   await page.reload();
-  await page.getByRole("heading", { name: "Catalog & Ingest" }).waitFor();
+  await page.getByRole("heading", { name: "My Products" }).waitFor();
   await page.getByRole("button", { name: /^All \(\d+\)$/ }).click();
-  await page.getByRole("row").filter({ hasText: kept.title }).waitFor();
+  await page.getByTestId("catalog-product-card").filter({ hasText: kept.title }).waitFor();
   assert.equal(await row.count(), 0, "the deleted product does not come back after a reload");
   await shot("after-reload");
 

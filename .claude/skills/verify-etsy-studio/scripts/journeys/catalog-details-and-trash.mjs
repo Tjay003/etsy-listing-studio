@@ -8,9 +8,9 @@ export default async function ({ page, admin, shot, fact, assert }) {
   fact("product", product);
 
   await page.goto("/catalog");
-  await page.getByRole("heading", { name: "Catalog & Ingest" }).waitFor();
-  // lg+ viewport: the desktop <table> is the visible list.
-  const row = page.getByRole("row").filter({ hasText: product.title });
+  await page.getByRole("heading", { name: "My Products" }).waitFor();
+  // Cards-only Catalog view: products render as catalog-product-card elements.
+  const row = page.getByTestId("catalog-product-card").filter({ hasText: product.title });
   await row.waitFor();
   await shot("catalog-row");
 
@@ -51,7 +51,7 @@ export default async function ({ page, admin, shot, fact, assert }) {
   fact("trashed_at set", true);
 
   await page.getByRole("button", { name: /^Trash \(\d+\)$/ }).click();
-  const trashedRow = page.getByRole("row").filter({ hasText: product.title });
+  const trashedRow = page.getByTestId("catalog-product-card").filter({ hasText: product.title });
   await trashedRow.waitFor();
   await shot("trash-filter-shows-product");
 

@@ -73,7 +73,7 @@ export default async function ({ page, admin, shot, fact, photo, assert, stamp }
     await page.waitForURL(/\/catalog\?status=trashed$/);
     const trashFilter = page.getByRole("button", { name: /^Trash \(\d+\)$/ });
     await trashFilter.waitFor();
-    assert.match((await trashFilter.getAttribute("class")) ?? "", /\bbg-accent\b/, "Trash filter is active");
+    assert.equal(await trashFilter.getAttribute("aria-pressed"), "true", "Trash filter is active");
     fact("trash url", page.url());
     await shot("trash-tab");
   } finally {

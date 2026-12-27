@@ -2166,7 +2166,7 @@ export function CatalogClientView({
             <span
               className={`h-2 w-2 rounded-full ${
                 workerPresence?.state === "online"
-                  ? "bg-live-dot"
+                  ? "bg-live"
                   : "bg-warn-fg"
               }`}
               aria-hidden="true"
@@ -2457,7 +2457,7 @@ export function CatalogClientView({
       {/* Editorial Underline Status Tabs */}
       <div
         className="flex flex-wrap items-center gap-1 border-b border-hair"
-        role="tablist"
+        role="group"
         aria-label="Filter products by status"
       >
         {pipelineStages.map((stage) => {
@@ -2466,6 +2466,7 @@ export function CatalogClientView({
             <button
               key={stage.statusKey}
               type="button"
+              aria-pressed={isActive}
               onClick={() => handleFilter(stage.statusKey)}
               className={`-mb-px inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-b-2 px-3 py-2 text-sm whitespace-nowrap transition ${
                 isActive
@@ -2562,6 +2563,9 @@ export function CatalogClientView({
           {filteredProducts.length > 0 && (
             <button
               type="button"
+              role="checkbox"
+              aria-checked={allSelected}
+              aria-label="Select all products"
               data-testid="catalog-select-all-btn"
               onClick={toggleSelectAll}
               className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-control border border-hair bg-card px-3 text-xs font-semibold text-ink transition hover:border-line hover:bg-bg-2 whitespace-nowrap"
@@ -2588,6 +2592,20 @@ export function CatalogClientView({
             >
               <Copy size={13} aria-hidden="true" />
               <span>Copy to Shop...</span>
+            </button>
+          )}
+
+          {selectedCount === 0 && hasBuiltRecords && activeStatus !== "trashed" && (
+            <button
+              type="button"
+              data-testid="catalog-reset-built-btn"
+              onClick={requestResetBuilt}
+              disabled={isResetting}
+              className="inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 rounded-control border border-hair bg-card px-3 text-xs font-semibold text-muted transition hover:border-line hover:bg-bg-2 hover:text-ink disabled:opacity-50 whitespace-nowrap"
+              title="Reset built drafts, jobs, and scenes for all products in this shop"
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>Reset Built</span>
             </button>
           )}
 
@@ -2834,6 +2852,8 @@ export function CatalogClientView({
               return (
                 <div
                   key={p.id}
+                  data-testid="catalog-product-card"
+                  data-product-id={p.id}
                   className={`flex flex-wrap items-center justify-between gap-4 rounded-card p-3.5 transition ${
                     isSelected
                       ? "border-2 border-line bg-accent-soft shadow-hard-sm"

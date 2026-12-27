@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertCircle,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -15,17 +16,19 @@ import {
   PanelLeft,
   Maximize2,
   Minimize2,
-  MoreHorizontal,
+  X,
   ZoomIn,
 } from "lucide-react";
 import { CopywriterPane } from "@/components/studio/copywriter-pane";
 import { SceneStudioPane } from "@/components/studio/scene-studio-pane";
+import { GalleryOrderStrip } from "@/components/studio/gallery-order-strip";
 import { ImageZoomLightbox } from "@/components/studio/image-zoom-lightbox";
 import {
   ListingRailContent,
   type StudioRailProduct,
 } from "@/components/studio/listing-rail";
 import { ScrapedDetailsModal } from "@/components/scraped-details-modal";
+import { CatalogActivityToast, useActivityToast } from "@/components/activity-toast";
 import {
   CopyToShopModal,
   CopyToShopSummaryBanner,
@@ -42,6 +45,8 @@ import {
   resolveListedToggleStatus,
   resolveStatusAfterDraftApproval,
 } from "@/lib/domain/listed-status";
+import { orderGalleryPhotos } from "@/lib/domain/photo-order";
+import { errorMessageOf } from "@/lib/single-file-upload";
 import { SupplierImage } from "@/components/supplier-image";
 import type { AiCapabilities } from "@/lib/feature-flags";
 
@@ -122,6 +127,10 @@ export function StudioView({
     () => variants?.find((v) => v.approved)?.id ?? variants?.[0]?.id ?? null
   );
   const [heroActionPendingId, setHeroActionPendingId] = useState<string | null>(null);
+  const [batchUploadNotice, setBatchUploadNotice] = useState<{
+    success: string | null;
+    error: string | null;
+  } | null>(null);
   const [selectedRefImageId, setSelectedRefImageId] = useState<string | null>(
     product.reference_image_id || images[0]?.id || null
   );
@@ -135,8 +144,6 @@ export function StudioView({
   const [isSwitchingShop, startShopSwitchTransition] = useTransition();
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [railDrawerOpen, setRailDrawerOpen] = useState(false);
-  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const moreMenuRef = useRef<HTMLDivElement>(null);
   const [focusModalOpen, setFocusModalOpen] = useState(false);
   const [railItems, setRailItems] = useState<StudioRailProduct[]>(railProducts);
   const [productStatus, setProductStatus] = useState<string>(
@@ -144,6 +151,7 @@ export function StudioView({
   );
   const [isUpdatingListed, setIsUpdatingListed] = useState(false);
   const [listedError, setListedError] = useState<string | null>(null);
+  const { toast, showToast, dismissToast } = useActivityToast();
   const router = useRouter();
 
   useEffect(() => {
@@ -154,6 +162,12 @@ export function StudioView({
     setProductStatus(product.status ?? "draft");
     setListedError(null);
   }, [product.id, product.status]);
+
+  useEffect(() => {
+    setBatchUploadNotice(null);
+  }, [product.id]);
+
+  const galleryPhotos = useMemo(() => orderGalleryPhotos(sceneVariants), [sceneVariants]);
 
   const hasApprovedDraft = drafts.some((d) => d.review_status === "approved");
   const isListed = isProductListed(productStatus);
@@ -244,24 +258,6 @@ export function StudioView({
   }, [railDrawerOpen]);
 
   useEffect(() => {
-    if (!moreMenuOpen) return;
-    const handleDown = (e: MouseEvent) => {
-      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
-        setMoreMenuOpen(false);
-      }
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setMoreMenuOpen(false);
-    };
-    document.addEventListener("mousedown", handleDown);
-    window.addEventListener("keydown", handleKey);
-    return () => {
-      document.removeEventListener("mousedown", handleDown);
-      window.removeEventListener("keydown", handleKey);
-    };
-  }, [moreMenuOpen]);
-
-  useEffect(() => {
     if (!focusModalOpen || lightboxIndex !== null) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setFocusModalOpen(false);
@@ -300,18 +296,97 @@ export function StudioView({
           body: JSON.stringify({ approved: nextApproved }),
         }
       );
-      if (res.ok) {
-        setSceneVariants((prev) =>
-          prev.map((v) =>
-            v.id === variant.id ? { ...v, approved: nextApproved } : v
-          )
-        );
-        router.refresh();
+      if (!res.ok) {
+        throw new Error(await errorMessageOf(res, "Failed to update approval"));
       }
+      const data = (await res.json().catch(() => null)) as {
+        variant?: SceneVariantRecord;
+      } | null;
+      const saved = data?.variant;
+      setSceneVariants((prev) =>
+        prev.map((v) =>
+          v.id === variant.id
+            ? saved ?? {
+                ...v,
+                approved: nextApproved,
+                position: nextApproved ? v.position : null,
+              }
+            : v
+        )
+      );
+      router.refresh();
+    } catch (err: unknown) {
+      showToast({
+        tone: "error",
+        title: "Approval update failed",
+        detail: err instanceof Error ? err.message : undefined,
+      });
     } finally {
       setHeroActionPendingId(null);
     }
   }
+
+  // Optimistic reorder matching SceneStudioPane; rolls back with an error toast when the save fails.
+  const handleReorderGallery = async (orderedIds: string[]) => {
+    const previous = sceneVariants;
+    const positionOf = new Map(orderedIds.map((id, i) => [id, i + 1]));
+    const optimistic = sceneVariants.map((v) =>
+      positionOf.has(v.id) ? { ...v, position: positionOf.get(v.id) ?? null } : v
+    );
+    setSceneVariants(optimistic);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scenes/order`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderedIds }),
+        }
+      );
+      if (!res.ok) {
+        throw new Error(await errorMessageOf(res, "Failed to save gallery order"));
+      }
+    } catch (err: unknown) {
+      setSceneVariants(previous);
+      showToast({
+        tone: "error",
+        title: "Gallery order not saved",
+        detail: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleSaveAltText = async (
+    variantId: string,
+    altText: string | null
+  ): Promise<boolean> => {
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}/scenes/${variantId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ alt_text: altText }),
+        }
+      );
+      if (!res.ok) {
+        throw new Error(await errorMessageOf(res, "Failed to save alt text"));
+      }
+      const data = (await res.json()) as { variant?: SceneVariantRecord };
+      const savedAlt = data.variant?.alt_text ?? null;
+      setSceneVariants((prev) =>
+        prev.map((v) => (v.id === variantId ? { ...v, alt_text: savedAlt } : v))
+      );
+      return true;
+    } catch (err: unknown) {
+      showToast({
+        tone: "error",
+        title: "Alt text not saved",
+        detail: err instanceof Error ? err.message : undefined,
+      });
+      return false;
+    }
+  };
 
   const formattedItemNum = formatItemNumber(product.item_number);
 
@@ -456,6 +531,8 @@ export function StudioView({
       listingTitle={pickListingTitle(drafts, product.title)}
       initialVariants={sceneVariants}
       onVariantsUpdated={setSceneVariants}
+      showGalleryOrderStrip={!hasGeneratedScenes}
+      onBatchUploadNotice={setBatchUploadNotice}
     />
   );
 
@@ -557,6 +634,63 @@ export function StudioView({
                 );
               })}
             </div>
+
+            {batchUploadNotice?.error && (
+              <div
+                role="alert"
+                className="flex items-start justify-between gap-2 rounded-control border border-danger-fg bg-danger-bg p-2.5 text-xs font-semibold text-danger-fg"
+              >
+                <span className="flex items-center gap-2">
+                  <AlertCircle size={15} className="shrink-0" aria-hidden="true" />
+                  <span>{batchUploadNotice.error}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBatchUploadNotice((prev) =>
+                      prev?.success ? { success: prev.success, error: null } : null
+                    )
+                  }
+                  aria-label="Dismiss upload error"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-danger-fg hover:bg-card/60 cursor-pointer focus-ring"
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            {batchUploadNotice?.success && (
+              <div
+                role="status"
+                className="flex items-center justify-between gap-2 rounded-control border border-line bg-accent/20 p-2.5 text-xs font-bold text-ink"
+              >
+                <span className="flex items-center gap-2">
+                  <Check size={15} className="shrink-0 text-accent" aria-hidden="true" />
+                  <span>{batchUploadNotice.success}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBatchUploadNotice((prev) =>
+                      prev?.error ? { success: null, error: prev.error } : null
+                    )
+                  }
+                  aria-label="Dismiss upload notice"
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-control text-muted hover:text-ink cursor-pointer focus-ring"
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </div>
+            )}
+
+            {galleryPhotos.length > 0 && (
+              <GalleryOrderStrip
+                photos={galleryPhotos}
+                listingTitle={pickListingTitle(drafts, product.title)}
+                onReorder={(ids) => void handleReorderGallery(ids)}
+                onSaveAltText={handleSaveAltText}
+              />
+            )}
           </div>
         ) : (
           renderSceneStudioPane()
@@ -832,44 +966,16 @@ export function StudioView({
             <span>Expand Focus View</span>
           </button>
 
-          {/* Secondary Actions Menu (Scraped details, Copy to Shop) */}
-          <div className="relative" ref={moreMenuRef}>
-            <button
-              type="button"
-              onClick={() => setMoreMenuOpen((prev) => !prev)}
-              aria-expanded={moreMenuOpen}
-              aria-label="More listing actions"
-              className="inline-flex items-center justify-center w-9 h-9 rounded-control border border-hair bg-card text-ink hover:border-line hover:bg-bg-2 cursor-pointer"
-            >
-              <MoreHorizontal size={15} />
-            </button>
-            {moreMenuOpen && (
-              <div className="absolute right-0 top-full z-30 mt-1.5 w-48 rounded-card border-2 border-line bg-card p-1.5 shadow-hard-md flex flex-col gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setScrapedModalOpen(true);
-                  }}
-                  className="flex items-center gap-2 rounded-control px-2.5 py-2 text-left text-xs font-semibold text-ink hover:bg-bg-2 cursor-pointer"
-                >
-                  <FileText size={13} />
-                  <span>Scraped details</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMoreMenuOpen(false);
-                    setCopyModalOpen(true);
-                  }}
-                  className="flex items-center gap-2 rounded-control px-2.5 py-2 text-left text-xs font-semibold text-ink hover:bg-bg-2 cursor-pointer"
-                >
-                  <Copy size={13} />
-                  <span>Copy to Shop...</span>
-                </button>
-              </div>
-            )}
-          </div>
+          {/* Scraped Details Shortcut */}
+          <button
+            type="button"
+            onClick={() => setScrapedModalOpen(true)}
+            title="Scraped details"
+            aria-label="Scraped details"
+            className="inline-flex items-center justify-center w-9 h-9 rounded-control border border-hair bg-card text-ink hover:border-line hover:bg-bg-2 cursor-pointer focus-ring"
+          >
+            <FileText size={14} aria-hidden="true" />
+          </button>
         </div>
       </header>
 
@@ -922,49 +1028,56 @@ export function StudioView({
         </div>
       )}
 
-      {/* Main Studio Area: Full-Width Workspace + Slide-Out Listings Drawer */}
-      <div className="flex-1 flex min-w-0 items-stretch gap-4">
-        {railDrawerOpen && (
-          <div className="fixed inset-0 z-50 flex">
-            <button
-              type="button"
-              aria-label="Close listings backdrop"
-              onClick={() => setRailDrawerOpen(false)}
-              className="fixed inset-0 bg-ink/40 cursor-pointer"
-            />
-            <aside
-              aria-label="Studio listings drawer"
-              className="relative z-10 flex h-full w-[280px] max-w-[85vw] flex-col border-r-2 border-line bg-card shadow-hard-lg"
-            >
-              <ListingRailContent
-                workspaceId={workspaceId}
-                products={railItems}
-                activeProductId={product.id}
-                onNavigate={() => setRailDrawerOpen(false)}
-                onClose={() => setRailDrawerOpen(false)}
-                onProductsApproved={handleRailProductsApproved}
-              />
-            </aside>
-          </div>
-        )}
-
-        {/* Main Studio Body: Two Columns */}
-        {!focusModalOpen && renderStudioWorkspace()}
-      </div>
-
-      {focusModalOpen && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-ink/45 backdrop-blur-md p-3 sm:p-6"
-          onClick={() => setFocusModalOpen(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Expanded listing focus view"
-            className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-card border-2 border-line bg-bg shadow-hard-lg"
-            onClick={(e) => e.stopPropagation()}
+      {/* Slide-Out Listings Drawer (outside workspace wrapper so Focus View never unmounts panes) */}
+      {railDrawerOpen && (
+        <div className="fixed inset-0 z-50 flex">
+          <button
+            type="button"
+            aria-label="Close listings backdrop"
+            onClick={() => setRailDrawerOpen(false)}
+            className="fixed inset-0 bg-ink/40 cursor-pointer"
+          />
+          <aside
+            aria-label="Studio listings drawer"
+            className="relative z-10 flex h-full w-[280px] max-w-[85vw] flex-col border-r-2 border-line bg-card shadow-hard-lg"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-line bg-card px-4 py-3 sm:px-6">
+            <ListingRailContent
+              workspaceId={workspaceId}
+              products={railItems}
+              activeProductId={product.id}
+              onNavigate={() => setRailDrawerOpen(false)}
+              onClose={() => setRailDrawerOpen(false)}
+              onProductsApproved={handleRailProductsApproved}
+            />
+          </aside>
+        </div>
+      )}
+
+      {/* Main Studio Area: Single persistent tree position so toggling Focus View never unmounts panes */}
+      <div
+        className={
+          focusModalOpen
+            ? "fixed inset-0 z-40 flex items-center justify-center bg-ink/45 backdrop-blur-md p-3 sm:p-6"
+            : "flex-1 flex min-w-0 items-stretch gap-4"
+        }
+        onClick={focusModalOpen ? () => setFocusModalOpen(false) : undefined}
+      >
+        <div
+          role={focusModalOpen ? "dialog" : undefined}
+          aria-modal={focusModalOpen ? true : undefined}
+          aria-label={focusModalOpen ? "Expanded listing focus view" : undefined}
+          className={
+            focusModalOpen
+              ? "flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-card border-2 border-line bg-bg shadow-hard-lg"
+              : "flex-1 flex min-w-0 flex-col"
+          }
+          onClick={focusModalOpen ? (e) => e.stopPropagation() : undefined}
+        >
+          {focusModalOpen ? (
+            <div
+              key="focus-modal-header"
+              className="flex flex-wrap items-center justify-between gap-3 border-b-2 border-line bg-card px-4 py-3 sm:px-6"
+            >
               <div className="flex min-w-0 flex-wrap items-center gap-2.5">
                 <span className="font-mono text-lg font-bold tracking-tight">
                   {formattedItemNum}
@@ -1030,12 +1143,19 @@ export function StudioView({
                 </button>
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 sm:p-6">
-              {renderStudioWorkspace()}
-            </div>
+          ) : null}
+          <div
+            key="studio-workspace-host"
+            className={
+              focusModalOpen
+                ? "flex-1 overflow-y-auto p-4 sm:p-6"
+                : "flex-1 min-w-0 flex"
+            }
+          >
+            {renderStudioWorkspace()}
           </div>
         </div>
-      )}
+      </div>
 
       <ScrapedDetailsModal
         isOpen={scrapedModalOpen}
@@ -1084,6 +1204,8 @@ export function StudioView({
         onToggleSizing={handleToggleSizingImage}
         onSetRef={handleSetReferenceImage}
       />
+
+      <CatalogActivityToast toast={toast} onDismiss={dismissToast} />
     </div>
   );
 }

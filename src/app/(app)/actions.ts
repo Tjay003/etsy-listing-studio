@@ -6,6 +6,7 @@ import { ACTIVE_SHOP_COOKIE, requireAppSession } from "@/lib/app-session";
 import { isBillingEnabled } from "@/lib/feature-flags";
 import { TOPUP_PACKAGES, topUpCredits, type TopUpPackage } from "@/services/credit-wallet-service";
 import { createShopProfile, updateShopProfile } from "@/services/shop-profile-service";
+import { type PricingRounding } from "@/lib/domain/pricing";
 import { setCopywritingMode } from "@/services/workspace-service";
 
 export interface FormState {
@@ -33,6 +34,8 @@ export async function topUpAction(formData: FormData) {
 
 function readProfile(formData: FormData) {
   const text = (k: string) => String(formData.get(k) ?? "");
+  const rawMultiplier = text("pricing_markup_multiplier").trim();
+  const rawRounding = text("pricing_rounding").trim();
   return {
     shop_name: text("shop_name"),
     tagline: text("tagline"),
@@ -55,6 +58,8 @@ function readProfile(formData: FormData) {
         return undefined;
       }
     })(),
+    pricing_markup_multiplier: rawMultiplier === "" ? null : Number(rawMultiplier),
+    pricing_rounding: (rawRounding || "none") as PricingRounding,
     next_item_number: Number(text("next_item_number") || 1),
   };
 }

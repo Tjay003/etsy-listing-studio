@@ -7,6 +7,7 @@ import {
   type StorageQuotaReason,
 } from "./errors";
 import type {
+  StorageCopyParams,
   StorageListItem,
   StorageService,
   StorageStat,
@@ -314,6 +315,34 @@ export class QuotaGuardedStorageService implements StorageService {
     }
     try {
       return await this.inner.upload(params);
+    } catch (err) {
+      await this.safeSubtract(workspaceId, bytes, 1);
+      throw err;
+    }
+  }
+
+  async copyObject(params: StorageCopyParams): Promise<StorageUploadResult> {
+    const workspaceId = workspaceIdFromKey(params.destinationKey);
+    const bytes =
+      params.knownSizeBytes ?? (await this.inner.stat(params.sourceKey))?.size ?? 0;
+    const res = await this.store.tryAdd(workspaceId, bytes, 1);
+    if (!res.allowed) {
+      throw new StorageQuotaExceededError(
+        res.workspaceBytes,
+        res.quotaBytes,
+        res.reason ?? "workspace_quota"
+      );
+    }
+    try {
+      if (this.inner.copyObject) {
+        return await this.inner.copyObject(params);
+      }
+      const body = await this.inner.download(params.sourceKey);
+      return await this.inner.upload({
+        key: params.destinationKey,
+        body,
+        contentType: params.contentType,
+      });
     } catch (err) {
       await this.safeSubtract(workspaceId, bytes, 1);
       throw err;

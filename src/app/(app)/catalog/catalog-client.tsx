@@ -67,13 +67,34 @@ import { runPool } from "@/lib/run-pool";
 import { TRASH_RETENTION_DAYS } from "@/lib/trash-retention";
 import { ensureOk, summarizeBatch } from "@/lib/batch-summary";
 import { LISTING_EXPORT_MAX_ROWS, listingExportToast } from "@/lib/export/listing-export";
+import {
+  formatAutoPriceBadge,
+  formatPricingRuleSummary,
+  formatSellPriceDisplay,
+  resolveListingPrice,
+  type PricingRounding,
+} from "@/lib/domain/pricing";
+import {
+  isProductListed,
+  planBulkListedUpdates,
+  resolveListedToggleStatus,
+} from "@/lib/domain/listed-status";
 
 /** Batch actions send at most this many requests at once. */
 const BATCH_CONCURRENCY = 3;
 
 export interface ProductCopyStatus {
   latestDraft: { version: number; review_status: string } | null;
+  hasApprovedDraft?: boolean;
   latestJob: JobRecord | null;
+}
+
+function productHasApprovedDraft(
+  entry: ProductCopyStatus | undefined
+): boolean {
+  return (
+    entry?.hasApprovedDraft ?? entry?.latestDraft?.review_status === "approved"
+  );
 }
 
 export interface ProductSceneStatus {
@@ -106,6 +127,7 @@ export function CatalogClientView({
   workspaceId,
   shopProfileId,
   shopProfiles = [],
+  activeShopPricing = { markupMultiplier: null, rounding: "none" },
   nextItemNumber,
   products: initialProducts,
   pipelineCounts,
@@ -128,6 +150,7 @@ export function CatalogClientView({
   workspaceId: string;
   shopProfileId: string;
   shopProfiles?: CopyToShopProfileOption[];
+  activeShopPricing?: { markupMultiplier: number | null; rounding: PricingRounding };
   nextItemNumber: number;
   products: ProductWithDetails[];
   pipelineCounts: Record<string, number>;
@@ -155,6 +178,11 @@ export function CatalogClientView({
   const [pendingTrashIds, setPendingTrashIds] = useState<Set<string>>(
     () => new Set()
   );
+  const [pendingListedIds, setPendingListedIds] = useState<Set<string>>(
+    () => new Set()
+  );
+  const [isBulkUpdatingListed, setIsBulkUpdatingListed] = useState(false);
+  const [isBulkTrashing, setIsBulkTrashing] = useState(false);
   const [activeStatus, setActiveStatus] = useState(currentStatus);
   const [search, setSearch] = useState(initialSearch);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -168,13 +196,17 @@ export function CatalogClientView({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [confirmState, setConfirmState] = useState<
     | { kind: "trash" | "delete-forever"; product: ProductWithDetails }
+    | { kind: "bulk-trash" | "bulk-delete-forever"; products: ProductWithDetails[] }
     | { kind: "reset"; scopeLabel: string }
     | null
   >(null);
   const [isDeletingForever, setIsDeletingForever] = useState(false);
   const [isClearingHistory, setIsClearingHistory] = useState(false);
+  const [isCancellingAllQueued, setIsCancellingAllQueued] = useState(false);
   const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
   const [priceInput, setPriceInput] = useState("");
+  const [editingSellPriceId, setEditingSellPriceId] = useState<string | null>(null);
+  const [sellPriceInput, setSellPriceInput] = useState("");
   const [detailsProductId, setDetailsProductId] = useState<string | null>(null);
   const [copyStatusMap, setCopyStatusMap] = useState<
     Record<string, ProductCopyStatus>
@@ -711,6 +743,172 @@ export function CatalogClientView({
     }
   }
 
+  async function handleToggleListed(product: ProductWithDetails) {
+    if (product.trashed_at || pendingListedIds.has(product.id)) return;
+    const previousStatus = product.status;
+    const nextListed = !isProductListed(product.status);
+    const nextStatus = resolveListedToggleStatus({
+      nextListed,
+      hasApprovedDraft: productHasApprovedDraft(copyStatusMap[product.id]),
+    });
+
+    setPendingListedIds((prev) => {
+      const next = new Set(prev);
+      next.add(product.id);
+      return next;
+    });
+    setProducts((prev) =>
+      prev.map((item) =>
+        item.id === product.id ? { ...item, status: nextStatus } : item
+      )
+    );
+
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/products/${product.id}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: nextStatus }),
+        }
+      );
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Listed status update failed");
+      }
+      showToast({
+        tone: "ok",
+        title: nextListed
+          ? `Marked ${product.itemNumberFormatted} as listed`
+          : `Unmarked ${product.itemNumberFormatted} as listed`,
+      });
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Listed toggle failed:", err);
+      setProducts((prev) =>
+        prev.map((item) =>
+          item.id === product.id ? { ...item, status: previousStatus } : item
+        )
+      );
+      showToast({
+        tone: "error",
+        title: `Failed to update ${product.itemNumberFormatted}`,
+        detail:
+          err instanceof Error
+            ? err.message
+            : "Restored row to its previous state.",
+      });
+    } finally {
+      setPendingListedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(product.id);
+        return next;
+      });
+    }
+  }
+
+  async function handleBulkSetListed(nextListed: boolean) {
+    if (isBulkUpdatingListed) return;
+    const targets = planBulkListedUpdates(
+      products.map((p) => ({
+        id: p.id,
+        status: p.status,
+        trashed_at: p.trashed_at,
+        hasApprovedDraft: productHasApprovedDraft(copyStatusMap[p.id]),
+      })),
+      selectedIds,
+      nextListed
+    );
+    if (targets.length === 0) return;
+
+    const targetMap = new Map(targets.map((t) => [t.id, t]));
+    setIsBulkUpdatingListed(true);
+    setPendingListedIds((prev) => {
+      const next = new Set(prev);
+      for (const t of targets) next.add(t.id);
+      return next;
+    });
+    setProducts((prev) =>
+      prev.map((item) => {
+        const target = targetMap.get(item.id);
+        return target ? { ...item, status: target.nextStatus } : item;
+      })
+    );
+
+    try {
+      const results = await runPool(targets, BATCH_CONCURRENCY, (target) =>
+        fetch(`/api/workspaces/${workspaceId}/products/${target.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: target.nextStatus }),
+        }).then(ensureOk)
+      );
+
+      const rollbackById = new Map<string, ProductWithDetails["status"]>();
+      results.forEach((result, index) => {
+        if (result.status === "rejected") {
+          const target = targets[index];
+          if (target.previousStatus != null) {
+            rollbackById.set(target.id, target.previousStatus);
+          }
+        }
+      });
+
+      if (rollbackById.size > 0) {
+        setProducts((prev) =>
+          prev.map((item) =>
+            rollbackById.has(item.id)
+              ? { ...item, status: rollbackById.get(item.id)! }
+              : item
+          )
+        );
+      }
+
+      const summary = summarizeBatch(results, {
+        ok: (n) =>
+          nextListed
+            ? `Marked ${n} product(s) as listed`
+            : `Marked ${n} product(s) as unlisted`,
+        failed: nextListed ? "Mark listed failed" : "Mark unlisted failed",
+      });
+
+      showToast({
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail,
+      });
+
+      setSelectedIds((prev) => prev.filter((id) => rollbackById.has(id)));
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Bulk listed update failed:", err);
+      setProducts((prev) =>
+        prev.map((item) => {
+          const target = targetMap.get(item.id);
+          return target && target.previousStatus != null
+            ? { ...item, status: target.previousStatus }
+            : item;
+        })
+      );
+      showToast({
+        tone: "error",
+        title: nextListed ? "Mark listed failed" : "Mark unlisted failed",
+        detail: "Restored selected products to their previous state.",
+      });
+    } finally {
+      setIsBulkUpdatingListed(false);
+      setPendingListedIds((prev) => {
+        const next = new Set(prev);
+        for (const t of targets) next.delete(t.id);
+        return next;
+      });
+    }
+  }
+
   async function handleDeleteForever(product: ProductWithDetails) {
     setIsDeletingForever(true);
     try {
@@ -748,23 +946,158 @@ export function CatalogClientView({
     }
   }
 
-  async function handleSavePrice(productId: string) {
-    const target = products.find((item) => item.id === productId);
-    const previousPrice = target?.quotation_price ?? null;
-    const nextPrice = priceInput.trim() || null;
-    const itemLabel = target?.itemNumberFormatted || "product";
+  async function handleBulkSetTrashed(
+    targets: ProductWithDetails[],
+    nextTrashed: boolean
+  ) {
+    if (targets.length === 0 || isBulkTrashing) return;
+    const prevById = new Map(targets.map((p) => [p.id, p.trashed_at]));
+    const nextStamp = nextTrashed ? new Date().toISOString() : null;
 
-    setEditingPriceId(null);
+    setIsBulkTrashing(true);
     setProducts((prev) =>
       prev.map((item) =>
-        item.id === productId ? { ...item, quotation_price: nextPrice } : item
+        prevById.has(item.id) ? { ...item, trashed_at: nextStamp } : item
+      )
+    );
+
+    try {
+      const results = await runPool(targets, BATCH_CONCURRENCY, (p) =>
+        fetch(`/api/workspaces/${workspaceId}/products/${p.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ trashed: nextTrashed }),
+        }).then(ensureOk)
+      );
+
+      const failedIds = new Set<string>();
+      results.forEach((res, idx) => {
+        if (res.status === "rejected") failedIds.add(targets[idx]!.id);
+      });
+
+      if (failedIds.size > 0) {
+        setProducts((prev) =>
+          prev.map((item) =>
+            failedIds.has(item.id)
+              ? { ...item, trashed_at: prevById.get(item.id) ?? null }
+              : item
+          )
+        );
+      }
+
+      const summary = summarizeBatch(results, {
+        ok: (n) =>
+          nextTrashed
+            ? `Moved ${n} product(s) to Trash`
+            : `Restored ${n} product(s)`,
+        failed: nextTrashed ? "Move to Trash failed" : "Restore failed",
+      });
+      showToast({
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail,
+      });
+
+      setSelectedIds((prev) => prev.filter((id) => failedIds.has(id)));
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Bulk trash update failed:", err);
+      setProducts((prev) =>
+        prev.map((item) =>
+          prevById.has(item.id)
+            ? { ...item, trashed_at: prevById.get(item.id) ?? null }
+            : item
+        )
+      );
+      showToast({
+        tone: "error",
+        title: nextTrashed ? "Move to Trash failed" : "Restore failed",
+        detail: "Restored selected rows to their previous state.",
+      });
+    } finally {
+      setIsBulkTrashing(false);
+    }
+  }
+
+  async function handleBulkDeleteForever(targets: ProductWithDetails[]) {
+    if (targets.length === 0 || isBulkTrashing) return;
+    setIsBulkTrashing(true);
+
+    try {
+      const results = await runPool(targets, BATCH_CONCURRENCY, (p) =>
+        fetch(`/api/workspaces/${workspaceId}/products/${p.id}`, {
+          method: "DELETE",
+        }).then(ensureOk)
+      );
+
+      const deletedIds = new Set<string>();
+      results.forEach((res, idx) => {
+        if (res.status === "fulfilled") deletedIds.add(targets[idx]!.id);
+      });
+
+      if (deletedIds.size > 0) {
+        setProducts((prev) => prev.filter((item) => !deletedIds.has(item.id)));
+        setSelectedIds((prev) => prev.filter((id) => !deletedIds.has(id)));
+      }
+
+      const summary = summarizeBatch(results, {
+        ok: (n) => `Deleted ${n} product(s) forever`,
+        failed: "Delete forever failed",
+      });
+      showToast({
+        tone: summary.tone,
+        title: summary.title,
+        detail: summary.detail,
+      });
+
+      startTransition(() => {
+        router.refresh();
+      });
+    } catch (err) {
+      console.error("Bulk delete forever failed:", err);
+      showToast({
+        tone: "error",
+        title: "Delete forever failed",
+        detail: "Please try again.",
+      });
+    } finally {
+      setIsBulkTrashing(false);
+    }
+  }
+
+  async function saveProductPriceField(
+    productId: string,
+    field: "quotation_price" | "custom_listing_price",
+    nextValue: string | null
+  ) {
+    const target = products.find((item) => item.id === productId);
+    const previousValue = target?.[field] ?? null;
+    const normalizedValue = nextValue?.trim() || null;
+    const itemLabel = target?.itemNumberFormatted || "product";
+    const isCustom = field === "custom_listing_price";
+
+    if (isCustom) {
+      setEditingSellPriceId(null);
+    } else {
+      setEditingPriceId(null);
+    }
+
+    setProducts((prev) =>
+      prev.map((item) =>
+        item.id === productId ? { ...item, [field]: normalizedValue } : item
       )
     );
     showToast({
       tone: "ok",
-      title: nextPrice
-        ? `Saved price ${nextPrice} on ${itemLabel}`
-        : `Cleared price on ${itemLabel}`,
+      title: isCustom
+        ? normalizedValue
+          ? `Set custom sell price ${normalizedValue} on ${itemLabel}`
+          : `Reset sell price to Auto on ${itemLabel}`
+        : normalizedValue
+          ? `Saved price ${normalizedValue} on ${itemLabel}`
+          : `Cleared price on ${itemLabel}`,
     });
 
     try {
@@ -773,11 +1106,15 @@ export function CatalogClientView({
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ quotation_price: nextPrice }),
+          body: JSON.stringify({ [field]: normalizedValue }),
         }
       );
       if (!res.ok) {
-        throw new Error("Save price failed");
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(
+          errBody?.error ||
+            (isCustom ? "Save sell price failed" : "Save price failed")
+        );
       }
       const data = await res.json().catch(() => ({}));
       startTransition(() => {
@@ -793,18 +1130,24 @@ export function CatalogClientView({
         });
       }
     } catch (err) {
-      console.error("Save price failed:", err);
+      console.error(
+        isCustom ? "Save sell price failed:" : "Save price failed:",
+        err
+      );
       setProducts((prev) =>
         prev.map((item) =>
-          item.id === productId
-            ? { ...item, quotation_price: previousPrice }
-            : item
+          item.id === productId ? { ...item, [field]: previousValue } : item
         )
       );
       showToast({
         tone: "error",
-        title: `Failed to save price on ${itemLabel}`,
-        detail: "Reverted to previous value.",
+        title: isCustom
+          ? `Failed to save sell price on ${itemLabel}`
+          : `Failed to save price on ${itemLabel}`,
+        detail:
+          err instanceof Error && err.message
+            ? `${err.message} Reverted to previous value.`
+            : "Reverted to previous value.",
       });
     }
   }
@@ -1679,6 +2022,67 @@ export function CatalogClientView({
     }
   }
 
+  async function handleCancelAllQueued() {
+    if (isCancellingAllQueued) return;
+    setIsCancellingAllQueued(true);
+    try {
+      const res = await fetch(
+        `/api/workspaces/${workspaceId}/jobs/cancel-all`,
+        { method: "POST" }
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        showToast({
+          tone: "error",
+          title: "Cancel queued failed",
+          detail: data.error || "Failed to cancel queued jobs.",
+        });
+        return;
+      }
+
+      const cancelledJobs: JobRecord[] = Array.isArray(data.jobs) ? data.jobs : [];
+      const cancelledById = new Map<string, JobRecord>(
+        cancelledJobs.map((j) => [j.id, j])
+      );
+
+      setJobs((prev) => prev.map((j) => cancelledById.get(j.id) ?? j));
+      setCopyStatusMap((prev) => {
+        let changed = false;
+        const next: Record<string, ProductCopyStatus> = { ...prev };
+        for (const [id, entry] of Object.entries(prev)) {
+          if (entry.latestJob && cancelledById.has(entry.latestJob.id)) {
+            next[id] = {
+              ...entry,
+              latestJob: cancelledById.get(entry.latestJob.id)!,
+            };
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
+      startTransition(() => {
+        router.refresh();
+      });
+      const n = Number(data.cancelledCount ?? cancelledById.size);
+      showToast({
+        tone: "info",
+        title:
+          n > 0
+            ? `Cancelled ${n} queued ${n === 1 ? "job" : "jobs"}`
+            : "No queued jobs to cancel",
+      });
+    } catch (err) {
+      console.error("Failed to cancel queued jobs:", err);
+      showToast({
+        tone: "error",
+        title: "Cancel queued failed",
+        detail: "Failed to cancel queued jobs.",
+      });
+    } finally {
+      setIsCancellingAllQueued(false);
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       {/* Top Banner & Quick Actions */}
@@ -1687,12 +2091,28 @@ export function CatalogClientView({
           <h1 className="font-display text-3xl font-bold tracking-tight">
             Catalog & Ingest
           </h1>
-          <span className="text-sm text-muted">
-            {totalProducts} source products in Shop · next item{" "}
-            <span className="font-mono font-semibold text-ink">
-              #{String(nextItemNumber).padStart(3, "0")}
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            <span>
+              {totalProducts} source products in Shop · next item{" "}
+              <span className="font-mono font-semibold text-ink">
+                #{String(nextItemNumber).padStart(3, "0")}
+              </span>
             </span>
-          </span>
+            <Link
+              href="/shop-profiles"
+              data-testid="catalog-pricing-pill"
+              className="inline-flex items-center gap-1 rounded-full border border-line bg-bg-2 px-2.5 py-0.5 text-xs font-semibold text-ink transition hover:bg-card whitespace-nowrap"
+              title="Configure shop markup pricing rule"
+            >
+              {(() => {
+                const summary = formatPricingRuleSummary(
+                  activeShopPricing.markupMultiplier,
+                  activeShopPricing.rounding
+                );
+                return summary ? `Pricing: ${summary}` : "Set markup pricing";
+              })()}
+            </Link>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -2131,6 +2551,86 @@ export function CatalogClientView({
                 </>
               )}
 
+              {activeStatus !== "trashed" && selectedCount > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkSetListed(true)}
+                    disabled={isBulkUpdatingListed}
+                    className="btn-secondary min-h-[36px] px-3 text-xs focus-ring"
+                  >
+                    <Check size={14} aria-hidden="true" />
+                    <span>Mark Listed</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleBulkSetListed(false)}
+                    disabled={isBulkUpdatingListed}
+                    className="btn-secondary min-h-[36px] px-3 text-xs focus-ring"
+                  >
+                    <X size={14} aria-hidden="true" />
+                    <span>Mark Unlisted</span>
+                  </button>
+                </>
+              )}
+
+              {activeStatus !== "trashed" && selectedCount > 0 && (() => {
+                const selectedActive = products.filter(
+                  (p) => !p.trashed_at && selectedIds.includes(p.id)
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setConfirmState({
+                        kind: "bulk-trash",
+                        products: selectedActive,
+                      })
+                    }
+                    disabled={isBulkTrashing || selectedActive.length === 0}
+                    className="btn-secondary min-h-[36px] px-3 text-xs text-danger-fg hover:bg-danger-bg focus-ring"
+                  >
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>Move to Trash ({selectedActive.length})</span>
+                  </button>
+                );
+              })()}
+
+              {activeStatus === "trashed" && selectedCount > 0 && (() => {
+                const selectedTrashed = products.filter(
+                  (p) => Boolean(p.trashed_at) && selectedIds.includes(p.id)
+                );
+                return (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleBulkSetTrashed(selectedTrashed, false)
+                      }
+                      disabled={isBulkTrashing || selectedTrashed.length === 0}
+                      className="btn-secondary min-h-[36px] px-3 text-xs focus-ring"
+                    >
+                      <RotateCcw size={14} aria-hidden="true" />
+                      <span>Restore ({selectedTrashed.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setConfirmState({
+                          kind: "bulk-delete-forever",
+                          products: selectedTrashed,
+                        })
+                      }
+                      disabled={isBulkTrashing || selectedTrashed.length === 0}
+                      className="btn-secondary min-h-[36px] px-3 text-xs text-danger-fg hover:bg-danger-bg focus-ring"
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                      <span>Delete forever ({selectedTrashed.length})</span>
+                    </button>
+                  </>
+                );
+              })()}
+
               {activeStatus !== "trashed" && (
                 <button
                   type="button"
@@ -2414,8 +2914,23 @@ export function CatalogClientView({
                           </span>
                         );
                       })()}
+                      {!isTrashed && (
+                        <SelectCheckbox
+                          checked={isProductListed(p.status)}
+                          disabled={pendingListedIds.has(p.id)}
+                          onToggle={() => void handleToggleListed(p)}
+                          label={`Mark ${p.itemNumberFormatted} listed`}
+                          className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                            isProductListed(p.status)
+                              ? "border-line bg-ok-bg text-ok-fg"
+                              : "border-hair bg-bg-2"
+                          }`}
+                        >
+                          <span>Listed</span>
+                        </SelectCheckbox>
+                      )}
 
-                      <div className="ml-auto flex items-center">
+                      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                         {editingPriceId === p.id ? (
                           <div className="flex items-center gap-1">
                             <input
@@ -2428,7 +2943,13 @@ export function CatalogClientView({
                             />
                             <button
                               type="button"
-                              onClick={() => handleSavePrice(p.id)}
+                              onClick={() =>
+                                void saveProductPriceField(
+                                  p.id,
+                                  "quotation_price",
+                                  priceInput
+                                )
+                              }
                               className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
                             >
                               ✓
@@ -2450,9 +2971,101 @@ export function CatalogClientView({
                             }}
                             className="whitespace-nowrap font-mono text-xs font-semibold text-accent-text hover:underline"
                           >
-                            {p.quotation_price || "+ Add Price"}
+                            {p.quotation_price ? `Quote: ${p.quotation_price}` : "+ Add Price"}
                           </button>
                         )}
+
+                        {(() => {
+                          const resolved = resolveListingPrice({
+                            quotationPrice: p.quotation_price,
+                            customListingPrice: p.custom_listing_price,
+                            markupMultiplier: activeShopPricing.markupMultiplier,
+                            rounding: activeShopPricing.rounding,
+                          });
+                          if (editingSellPriceId === p.id) {
+                            return (
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  value={sellPriceInput}
+                                  onChange={(e) => setSellPriceInput(e.target.value)}
+                                  className="w-20 rounded border border-line px-1.5 py-0.5 font-mono text-xs"
+                                  placeholder="Sell price"
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void saveProductPriceField(
+                                      p.id,
+                                      "custom_listing_price",
+                                      sellPriceInput
+                                    )
+                                  }
+                                  className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
+                                >
+                                  ✓
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingSellPriceId(null)}
+                                  className="text-xs text-muted"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            );
+                          }
+                          const formattedSell = resolved
+                            ? formatSellPriceDisplay(resolved.formatted)
+                            : null;
+                          return (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSellPriceId(p.id);
+                                  setSellPriceInput(p.custom_listing_price || "");
+                                }}
+                                className="whitespace-nowrap font-mono text-xs font-semibold text-ink hover:underline"
+                              >
+                                {formattedSell ? `Sell: ${formattedSell}` : "+ Custom Sell"}
+                              </button>
+                              {resolved && (
+                                <span
+                                  className={`rounded border border-line px-1.5 py-0.5 text-[10px] font-bold ${
+                                    resolved.source === "custom"
+                                      ? "bg-accent-soft text-ink"
+                                      : "bg-bg-2 text-muted"
+                                  }`}
+                                >
+                                  {resolved.source === "custom"
+                                    ? "Custom"
+                                    : formatAutoPriceBadge(
+                                        activeShopPricing.markupMultiplier
+                                      )}
+                                </span>
+                              )}
+                              {resolved?.source === "custom" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void saveProductPriceField(
+                                      p.id,
+                                      "custom_listing_price",
+                                      null
+                                    )
+                                  }
+                                  className="text-muted hover:text-ink"
+                                  title="Reset to Auto"
+                                  aria-label="Reset to Auto"
+                                >
+                                  <RotateCcw size={12} />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -2462,8 +3075,8 @@ export function CatalogClientView({
           )}
         </div>
 
-        {/* Desktop Table (>= 1280px, fits inside ~968px with zero horizontal scroll) */}
-        <div className="hidden xl:block">
+        {/* Desktop Table (>= 1280px, overflow-x-auto prevents clipping) */}
+        <div className="hidden xl:block overflow-x-auto">
           <table className="w-full table-auto border-collapse text-left text-sm">
             <thead>
               <tr className="border-b-2 border-line bg-bg-2 text-xs font-semibold text-muted">
@@ -2481,13 +3094,15 @@ export function CatalogClientView({
                 <th className="px-2 py-2.5 whitespace-nowrap">COPY</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">SCENES</th>
                 <th className="px-2 py-2.5 whitespace-nowrap">QUOTATION</th>
+                <th className="px-2 py-2.5 whitespace-nowrap">SELL PRICE</th>
+                <th className="px-2 py-2.5 text-center whitespace-nowrap">LISTED</th>
                 <th className="px-2 py-2.5 text-right whitespace-nowrap">ACTIONS</th>
               </tr>
             </thead>
             <tbody>
               {filteredProducts.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-12 text-center text-muted">
+                  <td colSpan={10} className="p-12 text-center text-muted">
                     No products found. Paste AliExpress URLs or drop raw supplier
                     photos to begin.
                   </td>
@@ -2606,7 +3221,13 @@ export function CatalogClientView({
                               autoFocus
                             />
                             <button
-                              onClick={() => handleSavePrice(p.id)}
+                              onClick={() =>
+                                void saveProductPriceField(
+                                  p.id,
+                                  "quotation_price",
+                                  priceInput
+                                )
+                              }
                               className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
                             >
                               ✓
@@ -2629,6 +3250,126 @@ export function CatalogClientView({
                             {p.quotation_price || "+ Add Price"}
                           </button>
                         )}
+                      </td>
+
+                      {/* Sell Price (Auto or Custom Override) */}
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        {(() => {
+                          const resolved = resolveListingPrice({
+                            quotationPrice: p.quotation_price,
+                            customListingPrice: p.custom_listing_price,
+                            markupMultiplier: activeShopPricing.markupMultiplier,
+                            rounding: activeShopPricing.rounding,
+                          });
+                          if (editingSellPriceId === p.id) {
+                            return (
+                              <div className="flex items-center gap-1">
+                                <input
+                                  type="text"
+                                  value={sellPriceInput}
+                                  onChange={(e) => setSellPriceInput(e.target.value)}
+                                  className="w-20 rounded border border-line px-1.5 py-0.5 text-xs font-mono"
+                                  placeholder="Sell price"
+                                  autoFocus
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void saveProductPriceField(
+                                      p.id,
+                                      "custom_listing_price",
+                                      sellPriceInput
+                                    )
+                                  }
+                                  className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg"
+                                >
+                                  ✓
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingSellPriceId(null)}
+                                  className="text-xs text-muted"
+                                >
+                                  ✕
+                                </button>
+                              </div>
+                            );
+                          }
+                          const formattedSell = resolved
+                            ? formatSellPriceDisplay(resolved.formatted)
+                            : null;
+                          return (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingSellPriceId(p.id);
+                                  setSellPriceInput(p.custom_listing_price || "");
+                                }}
+                                className="whitespace-nowrap font-mono text-xs font-semibold text-ink hover:underline"
+                                title={
+                                  resolved
+                                    ? "Click to set a custom sell price override"
+                                    : "Set custom sell price"
+                                }
+                              >
+                                {formattedSell || "+ Custom"}
+                              </button>
+                              {resolved && (
+                                <span
+                                  className={`rounded border border-line px-1.5 py-0.5 text-[10px] font-bold ${
+                                    resolved.source === "custom"
+                                      ? "bg-accent-soft text-ink"
+                                      : "bg-bg-2 text-muted"
+                                  }`}
+                                >
+                                  {resolved.source === "custom"
+                                    ? "Custom"
+                                    : formatAutoPriceBadge(
+                                        activeShopPricing.markupMultiplier
+                                      )}
+                                </span>
+                              )}
+                              {resolved?.source === "custom" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void saveProductPriceField(
+                                      p.id,
+                                      "custom_listing_price",
+                                      null
+                                    )
+                                  }
+                                  className="text-muted hover:text-ink"
+                                  title="Reset to Auto"
+                                  aria-label="Reset to Auto"
+                                >
+                                  <RotateCcw size={12} />
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </td>
+
+                      {/* Listed */}
+                      <td className="px-2 py-2.5 text-center">
+                        <SelectCheckbox
+                          checked={isProductListed(p.status)}
+                          disabled={isTrashed || pendingListedIds.has(p.id)}
+                          onToggle={() => void handleToggleListed(p)}
+                          label={`Mark ${p.itemNumberFormatted} listed`}
+                          title={
+                            isTrashed
+                              ? "Restore from Trash to change listed status"
+                              : isProductListed(p.status)
+                                ? "Marked listed on Etsy — click to unmark"
+                                : "Mark listed on Etsy"
+                          }
+                          className={
+                            isProductListed(p.status) ? "text-ok-fg" : ""
+                          }
+                        />
                       </td>
 
                       {/* Actions */}
@@ -2769,6 +3510,8 @@ export function CatalogClientView({
           setFlowModalProductId(productId);
         }}
         onCancelJob={handleCancelJob}
+        onCancelAllQueued={handleCancelAllQueued}
+        cancellingAllQueued={isCancellingAllQueued}
         onRetryJob={handleRetryJob}
         onClearHistory={handleClearQueueHistory}
         clearingHistory={isClearingHistory}
@@ -2820,26 +3563,40 @@ export function CatalogClientView({
         title={
           confirmState?.kind === "reset"
             ? "Reset built records?"
-            : confirmState?.kind === "delete-forever"
-              ? "Delete forever?"
-              : "Move listing to Trash?"
+            : confirmState?.kind === "bulk-delete-forever"
+              ? `Delete ${confirmState.products.length} listing(s) forever?`
+              : confirmState?.kind === "bulk-trash"
+                ? `Move ${confirmState.products.length} listing(s) to Trash?`
+                : confirmState?.kind === "delete-forever"
+                  ? "Delete forever?"
+                  : "Move listing to Trash?"
         }
         description={
           confirmState?.kind === "reset"
             ? `Reset built drafts/versions, jobs, and scenes for ${confirmState.scopeLabel}? Scene images are deleted permanently. Scraped products and supplier photos are kept.`
-            : confirmState?.kind === "delete-forever"
-              ? `Permanently delete "${(confirmState.product.title || "this listing").slice(0, 72)}" and all its photos and scenes? This can't be undone.`
-              : `Move "${(confirmState?.product.title || "this listing").slice(0, 72)}" to Trash? You can restore it for ${TRASH_RETENTION_DAYS} days. After that it is deleted for good, with its photos.`
+            : confirmState?.kind === "bulk-delete-forever"
+              ? `Permanently delete ${confirmState.products.length} selected listing(s) and all their photos and scenes? This can't be undone.`
+              : confirmState?.kind === "bulk-trash"
+                ? `Move ${confirmState.products.length} selected listing(s) to Trash? You can restore them for ${TRASH_RETENTION_DAYS} days. After that they are deleted for good, with their photos.`
+                : confirmState?.kind === "delete-forever"
+                  ? `Permanently delete "${(confirmState.product.title || "this listing").slice(0, 72)}" and all its photos and scenes? This can't be undone.`
+                  : confirmState?.kind === "trash"
+                    ? `Move "${(confirmState.product.title || "this listing").slice(0, 72)}" to Trash? You can restore it for ${TRASH_RETENTION_DAYS} days. After that it is deleted for good, with its photos.`
+                    : ""
         }
         confirmLabel={
           confirmState?.kind === "reset"
             ? "Reset Built"
-            : confirmState?.kind === "delete-forever"
-              ? "Delete forever"
-              : "Move to Trash"
+            : confirmState?.kind === "bulk-delete-forever"
+              ? `Delete ${confirmState.products.length} forever`
+              : confirmState?.kind === "bulk-trash"
+                ? `Move ${confirmState.products.length} to Trash`
+                : confirmState?.kind === "delete-forever"
+                  ? "Delete forever"
+                  : "Move to Trash"
         }
         tone="danger"
-        pending={isResetting || isDeletingForever}
+        pending={isResetting || isDeletingForever || isBulkTrashing}
         onCancel={() => setConfirmState(null)}
         onConfirm={async () => {
           if (!confirmState) return;
@@ -2849,7 +3606,15 @@ export function CatalogClientView({
             void handleToggleTrash(target);
             return;
           }
-          if (confirmState.kind === "delete-forever") {
+          if (confirmState.kind === "bulk-trash") {
+            const targets = confirmState.products;
+            setConfirmState(null);
+            void handleBulkSetTrashed(targets, true);
+            return;
+          }
+          if (confirmState.kind === "bulk-delete-forever") {
+            await handleBulkDeleteForever(confirmState.products);
+          } else if (confirmState.kind === "delete-forever") {
             await handleDeleteForever(confirmState.product);
           } else {
             await executeResetBuilt();

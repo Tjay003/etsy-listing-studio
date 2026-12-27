@@ -303,4 +303,65 @@ describe("CatalogActivityToast bottom-right feedback", () => {
     );
     expect(activeOnlyHtml).not.toContain("Clear history");
   });
+
+  it("renders Cancel all queued button only for queued DB jobs when onCancelAllQueued is provided", () => {
+    const baseJob = {
+      workspace_id: "ws-1",
+      kind: "copywriting.create",
+      executor: "cli_queue",
+      attempts: 0,
+      instruction: null,
+      target_fields: [],
+      parent_draft_id: null,
+      progress_stage: "queued",
+      progress_percent: 0,
+      progress_message: "Queued",
+      error: null,
+      started_at: null,
+      finished_at: null,
+      created_at: "2026-12-05T00:00:00Z",
+      updated_at: "2026-12-05T00:00:00Z",
+    };
+
+    const withQueuedJobsHtml = renderToStaticMarkup(
+      React.createElement(BatchQueueModal, {
+        open: true,
+        onClose: () => {},
+        jobs: [
+          { ...baseJob, id: "j-1", product_id: "prod-1", status: "queued" },
+          { ...baseJob, id: "j-2", product_id: "prod-2", status: "queued" },
+          { ...baseJob, id: "j-3", product_id: "prod-1", kind: "scene.prompts", status: "processing" },
+        ],
+        products: [productOne, productTwo],
+        onInspectProduct: () => {},
+        onCancelAllQueued: () => {},
+      } as never),
+    );
+    expect(withQueuedJobsHtml).toContain("Cancel all queued (2)");
+
+    const noQueuedDbJobsHtml = renderToStaticMarkup(
+      React.createElement(BatchQueueModal, {
+        open: true,
+        onClose: () => {},
+        jobs: [
+          { ...baseJob, id: "j-1", product_id: "prod-1", status: "processing" },
+          { ...baseJob, id: "j-2", product_id: "prod-2", status: "completed" },
+        ],
+        products: [productOne, productTwo],
+        onInspectProduct: () => {},
+        onCancelAllQueued: () => {},
+        cloudAutoBuildByProduct: {
+          "prod-2": {
+            productId: "prod-2",
+            status: "queued",
+            step: "queued",
+            progressPercent: 0,
+            message: "Queued in Cloud One-Shot batch",
+            updatedAt: 1000,
+          },
+        },
+      } as never),
+    );
+    expect(noQueuedDbJobsHtml).not.toContain("Cancel all queued");
+  });
 });

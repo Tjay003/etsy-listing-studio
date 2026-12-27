@@ -28,6 +28,7 @@ export interface DraftSummary {
 
 export interface CatalogProductStatus {
   latestDraft: DraftSummary | null;
+  hasApprovedDraft: boolean;
   latestCopyJob: JobRecord | null;
   latestPromptsJob: JobRecord | null;
   hasPromptPack: boolean;
@@ -53,6 +54,7 @@ export async function loadCatalogProductStatus(
     .select(
       `id,
       latest_draft:listing_drafts(version, review_status),
+      approved_draft:listing_drafts(id),
       copy_job:jobs(${JOB_COLUMNS}),
       prompts_job:jobs(${JOB_COLUMNS}),
       scene_prompt_packs(count),
@@ -62,6 +64,8 @@ export async function loadCatalogProductStatus(
     .eq("shop_profile_id", shopProfileId)
     .order("version", { referencedTable: "latest_draft", ascending: false })
     .limit(1, { referencedTable: "latest_draft" })
+    .eq("approved_draft.review_status", "approved")
+    .limit(1, { referencedTable: "approved_draft" })
     .in("copy_job.kind", COPY_JOB_KINDS)
     .order("created_at", { referencedTable: "copy_job", ascending: false })
     .limit(1, { referencedTable: "copy_job" })
@@ -72,8 +76,12 @@ export async function loadCatalogProductStatus(
 
   const byProduct = new Map<string, CatalogProductStatus>();
   for (const row of data ?? []) {
+    const latestDraft = firstOf<DraftSummary>(row.latest_draft);
+    const approvedDraft = firstOf<{ id: string }>(row.approved_draft);
     byProduct.set(row.id, {
-      latestDraft: firstOf<DraftSummary>(row.latest_draft),
+      latestDraft,
+      hasApprovedDraft:
+        Boolean(approvedDraft) || latestDraft?.review_status === "approved",
       latestCopyJob: firstOf<JobRecord>(row.copy_job),
       latestPromptsJob: firstOf<JobRecord>(row.prompts_job),
       hasPromptPack: countOf(row.scene_prompt_packs) > 0,

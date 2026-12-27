@@ -26,11 +26,11 @@ RULES AND CONSTRAINTS:
    - NEVER include non-selling supplier negatives like "not customized", "is customized: no", "folded: no", "with rollers: no", "no high-concerned chemical", "high-concerned chemical: none".
    - Put all omissions and caveats exclusively into 'omitted_fields', 'conflicts', and 'warnings'.
 
-3. ETSY LIMITS:
-   - Title: Required, strictly maximum 140 characters, ideally under 15 words. Lead with the strongest buyer-facing search terms. No keyword stuffing or pipe/comma separators. Only letters, numbers, spaces, ordinary punctuation, math symbols, ™, © and ®: no emoji, no $ or other currency signs, no decorative symbols such as ★ or ♥. Each of %, :, & and + may appear at most once.
-   - Description: Scannable, human, engaging, incorporating primary search phrases naturally in the first two sentences. If the shop profile has a policy footer, append it at the bottom.
-   - Tags: 1 to 13 unique tags. Each tag MUST be 20 characters or fewer. Case-insensitive unique. Multi-word phrases preferred. Tags may contain ONLY letters, numbers, spaces, hyphens (-), apostrophes ('), ™, © and ®: no &, %, #, commas, periods or emoji (write "and", not "&"). A tag must NOT start with - or '.
-   - Category: Specific, defensible Etsy taxonomy category (e.g., "Electronics & Accessories > Phone Cases").
+3. ETSY, GOOGLE & PINTEREST SEO LIMITS:
+   - Title: Required, strictly maximum 140 characters, ideally under 15 words. Front-load the primary item noun + key material/style within the first 40-55 characters (mobile/Pinterest/Google cutoff). Never repeat content words, never start with filler ("Gift for...", "Best...", "Stunning..."), and never use keyword stuffing or pipe/slash separators. Only letters, numbers, spaces, ordinary punctuation, math symbols, ™, © and ®: no emoji, no $ or other currency signs, no decorative symbols such as ★ or ♥. Each of %, :, & and + may appear at most once.
+   - Description: Scannable, human, engaging. The first 140-160 characters must work as a Google Search meta description and Pinterest preview: state the exact product, key material, and use-case cleanly with zero shop-greeting fluff ("Welcome to our shop"). If the shop profile has a policy footer, append it at the bottom.
+   - Tags: All 13 unique tags when possible (1 to 13). Each tag MUST be 20 characters or fewer. Case-insensitive unique. Multi-word buyer phrases preferred, and do NOT waste slots repeating exact category path segments. Tags may contain ONLY letters, numbers, spaces, hyphens (-), apostrophes ('), ™, © and ®: no &, %, #, commas, periods or emoji (write "and", not "&"). A tag must NOT start with - or '.
+   - Category: Deepest exact 3-4 level Etsy leaf taxonomy category (e.g., "Home & Living > Lighting > Lamps > Table Lamps") so Etsy filters and Google Shopping taxonomy map cleanly.
    - Price: MUST BE STRICTLY NULL. Price entry is manual for operators.
 
 4. TARGETED TWEAKS:

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useState } from "react";
 import Link from "next/link";
-import { ArrowRight, Copy, Loader2, Store, X } from "lucide-react";
+import { ArrowRight, Copy, Loader2, Package, Store, X } from "lucide-react";
 import { StorageFullNotice } from "@/components/storage-full-notice";
 import { runPool } from "@/lib/run-pool";
 import { TRASH_URL } from "@/lib/single-file-upload";
@@ -70,6 +70,15 @@ export interface CopyToShopModalProps {
   onCompleted: (summary: CopyToShopSummary) => void;
 }
 
+export interface CopyToShopProgress {
+  phase: "copying" | "queueing";
+  completed: number;
+  total: number;
+  copiedCount: number;
+  skippedCount: number;
+  currentProductId?: string;
+}
+
 export interface ExecuteCopyToShopParams {
   workspaceId: string;
   targetShopProfileId: string;
@@ -78,6 +87,8 @@ export interface ExecuteCopyToShopParams {
   queueCopywriting: boolean;
   queueFlowPrompts: boolean;
   fetchImpl?: typeof fetch;
+  onProgress?: (progress: CopyToShopProgress) => void;
+  batchSize?: number;
 }
 
 export type ExecuteCopyToShopOutcome =
@@ -176,6 +187,8 @@ export async function executeCopyToShop({
   queueCopywriting,
   queueFlowPrompts,
   fetchImpl = fetch,
+  onProgress,
+  batchSize,
 }: ExecuteCopyToShopParams): Promise<ExecuteCopyToShopOutcome> {
   if (sourceProductIds.length === 0) {
     return {
@@ -192,8 +205,23 @@ export async function executeCopyToShop({
   let skippedCount = 0;
   let skippedInTrashCount = 0;
 
-  for (let i = 0; i < sourceProductIds.length; i += CLONE_BATCH_SIZE) {
-    const chunk = sourceProductIds.slice(i, i + CLONE_BATCH_SIZE);
+  const totalProducts = sourceProductIds.length;
+  const effectiveBatchSize = Math.max(
+    1,
+    batchSize ?? (onProgress ? 1 : CLONE_BATCH_SIZE)
+  );
+
+  for (let i = 0; i < totalProducts; i += effectiveBatchSize) {
+    const chunk = sourceProductIds.slice(i, i + effectiveBatchSize);
+    onProgress?.({
+      phase: "copying",
+      completed: i,
+      total: totalProducts,
+      copiedCount,
+      skippedCount,
+      currentProductId: chunk[0],
+    });
+
     const cloneRes = await fetchImpl(
       `/api/workspaces/${workspaceId}/products/clone`,
       {
@@ -242,27 +270,62 @@ export async function executeCopyToShop({
     skippedInTrashCount +=
       cloneBody.skippedInTrashCount ??
       chunkSkipped.filter((s) => s.inTrash).length;
+
+    onProgress?.({
+      phase: "copying",
+      completed: Math.min(i + chunk.length, totalProducts),
+      total: totalProducts,
+      copiedCount,
+      skippedCount,
+      currentProductId: chunk[0],
+    });
   }
 
   let queuedCopywritingCount = 0;
   let queuedFlowPromptsCount = 0;
   let queueFailedCount = 0;
+  const totalQueueJobs =
+    (queueCopywriting ? copied.length : 0) +
+    (queueFlowPrompts ? copied.length : 0);
+  let completedQueueJobs = 0;
+
+  if (totalQueueJobs > 0) {
+    onProgress?.({
+      phase: "queueing",
+      completed: 0,
+      total: totalQueueJobs,
+      copiedCount,
+      skippedCount,
+    });
+  }
 
   if (copied.length > 0 && queueCopywriting) {
     const copySettled = await runPool(copied, 3, async (item) => {
-      const res = await fetchImpl(`/api/workspaces/${workspaceId}/jobs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          productId: item.targetProductId,
-          kind: "copywriting.create",
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        throw new Error(err?.error || `Copywriting queue failed (${res.status})`);
+      try {
+        const res = await fetchImpl(`/api/workspaces/${workspaceId}/jobs`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            productId: item.targetProductId,
+            kind: "copywriting.create",
+          }),
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => null);
+          throw new Error(err?.error || `Copywriting queue failed (${res.status})`);
+        }
+        return res;
+      } finally {
+        completedQueueJobs += 1;
+        onProgress?.({
+          phase: "queueing",
+          completed: completedQueueJobs,
+          total: totalQueueJobs,
+          copiedCount,
+          skippedCount,
+          currentProductId: item.sourceProductId,
+        });
       }
-      return res;
     });
 
     for (const r of copySettled) {
@@ -275,19 +338,31 @@ export async function executeCopyToShop({
     const flowPayload =
       copywritingMode === "direct_api" ? { mode: "cloud" } : {};
     const flowSettled = await runPool(copied, 3, async (item) => {
-      const res = await fetchImpl(
-        `/api/workspaces/${workspaceId}/products/${item.targetProductId}/scene-prompts`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(flowPayload),
+      try {
+        const res = await fetchImpl(
+          `/api/workspaces/${workspaceId}/products/${item.targetProductId}/scene-prompts`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(flowPayload),
+          }
+        );
+        if (!res.ok) {
+          const err = await res.json().catch(() => null);
+          throw new Error(err?.error || `Flow prompts queue failed (${res.status})`);
         }
-      );
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        throw new Error(err?.error || `Flow prompts queue failed (${res.status})`);
+        return res;
+      } finally {
+        completedQueueJobs += 1;
+        onProgress?.({
+          phase: "queueing",
+          completed: completedQueueJobs,
+          total: totalQueueJobs,
+          copiedCount,
+          skippedCount,
+          currentProductId: item.sourceProductId,
+        });
       }
-      return res;
     });
 
     for (const r of flowSettled) {
@@ -403,6 +478,7 @@ export function CopyToShopModal({
   const [queueCopywriting, setQueueCopywriting] = useState(false);
   const [queueFlowPrompts, setQueueFlowPrompts] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [progress, setProgress] = useState<CopyToShopProgress | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [storageFull, setStorageFull] = useState<{
     message: string;
@@ -413,6 +489,7 @@ export function CopyToShopModal({
     if (!open) return;
     setQueueCopywriting(false);
     setQueueFlowPrompts(false);
+    setProgress(null);
     setError(null);
     setStorageFull(null);
     setTargetShopId((prev) =>
@@ -441,6 +518,11 @@ export function CopyToShopModal({
     queueFlowPrompts,
   });
 
+  const productById = useMemo(
+    () => new Map(products.map((p) => [p.id, p])),
+    [products]
+  );
+
   if (!open) return null;
 
   const isCloudMode = copywritingMode === "direct_api";
@@ -455,9 +537,22 @@ export function CopyToShopModal({
       !estimate.canAffordFlowPrompts ||
       !estimate.canAffordSelected);
 
+  const sourceShopName =
+    shopProfiles.find((s) => s.id === currentShopId)?.shop_name || "Current Shop";
+  const targetShopName =
+    otherShops.find((s) => s.id === targetShopId)?.shop_name || "Target Shop";
+
   async function handleConfirm() {
     if (!targetShopId || products.length === 0 || isSubmitting) return;
     setIsSubmitting(true);
+    setProgress({
+      phase: "copying",
+      completed: 0,
+      total: products.length,
+      copiedCount: 0,
+      skippedCount: 0,
+      currentProductId: products[0]?.id,
+    });
     setError(null);
     setStorageFull(null);
 
@@ -469,6 +564,7 @@ export function CopyToShopModal({
         copywritingMode,
         queueCopywriting: queueCopywriting && estimate.canAffordSelected,
         queueFlowPrompts: queueFlowPrompts && estimate.canAffordSelected,
+        onProgress: (next) => setProgress(next),
       });
 
       if (outcome.kind === "storage_full") {
@@ -492,6 +588,7 @@ export function CopyToShopModal({
       );
     } finally {
       setIsSubmitting(false);
+      setProgress(null);
     }
   }
 
@@ -669,6 +766,107 @@ export function CopyToShopModal({
                 </p>
               )}
             </div>
+
+            {isSubmitting && progress && (() => {
+              const pct =
+                progress.total > 0
+                  ? Math.min(100, Math.round((progress.completed / progress.total) * 100))
+                  : 0;
+              const activeItem = progress.currentProductId
+                ? productById.get(progress.currentProductId)
+                : undefined;
+              const activeLabel =
+                progress.phase === "queueing"
+                  ? "Queueing AI jobs in target shop…"
+                  : activeItem
+                    ? `${activeItem.itemNumberFormatted ? `${activeItem.itemNumberFormatted} · ` : ""}${activeItem.title}`
+                    : "Transferring listings…";
+              const remaining = Math.max(0, progress.total - progress.completed);
+
+              return (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="space-y-3 rounded-control border-2 border-line bg-bg-2 p-4 shadow-hard-sm"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex min-w-0 max-w-[34%] items-center gap-1.5 rounded-control border-2 border-line bg-card px-2 py-1.5 shadow-hard-xs">
+                      <Store size={13} className="shrink-0 text-ink" aria-hidden="true" />
+                      <span className="truncate font-display text-[11px] font-bold text-ink">
+                        {sourceShopName}
+                      </span>
+                    </div>
+
+                    <div
+                      className="relative h-7 flex-1 overflow-hidden"
+                      style={{ ["--track-span" as string]: "140px" }}
+                      aria-hidden="true"
+                    >
+                      <div className="absolute inset-x-0 top-1/2 -translate-y-1/2 border-t-2 border-dashed border-line" />
+                      {[0, 0.5, 1].map((delay) => (
+                        <span
+                          key={delay}
+                          style={{ animationDelay: `${delay}s` }}
+                          className="transfer-packet absolute left-0 top-1/2 -mt-2.5 flex h-5 w-5 items-center justify-center rounded border-2 border-line bg-accent text-accent-on shadow-hard-xs"
+                        >
+                          <Package size={11} />
+                        </span>
+                      ))}
+                    </div>
+
+                    <div className="flex min-w-0 max-w-[34%] items-center gap-1.5 rounded-control border-2 border-line bg-accent-soft px-2 py-1.5 shadow-hard-xs">
+                      <Store size={13} className="shrink-0 text-ink" aria-hidden="true" />
+                      <span className="truncate font-display text-[11px] font-bold text-ink">
+                        {targetShopName}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="min-w-0 truncate font-semibold text-ink">
+                        {activeLabel}
+                      </span>
+                      <span className="shrink-0 font-mono font-bold text-ink">
+                        {progress.completed}/{progress.total} ({pct}%)
+                      </span>
+                    </div>
+
+                    <div
+                      role="progressbar"
+                      aria-label={
+                        progress.phase === "queueing"
+                          ? "Queueing progress"
+                          : "Copy transfer progress"
+                      }
+                      aria-valuenow={progress.completed}
+                      aria-valuemin={0}
+                      aria-valuemax={progress.total}
+                      className="h-3.5 w-full overflow-hidden rounded-control border-2 border-line bg-card"
+                    >
+                      <div
+                        className="transfer-bar-stripes h-full bg-accent transition-[width] duration-200 ease-out"
+                        style={{ width: `${Math.max(4, pct)}%` }}
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] font-semibold text-muted">
+                      <span className="rounded border border-line bg-ok-bg px-1.5 py-0.5 text-ok-fg">
+                        Copied: {progress.copiedCount}
+                      </span>
+                      {progress.skippedCount > 0 && (
+                        <span className="rounded border border-line bg-warn-bg px-1.5 py-0.5 text-warn-fg">
+                          Skipped: {progress.skippedCount}
+                        </span>
+                      )}
+                      <span className="rounded border border-hair bg-card px-1.5 py-0.5 text-ink">
+                        Remaining: {remaining}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {storageFull && (
               <StorageFullNotice

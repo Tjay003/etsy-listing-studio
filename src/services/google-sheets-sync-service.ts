@@ -5,6 +5,11 @@ import {
   isAppsScriptWebhookUrl,
 } from "@/lib/apps-script-webhook";
 import { formatItemNumber } from "@/lib/domain/item-numbering";
+import {
+  normalizePricingRounding,
+  resolveListingPrice,
+  type PricingRounding,
+} from "@/lib/domain/pricing";
 import type { ListingStatusOption } from "@/lib/export/google-apps-script-template";
 import { buildSignedStorageUrl } from "@/lib/storage-links";
 import { NotFoundError, ValidationError, type Db } from "./errors";
@@ -90,6 +95,8 @@ export interface GoogleSheets13ColumnRow {
   /** Left out when links cannot be signed; the script then leaves Drive alone. */
   photos?: SheetPhoto[];
   alt_texts: string;
+  listing_price: string;
+  listingPrice: string;
 
   // Multi-Shop routing fields
   shop_name: string;
@@ -108,6 +115,7 @@ export interface BuildPayloadOptions {
     title: string;
     supplier_price?: string | null;
     quotation_price?: string | null;
+    custom_listing_price?: string | null;
     description_text?: string | null;
     status?: string | null;
     edited_photos_ready?: boolean | null;
@@ -117,6 +125,8 @@ export interface BuildPayloadOptions {
     id: string;
     shop_name: string;
     google_sheets_webhook_url?: string | null;
+    pricing_markup_multiplier?: number | null;
+    pricing_rounding?: PricingRounding | string | null;
   };
   draft?: {
     id?: string;
@@ -194,6 +204,19 @@ export function build13ColumnPayload(options: BuildPayloadOptions): GoogleSheets
   const descStr = draft?.description || product.description_text || "";
   const supplierPriceStr = product.supplier_price || "";
   const quotationPriceStr = product.quotation_price || "";
+  const resolvedListingPrice = resolveListingPrice({
+    quotationPrice: product.quotation_price,
+    customListingPrice: product.custom_listing_price,
+    markupMultiplier: shopProfile.pricing_markup_multiplier ?? null,
+    rounding: normalizePricingRounding(shopProfile.pricing_rounding),
+  });
+  const candidateListingPrice =
+    resolvedListingPrice && resolvedListingPrice.amount !== null
+      ? resolvedListingPrice.formatted
+      : "";
+  const listingPriceStr = /^[=+\-@\t\r]/.test(candidateListingPrice)
+    ? ""
+    : candidateListingPrice;
   const folderSlug = product.source_key || formattedItemNum;
   const shopName = (shopProfile.shop_name || "Listings").trim();
   const gallery = listingGalleryPhotos(scenes ?? [], titleStr);
@@ -248,6 +271,8 @@ export function build13ColumnPayload(options: BuildPayloadOptions): GoogleSheets
     photo_folder: listingFolderName(product),
     ...(photos ? { photos } : {}),
     alt_texts: formatAltTextCell(gallery),
+    listing_price: listingPriceStr,
+    listingPrice: listingPriceStr,
 
     shop_name: shopName,
     sheet_name: shopName,
@@ -295,6 +320,7 @@ export function normalizeSheetPrice(value: unknown): string | null {
 export interface SheetSyncState {
   lastSyncedAt: string | null;
   quotationPrice: string | null;
+  customListingPrice: string | null;
   hasApprovedDraft: boolean;
 }
 
@@ -306,7 +332,7 @@ export async function readSheetSyncState(
 ): Promise<SheetSyncState> {
   const { data, error } = await db
     .from("source_products")
-    .select("last_synced_at, quotation_price, approved_draft:listing_drafts(id)")
+    .select("last_synced_at, quotation_price, custom_listing_price, approved_draft:listing_drafts(id)")
     .eq("workspace_id", workspaceId)
     .eq("id", productId)
     .eq("approved_draft.review_status", "approved")
@@ -318,6 +344,7 @@ export async function readSheetSyncState(
   return {
     lastSyncedAt: data.last_synced_at ?? null,
     quotationPrice: normalizeSheetPrice(data.quotation_price),
+    customListingPrice: normalizeSheetPrice(data.custom_listing_price),
     hasApprovedDraft: Array.isArray(approved) && approved.length > 0,
   };
 }

@@ -637,4 +637,58 @@ describe("Catalog & Studio Copy to Shop wiring", () => {
 
     expect(studioHtml).toContain("Copy to Shop...");
   });
+
+  it("reports per-product progress via onProgress in executeCopyToShop", async () => {
+    const events: Array<{ phase: string; completed: number; total: number; copiedCount: number }> = [];
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as { sourceProductIds: string[] };
+      const id = body.sourceProductIds[0];
+      return new Response(
+        JSON.stringify({
+          targetShopProfileId: SHOP_B.id,
+          targetShopName: SHOP_B.shop_name,
+          copied: [
+            {
+              sourceProductId: id,
+              targetProductId: `clone-${id}`,
+              title: `Item ${id}`,
+              itemNumber: 1,
+              itemNumberFormatted: "#001",
+              productGroupId: `grp-${id}`,
+            },
+          ],
+          skipped: [],
+          copiedCount: 1,
+          skippedCount: 0,
+          skippedInTrashCount: 0,
+        }),
+        { status: 200 }
+      );
+    });
+
+    await executeCopyToShop({
+      workspaceId: "ws-1",
+      targetShopProfileId: SHOP_B.id,
+      sourceProductIds: ["prod-1", "prod-2"],
+      copywritingMode: "cli_queue",
+      queueCopywriting: false,
+      queueFlowPrompts: false,
+      fetchImpl: fetchMock as unknown as typeof fetch,
+      onProgress: (p) =>
+        events.push({
+          phase: p.phase,
+          completed: p.completed,
+          total: p.total,
+          copiedCount: p.copiedCount,
+        }),
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(events).toEqual([
+      { phase: "copying", completed: 0, total: 2, copiedCount: 0 },
+      { phase: "copying", completed: 1, total: 2, copiedCount: 1 },
+      { phase: "copying", completed: 1, total: 2, copiedCount: 1 },
+      { phase: "copying", completed: 2, total: 2, copiedCount: 2 },
+    ]);
+  });
 });

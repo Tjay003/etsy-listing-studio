@@ -39,6 +39,8 @@ export interface BatchQueueModalProps {
   cloudAutoBuildByProduct?: Record<string, CloudAutoBuildItemState>;
   onInspectProduct: (productId: string) => void;
   onCancelJob?: (jobId: string) => void | Promise<void>;
+  onCancelAllQueued?: () => void | Promise<void>;
+  cancellingAllQueued?: boolean;
   onRetryJob?: (job: JobRecord) => void | Promise<void>;
   onClearHistory?: () => void | Promise<void>;
   clearingHistory?: boolean;
@@ -119,6 +121,8 @@ export function BatchQueueModal({
   cloudAutoBuildByProduct = {},
   onInspectProduct,
   onCancelJob,
+  onCancelAllQueued,
+  cancellingAllQueued = false,
   onRetryJob,
   onClearHistory,
   clearingHistory = false,
@@ -232,6 +236,7 @@ export function BatchQueueModal({
 
   const counts = useMemo(() => {
     let queued = 0;
+    let queuedJobs = 0;
     let running = 0;
     let completed = 0;
     let failed = 0;
@@ -245,7 +250,10 @@ export function BatchQueueModal({
       if (job.kind === "scene.prompts") i2iCount++;
       else copyCount++;
 
-      if (job.status === "queued") queued++;
+      if (job.status === "queued") {
+        queued++;
+        queuedJobs++;
+      }
       else if (job.status === "processing") running++;
       else if (job.status === "completed") completed++;
       else if (job.status === "failed") failed++;
@@ -279,6 +287,7 @@ export function BatchQueueModal({
       listings: productGroups.length,
       total,
       queued,
+      queuedJobs,
       running,
       active: queued + running,
       completed,
@@ -373,6 +382,26 @@ export function BatchQueueModal({
           </div>
 
           <div className="flex items-center gap-2">
+            {onCancelAllQueued && counts.queuedJobs > 0 && (
+              <button
+                type="button"
+                disabled={cancellingAllQueued}
+                onClick={() => void onCancelAllQueued()}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-control border-2 border-line bg-danger-bg px-2.5 text-xs font-semibold text-danger-fg shadow-hard-xs hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {cancellingAllQueued ? (
+                  <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <Ban size={13} aria-hidden="true" />
+                )}
+                <span>
+                  {cancellingAllQueued
+                    ? "Cancelling..."
+                    : `Cancel all queued (${counts.queuedJobs})`}
+                </span>
+              </button>
+            )}
+
             {onClearHistory &&
               counts.completed + counts.failed + counts.cancelled > 0 && (
                 <button

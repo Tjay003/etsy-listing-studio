@@ -43,6 +43,14 @@ import { resyncSheetRow, sheetResyncToast } from "@/lib/sheets-resync-client";
 import { listingExportToast } from "@/lib/export/listing-export";
 import { CopywriterFlowModal } from "./copywriter-flow-modal";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { resolveStatusAfterDraftApproval } from "@/lib/domain/listed-status";
+import {
+  formatAutoPriceBadge,
+  formatSellPriceDisplay,
+  normalizePricingRounding,
+  resolveListingPrice,
+  type PricingRounding,
+} from "@/lib/domain/pricing";
 
 export interface CopywriterPaneProps {
   workspaceId: string;
@@ -57,9 +65,13 @@ export interface CopywriterPaneProps {
     banned_language?: string;
     policy_footer?: string;
     require_policy_footer?: boolean;
+    pricing_markup_multiplier?: number | null;
+    pricing_rounding?: PricingRounding | string;
   };
   product?: {
     quotation_price?: string | null;
+    custom_listing_price?: string | null;
+    status?: string | null;
   };
   siblingDrafts?: SiblingDraftContext[];
   onDraftApproved?: (draft: ListingDraftRecord) => void;
@@ -117,10 +129,15 @@ export function CopywriterPane({
   // Filter for Evidence Ledger
   const [ledgerFilter, setLedgerFilter] = useState<string>("all");
 
-  // Quotation price state
+  // Quotation price & custom sell price override state
   const [quotationPrice, setQuotationPrice] = useState<string>(
     product?.quotation_price ?? ""
   );
+  const [customListingPrice, setCustomListingPrice] = useState<string>(
+    product?.custom_listing_price ?? ""
+  );
+  const [editingSellPrice, setEditingSellPrice] = useState<boolean>(false);
+  const [sellPriceDraft, setSellPriceDraft] = useState<string>("");
   const [isSyncing, setIsSyncing] = useState<boolean>(false);
   const [isSavingDraft, setIsSavingDraft] = useState<boolean>(false);
   // Drafts whose approval was revoked by a manual edit in this session.
@@ -603,7 +620,7 @@ export function CopywriterPane({
         try {
           const saved = await saveProductFields({
             quotation_price: quotationPrice.trim() || null,
-            status: "approved",
+            status: resolveStatusAfterDraftApproval(product?.status),
           });
           sheetResync = sheetResync || saved.sheetResync;
           showToast(`Version v${currentDraft.version} approved!`);
@@ -1552,6 +1569,106 @@ export function CopywriterPane({
             placeholder="Add price"
           />
         </label>
+
+        {(() => {
+          const resolvedSell = resolveListingPrice({
+            quotationPrice,
+            customListingPrice,
+            markupMultiplier: shopProfile?.pricing_markup_multiplier ?? null,
+            rounding: normalizePricingRounding(shopProfile?.pricing_rounding),
+          });
+          const saveCustomSell = async (rawNext: string | null) => {
+            const nextVal = rawNext?.trim() || null;
+            const prevVal = customListingPrice;
+            setCustomListingPrice(nextVal ?? "");
+            setEditingSellPrice(false);
+            try {
+              const saved = await saveProductFields({ custom_listing_price: nextVal });
+              showToast(
+                nextVal ? `Sell price override saved (${nextVal})` : "Reset sell price to Auto"
+              );
+              if (saved.sheetResync) void runSheetResync();
+            } catch (err: any) {
+              setCustomListingPrice(prevVal);
+              showToast(`Failed to save sell price: ${err?.message || "Try again"}`);
+            }
+          };
+
+          if (editingSellPrice) {
+            return (
+              <div className="flex items-center gap-1.5 h-10 px-2.5 border-2 border-line rounded-control bg-card shadow-hard-xs">
+                <span className="font-display text-xs font-bold text-muted">Sell</span>
+                <input
+                  type="text"
+                  value={sellPriceDraft}
+                  onChange={(e) => setSellPriceDraft(e.target.value)}
+                  className="w-20 bg-transparent font-mono text-xs font-bold text-ink focus-ring"
+                  placeholder="Custom sell"
+                  autoFocus
+                />
+                <button
+                  type="button"
+                  onClick={() => void saveCustomSell(sellPriceDraft)}
+                  className="rounded bg-ink px-1.5 py-0.5 text-[10px] font-bold text-bg cursor-pointer"
+                >
+                  ✓
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingSellPrice(false)}
+                  className="text-xs text-muted hover:text-ink cursor-pointer"
+                >
+                  ✕
+                </button>
+              </div>
+            );
+          }
+
+          const formattedSell = resolvedSell
+            ? formatSellPriceDisplay(resolvedSell.formatted)
+            : "—";
+
+          return (
+            <div className="flex items-center gap-1.5 h-10 px-2.5 border-2 border-line rounded-control bg-card shadow-hard-xs">
+              <span className="font-display text-xs font-bold text-muted">Sell</span>
+              <button
+                type="button"
+                onClick={() => {
+                  setSellPriceDraft(customListingPrice);
+                  setEditingSellPrice(true);
+                }}
+                className="font-mono text-xs font-bold text-ink hover:underline cursor-pointer"
+                title="Click to override sell price"
+              >
+                {formattedSell}
+              </button>
+              {resolvedSell && (
+                <span
+                  className={`rounded border border-line px-1.5 py-0.5 text-[10px] font-bold ${
+                    resolvedSell.source === "custom"
+                      ? "bg-accent-soft text-ink"
+                      : "bg-bg-2 text-muted"
+                  }`}
+                >
+                  {resolvedSell.source === "custom"
+                    ? "Custom"
+                    : formatAutoPriceBadge(shopProfile?.pricing_markup_multiplier)}
+                </span>
+              )}
+              {resolvedSell?.source === "custom" && (
+                <button
+                  type="button"
+                  onClick={() => void saveCustomSell(null)}
+                  className="text-muted hover:text-ink cursor-pointer"
+                  title="Reset to Auto"
+                  aria-label="Reset to Auto"
+                >
+                  <RotateCcw size={12} />
+                </button>
+              )}
+            </div>
+          );
+        })()}
 
         <button
           type="button"

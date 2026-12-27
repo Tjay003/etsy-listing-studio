@@ -88,7 +88,22 @@ export default async function ShopProfilesPage() {
           </section>
         </div>
 
-        <ShopProfileForm key={activeShop.id} shop={activeShop} />
+        <ShopProfileForm
+          key={activeShop.id}
+          shop={activeShop}
+          otherShops={shopProfiles
+            .filter(
+              (s) =>
+                s.id !== activeShop.id &&
+                Array.isArray(s.scene_slots) &&
+                s.scene_slots.length > 0
+            )
+            .map((s) => ({
+              id: s.id,
+              shop_name: s.shop_name,
+              scene_slots: s.scene_slots ?? [],
+            }))}
+        />
       </div>
     </div>
   );

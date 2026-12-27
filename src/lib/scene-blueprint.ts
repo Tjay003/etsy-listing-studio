@@ -82,3 +82,9 @@ export function resolveEffectiveSceneSlots(
 
   return effective.length > 0 ? effective : DEFAULT_SCENE_SLOTS;
 }
+
+export function cloneSceneSlots(
+  slots: readonly SceneSlotConfig[]
+): SceneSlotConfig[] {
+  return slots.map((slot) => ({ ...slot }));
+}

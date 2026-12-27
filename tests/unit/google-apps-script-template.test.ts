@@ -25,7 +25,7 @@ const V3_HEADERS = [
   "Folder Name",
   "Last Synced",
 ];
-const V4_HEADERS = [...V3_HEADERS, "Photos (Drive)", "Alt Texts"];
+const V4_HEADERS = [...V3_HEADERS, "Photos (Drive)", "Alt Texts", "Sell Price"];
 
 const A = "11111111-1111-4111-8111-111111111111";
 const B = "22222222-2222-4222-8222-222222222222";
@@ -60,6 +60,8 @@ const v4Item = {
   payload_version: 4,
   photo_folder: "007-marble-case",
   alt_texts: "01: Marble case\n02: ",
+  listing_price: "49.99",
+  listingPrice: "49.99",
   photos: [photo(A, 1, "01-main.jpg"), photo(B, 2, "02-desk-flat-lay.jpg")],
 };
 const { photos: _photos, ...unsignedItem } = v4Item;
@@ -75,7 +77,7 @@ function v3Sheet() {
 }
 
 describe("Google Apps Script v4 template (Seam A)", () => {
-  it("exports the 15-column schema: the 13 v3 columns, then Drive, then alt texts", () => {
+  it("exports the 16-column schema: the 13 v3 columns, Drive, alt texts, and Sell Price", () => {
     expect(SCHEMA_COLUMNS.map((col) => col.header)).toEqual(V4_HEADERS);
   });
 
@@ -98,7 +100,7 @@ describe("Google Apps Script v4 template (Seam A)", () => {
     expect(box.calls).toEqual({ drive: 1, urlFetch: 1 });
   });
 
-  it("fills an empty sheet with 15 columns and saves the photos to Drive", () => {
+  it("fills an empty sheet with 16 columns and saves the photos to Drive", () => {
     const box = createAppsScriptSandbox(GOOGLE_APPS_SCRIPT_TEMPLATE);
     const res = box.post({ items: [v4Item] });
 
@@ -108,11 +110,13 @@ describe("Google Apps Script v4 template (Seam A)", () => {
     expect(folder.liveNames()).toEqual(["01-main.jpg", "02-desk-flat-lay.jpg"]);
     const [headers, row] = box.sheet("Cozy").rows;
     expect(headers).toEqual(V4_HEADERS);
-    expect(row).toHaveLength(15);
+    expect(row).toHaveLength(16);
     expect(row[13]).toBe(`=HYPERLINK("${folder.getUrl()}","Open photos")`);
     expect(row[14]).toBe("01: Marble case\n02: ");
+    expect(row[15]).toBe("49.99");
     expect(box.sheet("Cozy").wrapped.has(15)).toBe(true);
     expect(box.sheet("Cozy").widths[15]).toBe(320);
+    expect(box.sheet("Cozy").widths[16]).toBe(110);
   });
 
   it("links each row to its own folder when rows arrive out of order", () => {
@@ -221,7 +225,7 @@ describe("Google Apps Script v4 template (Seam A)", () => {
       expect(sheet.rows[1]).toHaveLength(13);
     });
 
-    it("adds only Alt Texts to a 14-column sheet", () => {
+    it("adds Alt Texts and Sell Price to a 14-column sheet", () => {
       const sheet = new FakeSheet("Cozy", [V4_HEADERS.slice(0, 14)]);
       createAppsScriptSandbox(GOOGLE_APPS_SCRIPT_TEMPLATE, { sheets: [sheet] }).post({ items: [v4Item] });
       expect(sheet.rows[0]).toEqual(V4_HEADERS);
@@ -234,10 +238,11 @@ describe("Google Apps Script v4 template (Seam A)", () => {
       const box = createAppsScriptSandbox(GOOGLE_APPS_SCRIPT_TEMPLATE, { sheets: [sheet] });
       box.post({ items: [v4Item] });
       box.post({ items: [v4Item] });
-      expect(sheet.rows[0]).toEqual([...V3_HEADERS, "Notes", "Photos (Drive)", "Alt Texts"]);
+      expect(sheet.rows[0]).toEqual([...V3_HEADERS, "Notes", "Photos (Drive)", "Alt Texts", "Sell Price"]);
       expect(sheet.rows[2][13]).toBe("ask about color");
       expect(sheet.rows[2][14]).toContain("=HYPERLINK(");
       expect(sheet.rows[2][15]).toBe(v4Item.alt_texts);
+      expect(sheet.rows[2][16]).toBe("49.99");
     });
 
     it("adds sheet columns when the Operator deleted the empty ones", () => {
@@ -261,5 +266,11 @@ describe("Google Apps Script v4 template (Seam A)", () => {
     expect(rows).toEqual(run(v3Item));
     expect(rows[0]).toEqual(V3_HEADERS);
     expect(rows[1]).toHaveLength(13);
+
+    const camelOnlyRows = run({
+      ...v3Item,
+      listingPrice: "59.99",
+    });
+    expect(camelOnlyRows).toEqual(run(v3Item));
   });
 });

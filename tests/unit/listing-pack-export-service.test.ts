@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from "vitest";
 import {
+  buildListingExportData,
   fetchProductExportBundle,
   fetchBatchProductExportBundles,
 } from "@/services/listing-pack-export-service";
@@ -68,5 +69,97 @@ describe("ListingPackExportService (Seam C)", () => {
     expect(batchBundles.get("prod-1")?.draft?.title).toBe("Draft V2 Approved");
     expect(batchBundles.get("prod-2")?.draft?.title).toBe("Draft Prod 2");
     expect(batchBundles.get("prod-2")?.sceneVariants).toHaveLength(1);
+  });
+
+  it("computes effective export price from custom override or shop markup, and leaves unparseable/blank blank", async () => {
+    const products = [
+      {
+        id: "p1",
+        item_number: 1,
+        source_key: "k1",
+        title: "Auto item",
+        description_text: "desc",
+        quotation_price: "$18.50",
+        custom_listing_price: null,
+        shop_profile: { shop_name: "ShopA", pricing_markup_multiplier: 2.5, pricing_rounding: "99" },
+      },
+      {
+        id: "p2",
+        item_number: 2,
+        source_key: "k2",
+        title: "Custom item",
+        description_text: "desc",
+        quotation_price: "$18.50",
+        custom_listing_price: "55.00",
+        shop_profile: { shop_name: "ShopA", pricing_markup_multiplier: 2.5, pricing_rounding: "99" },
+      },
+      {
+        id: "p3",
+        item_number: 3,
+        source_key: "k3",
+        title: "Range quote",
+        description_text: "desc",
+        quotation_price: "18-22",
+        custom_listing_price: null,
+        shop_profile: { shop_name: "ShopA", pricing_markup_multiplier: 2.5, pricing_rounding: "99" },
+      },
+      {
+        id: "p4",
+        item_number: 4,
+        source_key: "k4",
+        title: "No rule fallback",
+        description_text: "desc",
+        quotation_price: "18.50",
+        custom_listing_price: null,
+        shop_profile: { shop_name: "ShopB", pricing_markup_multiplier: null, pricing_rounding: "none" },
+      },
+    ];
+
+    const mockClient = {
+      from: vi.fn((table: string) => {
+        if (table === "source_products") {
+          return {
+            select: () => ({
+              eq: () => ({
+                is: () => ({
+                  in: () => ({
+                    order: () => Promise.resolve({ data: products, error: null }),
+                  }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "listing_drafts") {
+          return {
+            select: () => ({
+              eq: () => ({
+                in: () => ({
+                  order: () => Promise.resolve({ data: [], error: null }),
+                }),
+              }),
+            }),
+          };
+        }
+        if (table === "scene_variants") {
+          return {
+            select: () => ({
+              eq: () => ({
+                in: () => Promise.resolve({ data: [], error: null }),
+              }),
+            }),
+          };
+        }
+        throw new Error(`Unexpected table ${table}`);
+      }),
+    };
+
+    const rows = await buildListingExportData(mockClient, "ws-1", ["p1", "p2", "p3", "p4"]);
+    expect(rows.map((r) => [r.productId, r.price])).toEqual([
+      ["p1", "46.99"],
+      ["p2", "55.00"],
+      ["p3", ""],
+      ["p4", "18.50"],
+    ]);
   });
 });

@@ -74,6 +74,82 @@ describe("evaluateListingQuality (Layer 1)", () => {
     expect(check([...goodTags, "lamp & shade"])?.passed).toBe(false);
     expect(check([...goodTags, "-desk lamp"])?.passed).toBe(false);
   });
+
+  it("flags repeated content words and filler openers in title_seo", () => {
+    const repeated = evaluateListingQuality({
+      title: "Brass Lamp Desk Lamp Study Lamp for Office",
+      description: "Solid brass lamp for desk reading.\nCare: Wipe dry.",
+      tags: Array.from({ length: 13 }, (_, i) => `study lamp ${i + 1}`),
+      category: "Home & Living > Lighting > Lamps",
+      evidenceCount: 2,
+    });
+    expect(repeated.checks.find((c) => c.id === "title_seo")?.passed).toBe(false);
+    expect(repeated.checks.find((c) => c.id === "title_seo")?.detail).toMatch(/repeated/i);
+
+    const filler = evaluateListingQuality({
+      title: "Gift for Her, Brushed Brass Architectural Desk Lamp",
+      description: "Brushed brass architectural desk lamp.\nCare: Wipe dry.",
+      tags: Array.from({ length: 13 }, (_, i) => `study lamp ${i + 1}`),
+      category: "Home & Living > Lighting > Lamps",
+      evidenceCount: 2,
+    });
+    expect(filler.checks.find((c) => c.id === "title_seo")?.passed).toBe(false);
+  });
+
+  it("checks Google/Pinterest 160-char search snippet opener", () => {
+    const fluff = evaluateListingQuality({
+      title: "Brushed Brass Dome Desk Lamp, Architectural Study Light",
+      description: "Welcome to our shop! We love crafting warm lighting for your home.\nCare: Wipe dry.",
+      tags: Array.from({ length: 13 }, (_, i) => `study lamp ${i + 1}`),
+      category: "Home & Living > Lighting > Lamps",
+      evidenceCount: 2,
+    });
+    expect(fluff.checks.find((c) => c.id === "search_snippet_opener")?.passed).toBe(false);
+
+    const clean = evaluateListingQuality({
+      title: "Brushed Brass Dome Desk Lamp, Architectural Study Light",
+      description: "Brushed brass dome desk lamp with warm architectural glow for study tables.\nCare: Wipe dry.",
+      tags: Array.from({ length: 13 }, (_, i) => `study lamp ${i + 1}`),
+      category: "Home & Living > Lighting > Lamps",
+      evidenceCount: 2,
+    });
+    expect(clean.checks.find((c) => c.id === "search_snippet_opener")?.passed).toBe(true);
+  });
+
+  it("scores category_depth (3+ levels pass, 2 levels partial, <2 levels fail)", () => {
+    const base = {
+      title: "Brushed Brass Dome Desk Lamp, Architectural Study Light",
+      description: "Brushed brass dome desk lamp for study tables.\nCare: Wipe dry.",
+      tags: Array.from({ length: 13 }, (_, i) => `study lamp ${i + 1}`),
+      evidenceCount: 2,
+    };
+
+    const deep = evaluateListingQuality({ ...base, category: "Home & Living > Lighting > Lamps > Table Lamps" });
+    expect(deep.checks.find((c) => c.id === "category_depth")).toMatchObject({ passed: true, points: 10, maxPoints: 10 });
+
+    const two = evaluateListingQuality({ ...base, category: "Home & Living > Lighting" });
+    expect(two.checks.find((c) => c.id === "category_depth")).toMatchObject({ passed: false, points: 5, maxPoints: 10 });
+
+    const one = evaluateListingQuality({ ...base, category: "Home & Living" });
+    expect(one.checks.find((c) => c.id === "category_depth")).toMatchObject({ passed: false, points: 0, maxPoints: 10 });
+  });
+
+  it("flags tags that duplicate exact category path segments", () => {
+    const tags = [
+      ...Array.from({ length: 12 }, (_, i) => `bauhaus lamp ${i + 1}`),
+      "table lamps",
+    ];
+    const report = evaluateListingQuality({
+      title: "Brushed Brass Dome Desk Lamp, Architectural Study Light",
+      description: "Brushed brass dome desk lamp for study tables.\nCare: Wipe dry.",
+      tags,
+      category: "Home & Living > Lighting > Lamps > Table Lamps",
+      evidenceCount: 2,
+    });
+    const multi = report.checks.find((c) => c.id === "multi_word_tags");
+    expect(multi?.passed).toBe(false);
+    expect(multi?.detail).toMatch(/table lamps/i);
+  });
 });
 
 describe("auditAndPolishListingDraft (Layer 2)", () => {

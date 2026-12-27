@@ -6,6 +6,7 @@ import { useFormStatus } from "react-dom";
 import { saveShopProfileAction, type FormState } from "../actions";
 import type { ShopProfile } from "@/services/shop-profile-service";
 import {
+  cloneSceneSlots,
   DEFAULT_SCENE_SLOTS,
   ETSY_6_SCENE_SLOTS,
   type SceneSlotConfig,
@@ -20,6 +21,12 @@ import {
 } from "@/lib/single-file-upload";
 import { StorageFullNotice } from "@/components/storage-full-notice";
 import { submitKeepingEdits } from "@/lib/submit-keeping-edits";
+import {
+  PRICING_ROUNDING_OPTIONS,
+  normalizePricingRounding,
+  resolveListingPrice,
+  type PricingRounding,
+} from "@/lib/domain/pricing";
 
 function Save() {
   const { pending } = useFormStatus();
@@ -32,7 +39,19 @@ function Save() {
 
 const initial: FormState = {};
 
-export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
+export interface CopyableShopSlots {
+  id: string;
+  shop_name: string;
+  scene_slots: SceneSlotConfig[];
+}
+
+export default function ShopProfileForm({
+  shop,
+  otherShops = [],
+}: {
+  shop: ShopProfile;
+  otherShops?: CopyableShopSlots[];
+}) {
   const [state, action] = useActionState(saveShopProfileAction.bind(null, shop.id), initial);
   const [sceneTheme, setSceneTheme] = useState(shop.scene_design_theme ?? "");
   const [sceneSlots, setSceneSlots] = useState<SceneSlotConfig[]>(
@@ -40,10 +59,17 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
       ? shop.scene_slots
       : DEFAULT_SCENE_SLOTS
   );
+  const [markupMultiplier, setMarkupMultiplier] = useState<string>(
+    shop.pricing_markup_multiplier != null ? String(shop.pricing_markup_multiplier) : ""
+  );
+  const [pricingRounding, setPricingRounding] = useState<PricingRounding>(() =>
+    normalizePricingRounding(shop.pricing_rounding)
+  );
   const [analyzingTheme, setAnalyzingTheme] = useState(false);
   const [analyzingSlotId, setAnalyzingSlotId] = useState<string | null>(null);
   const [uploadingTemplateSlotId, setUploadingTemplateSlotId] = useState<string | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [copiedSlotsNotice, setCopiedSlotsNotice] = useState<string | null>(null);
   const [storageFull, setStorageFull] = useState<{
     message: string;
     trashUrl: string | null;
@@ -61,8 +87,19 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
         ? shop.scene_slots
         : DEFAULT_SCENE_SLOTS
     );
+    setMarkupMultiplier(
+      shop.pricing_markup_multiplier != null ? String(shop.pricing_markup_multiplier) : ""
+    );
+    setPricingRounding(normalizePricingRounding(shop.pricing_rounding));
     setAnalyzeError(null);
-  }, [shop.id, shop.scene_design_theme, shop.scene_slots]);
+    setCopiedSlotsNotice(null);
+  }, [
+    shop.id,
+    shop.scene_design_theme,
+    shop.scene_slots,
+    shop.pricing_markup_multiplier,
+    shop.pricing_rounding,
+  ]);
 
   async function analyzeFilesToTheme(selected: FileList): Promise<string> {
     if (selected.length > 4) {
@@ -222,6 +259,16 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
   }
 
   const enabledSlotCount = sceneSlots.filter((s) => s.enabled && s.label.trim()).length;
+  const parsedPreviewMultiplier =
+    markupMultiplier.trim() === "" ? null : Number(markupMultiplier);
+  const previewPrice = resolveListingPrice({
+    quotationPrice: "18.50",
+    markupMultiplier:
+      parsedPreviewMultiplier != null && Number.isFinite(parsedPreviewMultiplier) && parsedPreviewMultiplier > 0
+        ? parsedPreviewMultiplier
+        : null,
+    rounding: pricingRounding,
+  });
 
   return (
     <form action={action} onSubmit={submitKeepingEdits(action)} key={shop.id} className="card overflow-hidden">
@@ -348,6 +395,29 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
                 >
                   Etsy Full (6)
                 </button>
+                {otherShops.length > 0 && (
+                  <select
+                    aria-label="Copy scene slots from another shop"
+                    value=""
+                    onChange={(e) => {
+                      const source = otherShops.find((s) => s.id === e.target.value);
+                      if (!source) return;
+                      const cloned = cloneSceneSlots(source.scene_slots);
+                      setSceneSlots(cloned);
+                      setCopiedSlotsNotice(
+                        `Copied ${cloned.length} slots from ${source.shop_name} — click Save profile to apply.`
+                      );
+                    }}
+                    className="rounded-control border bg-card px-2.5 py-1 text-xs font-bold text-ink focus-ring cursor-pointer"
+                  >
+                    <option value="">Copy from shop…</option>
+                    {otherShops.map((other) => (
+                      <option key={other.id} value={other.id}>
+                        {other.shop_name} ({other.scene_slots.length})
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <button
                   type="button"
                   disabled={sceneSlots.length >= 10}
@@ -520,6 +590,11 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
             <p className="mt-2 text-xs text-muted">
               Auto slots adapt to each product&apos;s Visual Conclusion + your Global Baseline above. Custom slots lock specific shots or angles across your shop.
             </p>
+            {copiedSlotsNotice && (
+              <p role="status" className="mt-1.5 text-xs font-semibold text-ok-fg">
+                {copiedSlotsNotice}
+              </p>
+            )}
           </div>
         </div>
         <div className="md:col-span-2">
@@ -543,6 +618,65 @@ export default function ShopProfileForm({ shop }: { shop: ShopProfile }) {
           <Link href="/sheets" className="text-sm font-bold text-accent hover:underline">
             Manage webhook on Sheets &amp; Export →
           </Link>
+        </div>
+
+        <div className="md:col-span-2 rounded-control border bg-bg-2 p-4 shadow-hard-sm">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-ink">Automated Markup Pricing</h3>
+              <p className="text-xs text-muted">
+                Auto-calculates Sell Price from numeric supplier quotes without changing stored quotes.
+              </p>
+            </div>
+            <span className="font-mono text-xs text-ink" data-testid="pricing-rule-preview">
+              {previewPrice
+                ? `$18.50 quote → $${previewPrice.formatted} sell price`
+                : "No markup rule — sell price stays blank unless overridden"}
+            </span>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label htmlFor="pricing_markup_multiplier" className="label">
+                Markup multiplier
+              </label>
+              <input
+                id="pricing_markup_multiplier"
+                name="pricing_markup_multiplier"
+                type="number"
+                step="0.01"
+                min="0.01"
+                max="100"
+                value={markupMultiplier}
+                onChange={(e) => setMarkupMultiplier(e.target.value)}
+                placeholder="e.g. 2.5"
+                className="input font-mono"
+              />
+            </div>
+            <div>
+              <label htmlFor="pricing_rounding" className="label">
+                Rounding rule
+              </label>
+              <select
+                id="pricing_rounding"
+                name="pricing_rounding"
+                value={pricingRounding}
+                onChange={(e) => setPricingRounding(normalizePricingRounding(e.target.value))}
+                className="input"
+              >
+                {PRICING_ROUNDING_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt === "none"
+                      ? "Exact (2 decimals)"
+                      : opt === "99"
+                        ? ".99 ending (e.g. $46.99)"
+                        : opt === "95"
+                          ? ".95 ending (e.g. $46.95)"
+                          : "Whole dollar (nearest integer)"}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
 
         <details className="group md:col-span-2 rounded-control border bg-bg-2 shadow-hard-sm">

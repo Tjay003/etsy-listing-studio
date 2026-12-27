@@ -527,6 +527,8 @@ export type Database = {
           id: string
           next_item_number: number
           policy_footer: string
+          pricing_markup_multiplier: number | null
+          pricing_rounding: string
           require_policy_footer: boolean
           scene_design_theme: string
           scene_slots: NonNullable<Json>
@@ -547,6 +549,8 @@ export type Database = {
           id?: string
           next_item_number?: number
           policy_footer?: string
+          pricing_markup_multiplier?: number | null
+          pricing_rounding?: string
           require_policy_footer?: boolean
           scene_design_theme?: string
           scene_slots?: NonNullable<Json>
@@ -566,6 +570,8 @@ export type Database = {
           id?: string
           next_item_number?: number
           policy_footer?: string
+          pricing_markup_multiplier?: number | null
+          pricing_rounding?: string
           require_policy_footer?: boolean
           scene_design_theme?: string
           scene_slots?: NonNullable<Json>
@@ -589,6 +595,7 @@ export type Database = {
         Row: {
           cloned_from_product_id: string | null
           created_at: string
+          custom_listing_price: string | null
           description_text: string
           edited_photos_ready: boolean
           id: string
@@ -615,6 +622,7 @@ export type Database = {
         Insert: {
           cloned_from_product_id?: string | null
           created_at?: string
+          custom_listing_price?: string | null
           description_text?: string
           edited_photos_ready?: boolean
           id?: string
@@ -640,6 +648,7 @@ export type Database = {
         Update: {
           cloned_from_product_id?: string | null
           created_at?: string
+          custom_listing_price?: string | null
           description_text?: string
           edited_photos_ready?: boolean
           id?: string

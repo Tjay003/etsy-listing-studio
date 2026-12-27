@@ -2,6 +2,7 @@ import { promises as fs, type Dirent } from "node:fs";
 import path from "node:path";
 import {
   S3Client,
+  CopyObjectCommand,
   PutObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
@@ -25,6 +26,20 @@ export interface StorageUploadResult {
   publicUrl: string;
 }
 
+export interface StorageCopyParams {
+  sourceKey: string;
+  destinationKey: string;
+  contentType?: string;
+  knownSizeBytes?: number;
+}
+
+/** Encodes each path segment for S3/R2 `CopySource` headers without escaping `/`. */
+export function encodeS3CopySource(bucketName: string, key: string): string {
+  const cleanKey = key.replace(/^\/+/, "");
+  const encodedKey = cleanKey.split("/").map(encodeURIComponent).join("/");
+  return `${encodeURIComponent(bucketName)}/${encodedKey}`;
+}
+
 export interface StorageStat {
   size: number;
 }
@@ -36,6 +51,7 @@ export interface StorageListItem {
 
 export interface StorageService {
   upload(params: StorageUploadParams): Promise<StorageUploadResult>;
+  copyObject?(params: StorageCopyParams): Promise<StorageUploadResult>;
   download(key: string): Promise<Buffer>;
   delete(key: string): Promise<void>;
   /** Object size, or null when the key does not exist. */
@@ -67,6 +83,21 @@ export class MemoryStorageService implements StorageService {
     return {
       key: params.key,
       publicUrl: this.getPublicUrl(params.key),
+    };
+  }
+
+  async copyObject(params: StorageCopyParams): Promise<StorageUploadResult> {
+    const item = this.items.get(params.sourceKey);
+    if (!item) {
+      throw new Error(`Object not found in storage: ${params.sourceKey}`);
+    }
+    this.items.set(params.destinationKey, {
+      body: Buffer.from(item.body),
+      contentType: params.contentType ?? item.contentType,
+    });
+    return {
+      key: params.destinationKey,
+      publicUrl: this.getPublicUrl(params.destinationKey),
     };
   }
 
@@ -133,6 +164,23 @@ export class LocalDiskStorageService implements StorageService {
       await fs.writeFile(`${file}.contenttype`, params.contentType, "utf8");
     }
     return { key: params.key, publicUrl: this.getPublicUrl(params.key) };
+  }
+
+  async copyObject(params: StorageCopyParams): Promise<StorageUploadResult> {
+    const srcFile = resolveLocalStoragePath(this.root, params.sourceKey);
+    const destFile = resolveLocalStoragePath(this.root, params.destinationKey);
+    await fs.mkdir(path.dirname(destFile), { recursive: true });
+    try {
+      await fs.copyFile(srcFile, destFile);
+    } catch {
+      throw new Error(`Object not found in storage: ${params.sourceKey}`);
+    }
+    if (params.contentType) {
+      await fs.writeFile(`${destFile}.contenttype`, params.contentType, "utf8");
+    } else {
+      await fs.copyFile(`${srcFile}.contenttype`, `${destFile}.contenttype`).catch(() => {});
+    }
+    return { key: params.destinationKey, publicUrl: this.getPublicUrl(params.destinationKey) };
   }
 
   async download(key: string): Promise<Buffer> {
@@ -278,6 +326,23 @@ export class S3StorageService implements StorageService {
     return {
       key: params.key,
       publicUrl: this.getPublicUrl(params.key),
+    };
+  }
+
+  async copyObject(params: StorageCopyParams): Promise<StorageUploadResult> {
+    await this.s3.send(
+      new CopyObjectCommand({
+        Bucket: this.bucketName,
+        CopySource: encodeS3CopySource(this.bucketName, params.sourceKey),
+        Key: params.destinationKey,
+        ...(params.contentType
+          ? { ContentType: params.contentType, MetadataDirective: "REPLACE" }
+          : {}),
+      })
+    );
+    return {
+      key: params.destinationKey,
+      publicUrl: this.getPublicUrl(params.destinationKey),
     };
   }
 

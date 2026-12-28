@@ -125,7 +125,13 @@ export interface SceneStudioPaneProps {
   initialVariants?: SceneVariantRecord[];
   onVariantsUpdated?: (variants: SceneVariantRecord[]) => void;
   onCreditDeducted?: (creditsDeducted: number) => void;
+  /** Set false when the parent renders its own GalleryOrderStrip to avoid duplicate headings. */
+  showGalleryOrderStrip?: boolean;
+  /** Reports final batch upload success/error text to a parent banner (survives unmount when scenes appear). */
+  onBatchUploadNotice?: (notice: { success: string | null; error: string | null } | null) => void;
 }
+
+const EMPTY_VARIANTS: SceneVariantRecord[] = [];
 
 const PRESET_OPTIONS = [
   {
@@ -162,9 +168,11 @@ export function SceneStudioPane({
   creditsPerUsd = DEFAULT_CREDITS_PER_USD,
   aiCapabilities,
   listingTitle,
-  initialVariants = [],
+  initialVariants = EMPTY_VARIANTS,
   onVariantsUpdated,
   onCreditDeducted,
+  showGalleryOrderStrip = true,
+  onBatchUploadNotice,
 }: SceneStudioPaneProps) {
   const router = useRouter();
   const scenesEnabled = aiCapabilities ? aiCapabilities.scenesEnabled : true;
@@ -219,6 +227,10 @@ export function SceneStudioPane({
 
   // Scene Variants State
   const [variants, setVariants] = useState<SceneVariantRecord[]>(initialVariants);
+
+  useEffect(() => {
+    setVariants(initialVariants);
+  }, [initialVariants]);
 
   // Forensics Audit Modal
   const [auditVariant, setAuditVariant] = useState<SceneVariantRecord | null>(null);
@@ -604,10 +616,12 @@ export function SceneStudioPane({
     setBatchUploadError(null);
     setBatchUploadSuccess(null);
     setStorageFull(null);
+    onBatchUploadNotice?.(null);
 
     try {
       // One file per request (Vercel body limit), two at a time; results are
-      // merged into the grid as each one arrives.
+      // merged into the grid as each one arrives. Parent state updates once at
+      // the end so StudioView does not unmount this pane mid-batch.
       let merged = variants;
       let savedCount = 0;
       const failures: string[] = [];
@@ -650,20 +664,32 @@ export function SceneStudioPane({
             merged = [...result.value, ...merged.filter((v) => !uploadedIds.has(v.id))];
             savedCount += result.value.length;
             setVariants(merged);
-            onVariantsUpdated?.(merged);
           },
         }
       );
 
+      const successMsg =
+        savedCount > 0
+          ? `Scrubbed & saved ${savedCount} clean ${savedCount === 1 ? "scene" : "scenes"}`
+          : null;
+      const errorMsg = failures.length > 0 ? failures.join(" ") : null;
+
+      if (successMsg) {
+        setBatchUploadSuccess(successMsg);
+      }
+      if (errorMsg) {
+        setBatchUploadError(errorMsg);
+      }
       if (savedCount > 0) {
-        setBatchUploadSuccess(
-          `Scrubbed & saved ${savedCount} clean ${savedCount === 1 ? "scene" : "scenes"}`
-        );
+        onVariantsUpdated?.(merged);
+      }
+      if (successMsg || errorMsg) {
+        onBatchUploadNotice?.({ success: successMsg, error: errorMsg });
       }
     } catch (err: unknown) {
-      setBatchUploadError(
-        err instanceof Error ? err.message : "Batch upload failed"
-      );
+      const errorMsg = err instanceof Error ? err.message : "Batch upload failed";
+      setBatchUploadError(errorMsg);
+      onBatchUploadNotice?.({ success: null, error: errorMsg });
     } finally {
       setIsUploadingBatch(false);
       if (batchFileInputRef.current) {
@@ -1819,7 +1845,7 @@ export function SceneStudioPane({
               </div>
             ) : (
               <>
-              {galleryPhotos.length > 0 && (
+              {showGalleryOrderStrip && galleryPhotos.length > 0 && (
                 <GalleryOrderStrip
                   photos={galleryPhotos}
                   listingTitle={listingTitle ?? product.title}

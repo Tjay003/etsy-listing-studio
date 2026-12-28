@@ -259,13 +259,13 @@ export default async function ({ page, admin, shot, fact, photo, assert, sharp, 
 
   // 6. Batch Listing Export from the Catalog selection.
   await page.goto("/catalog");
-  await page.getByRole("heading", { name: "Catalog & Ingest" }).waitFor();
-  const row = page.getByRole("row").filter({ hasText: title });
+  await page.getByRole("heading", { name: "My Products" }).waitFor();
+  const row = page.getByTestId("catalog-product-card").filter({ hasText: title });
   await row.waitFor();
   await row.getByRole("checkbox", { name: `Select #${String(product.item_number).padStart(3, "0")}` }).click();
-  const toolbar = page.getByTestId("catalog-oneshot-toolbar");
-  await toolbar.getByText("1 selected").waitFor();
-  const exportButton = toolbar.getByRole("button", { name: "Export listings (.zip)" });
+  const bulkBar = page.getByTestId("catalog-floating-bulk-bar");
+  await bulkBar.getByText("1 selected").waitFor();
+  const exportButton = bulkBar.getByRole("button", { name: "Export (.zip)" });
   assert.ok(await exportButton.isEnabled(), "Export listings is enabled for 1 selected row");
   await shot("catalog-selected");
 
@@ -285,7 +285,7 @@ export default async function ({ page, admin, shot, fact, photo, assert, sharp, 
   fact("catalog export requests", catalogRequests);
   assert.deepEqual(catalogRequests, [`POST /api/workspaces/${product.workspace_id}/export/listing-data`]);
   assert.match(path.basename(batchPath), /^listings-[a-z0-9-]+-\d{4}-\d{2}-\d{2}\.zip$/, "batch ZIP name");
-  assert.ok(await toolbar.getByText("1 selected").isVisible(), "the selection stays after the export");
+  assert.ok(await bulkBar.getByText("1 selected").isVisible(), "the selection stays after the export");
 
   const batchZip = await JSZip.loadAsync(fs.readFileSync(batchPath));
   const batchNames = Object.keys(batchZip.files).filter((n) => !batchZip.files[n].dir).sort();

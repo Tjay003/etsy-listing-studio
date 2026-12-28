@@ -37,8 +37,8 @@ export default async function (ctx) {
   );
 
   await page.goto("/catalog");
-  await page.getByRole("heading", { name: "Catalog & Ingest" }).waitFor();
-  const row = page.getByRole("row").filter({ hasText: product.title });
+  await page.getByRole("heading", { name: "My Products" }).waitFor();
+  const row = page.getByTestId("catalog-product-card").filter({ hasText: product.title });
   await row.waitFor();
   await within(oldListRead.opened, "the refresh on page load never started");
 
